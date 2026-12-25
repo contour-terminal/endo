@@ -161,6 +161,7 @@ class ScriptedSolver final: public verifier::Solver
     auto files = moduleFiles();
     files.addFile("/w/Half.endo", "let half (n: i64): i64 = n / 2\n");
     files.addFile("/w/Uses.endo", "import Half\nlet quarter (n: i64): i64 = Half.half n\n");
+    files.addFile("/w/Waived.endo", "without proof\nlet fifth (n: i64): i64 = n / 5\n");
     files.addFile("/w/Proven.endo", "requires proof\nlet third (n: i64): i64 = n / 3\n");
     auto modules = frontend::FileModuleSource { files, {} };
     auto const result = program::compile(
@@ -195,6 +196,13 @@ TEST_CASE("Program.what_needs_a_proof_does_not_run_without_one")
     CHECK(messagesFor(Asking, ProofDemand::WhereAsked, Answer::Unknown).starts_with("/w/t.endo:3:23: "));
     CHECK(messagesFor(Plain, ProofDemand::WholeProgram, Answer::Proven).empty());
     CHECK(messagesFor(Asking, ProofDemand::WhereAsked, Answer::Proven).empty());
+
+    // What `endo FILE` asks for: a proof, unless the file says that it has none.
+    constexpr auto Waiving = "uses console\nwithout proof\nlet f (n: i64): i64 = n / 2\nprintln (f 4)\n";
+    CHECK(messagesFor(Plain, ProofDemand::UnlessWaived, Answer::Unknown).starts_with("/w/t.endo:2:23: "));
+    CHECK(messagesFor(Plain, ProofDemand::UnlessWaived, Answer::Proven).empty());
+    CHECK(messagesFor(Waiving, ProofDemand::UnlessWaived, Answer::Unknown).empty());
+    CHECK(messagesFor(Waiving, ProofDemand::WholeProgram, Answer::Unknown).starts_with("/w/t.endo:3:23: "));
 }
 
 TEST_CASE("Program.a_proof_covers_the_modules_that_a_file_needs")
@@ -210,6 +218,14 @@ TEST_CASE("Program.a_proof_covers_the_modules_that_a_file_needs")
     auto const ofModule = wrongIn("import Proven\nlet a = Proven.third 9 / 2\n");
     CHECK(ofModule.contains("Proven.endo:2:27: "));
     CHECK_FALSE(ofModule.contains("t.endo"));
+
+    // A module that waives its proof runs in any program but in one that asks for the proof of all.
+    auto const usingWaived = [](std::string source) {
+        return messagesFor(std::move(source), ProofDemand::UnlessWaived, Answer::Unknown);
+    };
+    CHECK(usingWaived("import Waived\nlet a = Waived.fifth 9\n").empty());
+    CHECK(usingWaived("requires proof\nimport Waived\nlet a = Waived.fifth 9\n")
+              .contains("Waived.endo:2:27: "));
 }
 
 TEST_CASE("Program.a_proof_rests_on_nothing_that_is_not_proven")
@@ -223,7 +239,7 @@ TEST_CASE("Program.a_proof_rests_on_nothing_that_is_not_proven")
         wrongIn("requires proof\nlet f (n: i64) =\n    assume n > 0 because \"so\"\n    n\n", Answer::Unknown)
             .contains("nothing proves this 'assume'"));
     CHECK(
-        wrongIn("requires proof\nlet rec f (n: i64): i64 = if n < 1 then 0 else f (n - 1)\n", Answer::Proven)
+        wrongIn("requires proof\nlet rec f (n: i64): i64 = if n < 1 then 0 else f (n - 1)\n", Answer::Unknown)
             .contains("nothing proves that 'f' ends"));
     // Who says so may go on for ever.
     CHECK(wrongIn("requires proof\nlet rec f (n: i64): i64 uses diverge\n  = f n\n", Answer::Proven).empty());

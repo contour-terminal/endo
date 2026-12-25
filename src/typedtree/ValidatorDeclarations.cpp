@@ -24,6 +24,7 @@ namespace
         MarkKind::DivisionByZero,
         MarkKind::ShiftAmount,
         MarkKind::NegativeExponent,
+        MarkKind::NotANumber,
     });
 
     /// The only built-in type without visible parts.

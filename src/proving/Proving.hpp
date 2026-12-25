@@ -31,6 +31,7 @@ using SolverFactory =
 enum class ProofDemand : std::uint8_t
 {
     WhereAsked,   ///< Its files with the line `requires proof`, and all modules that these need.
+    UnlessWaived, ///< The same, and all other files but those with the line `without proof`.
     WholeProgram, ///< All of its files.
 };
 
@@ -64,8 +65,8 @@ struct ProofCounts
 struct ProgramFile
 {
     std::set<std::string> modules; ///< As which modules others import it, see CheckResult::module.
-    std::optional<typedtree::SourceRange> proof; ///< Its line `requires proof`.
-    std::shared_ptr<typedtree::Tree const> tree; ///< Says what it imports; null if it cannot run anyway.
+    std::optional<frontend::syntax::ProofLine> proof; ///< What it says about its proof.
+    std::shared_ptr<typedtree::Tree const> tree;      ///< Says what it imports; null if it cannot run anyway.
 };
 
 /// @param files The files of one or several programs, in any order.

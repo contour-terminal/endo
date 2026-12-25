@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The square root of a negative number stops the program
+# expect: 4.0
+# expect: 1.5
+# expect-exit: 1
+# mode: check
+
+uses console
+
+let two = 2.0
+let x = -2.25
+println (two ** 2.0)
+println ((-x) ** 0.5)
+println (x ** 0.5)

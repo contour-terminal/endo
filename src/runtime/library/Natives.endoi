@@ -359,8 +359,9 @@ val Json.query : str -> str -> result<list<str>, str>
 val abs<'n: number> : 'n -> 'n marks overflow
 
 /// The sum of all elements, 0 for an empty list. Only the sum of all has to fit the type, not those on the
-/// way. Floats are added from the first to the last, starting with 0.
-val sum<'n: number> : list<'n> -> 'n marks overflow
+/// way. Floats are added from the first to the last, starting with 0. That fails if infinity and -infinity
+/// cancel out.
+val sum<'n: number> : list<'n> -> 'n marks overflow, notANumber
 
 /// The sum of all elements, or `None` if it does not fit the type. The sums on the way may be beyond it.
 val checkedSum<'n: integer> : list<'n> -> option<'n>

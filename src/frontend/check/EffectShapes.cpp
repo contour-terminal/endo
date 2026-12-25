@@ -1027,8 +1027,14 @@ void EffectShapes::connect(EffectEdge const& edge)
 
 void EffectShapes::keepUndeclared(EffectEdge const& edge)
 {
+    auto start = edge.from;
+    if (edge.kind == EffectEdgeKind::Hold)
+    {
+        start = _graph.addNode();
+        _graph.connect({ .from = edge.from, .to = start, .kind = edge.kind, .place = edge.place });
+    }
     auto const from = _graph.addNode();
-    _graph.connect({ .from = edge.from,
+    _graph.connect({ .from = start,
                      .to = from,
                      .kind = EffectEdgeKind::Undeclared,
                      .count = EffectCount::Real,

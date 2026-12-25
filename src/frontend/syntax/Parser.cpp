@@ -19,6 +19,9 @@ namespace
 
     /// What stands behind `requires` in the line that asks for a proof of the whole file.
     constexpr auto ProofWord = std::string_view { "proof" };
+
+    /// Only in front of `proof` in the first column.
+    constexpr auto WithoutWord = std::string_view { "without" };
 } // namespace
 
 File parse(std::string source, std::string fileName, Diagnostics& diagnostics)
@@ -51,13 +54,13 @@ Parser::Parser(std::string source, std::string fileName, WordScope const* scope,
 {
 }
 
-/// `requires proof`
-SourceRange Parser::parseProofLine()
+/// `requires proof` or `without proof`
+ProofLine Parser::parseProofLine(ProofWish wish)
 {
     auto const start = peek().range;
-    take(); // the `requires`
+    take(); // the first word
     take(); // the `proof`
-    return spanFrom(start);
+    return { .range = spanFrom(start), .wish = wish };
 }
 
 File Parser::parseFile()
@@ -78,11 +81,13 @@ File Parser::parseFile()
         if (_failed)
             recoverIn(file.statements, line);
     }
-    if (peek().word == Word::Requires && peek().range.column == 1 && startsClause(peek())
-        && behindWord().text == ProofWord)
+    auto const isRequired = peek().word == Word::Requires && startsClause(peek());
+    // Nothing is defined yet that the word could be a name of.
+    auto const isWaived = _dialect == Dialect::File && peek().text == WithoutWord;
+    if ((isRequired || isWaived) && peek().range.column == 1 && behindWord().text == ProofWord)
     {
         auto const line = peek().serial;
-        file.proof = parseProofLine();
+        file.proof = parseProofLine(isRequired ? ProofWish::Required : ProofWish::Waived);
         endStatement();
         if (_failed)
             recoverIn(file.statements, line);

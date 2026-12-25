@@ -82,6 +82,7 @@ enum class MarkKind : uint8_t
     Narrowing,
     ShiftAmount,
     NegativeExponent,
+    NotANumber, ///< A float that is none, as in infinity - infinity. No value of a program ever is one.
     Unreachable,
     // The clauses of the source. Such a mark stands on an `unreachable` that is reached if the condition is
     // false.

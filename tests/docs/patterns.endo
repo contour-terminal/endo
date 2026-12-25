@@ -2,7 +2,7 @@
 #
 # description: Values, cases, conditions and alternatives in a match
 # expect: a large circle
-# expect: Rect (2.0, 3.0) with the area 6.0
+# expect: Rect (2.0, 3.0) is 2.0 wide and 3.0 high
 # expect: ("none", "a few", "many")
 # expect:
 # mode: check
@@ -18,7 +18,7 @@ let describe (shape: Shape): str =
     match shape with
     | Circle radius when radius > 10.0 -> "a large circle"
     | Circle _ -> "a circle"
-    | Rect (width, height) as whole -> $"{whole} with the area {width * height}"
+    | Rect (width, height) as whole -> $"{whole} is {width} wide and {height} high"
     | Dot -> "a dot"
 
 println (describe (Circle 20.0))
@@ -26,7 +26,7 @@ println (describe (Circle 20.0))
 
 println (describe (Rect (2.0, 3.0)))
 
-# => Rect (2.0, 3.0) with the area 6.0
+# => Rect (2.0, 3.0) is 2.0 wide and 3.0 high
 
 let size (n: i64): str =
     match n with

@@ -55,6 +55,30 @@ namespace
     return text;
 }
 
+/// @return The names of the functions, and `loop` for each loop, that end since a guess is proven. Only for
+/// those
+///         that can repeat.
+[[nodiscard]] std::string endingsIn(std::string_view source)
+{
+    auto const lowered = endo::frontend::testing::lowered(source);
+    REQUIRE(lowered.tree.has_value());
+    auto const endings =
+        findEndings(*lowered.tree, {}, testing::theSolver(), [](Repetition const&) { return true; });
+    REQUIRE(endings.has_value());
+    auto text = std::string {};
+    auto const add = [&](std::string_view name) {
+        text += std::format("{}{}", text.empty() ? "" : " ", name);
+    };
+    for (auto const& each: endings->shown)
+    {
+        if (each.loop)
+            add("loop");
+        for (auto const& function: each.functions)
+            add(function.name);
+    }
+    return text;
+}
+
 struct Row
 {
     std::string_view source;
@@ -204,9 +228,6 @@ TEST_CASE("verifier.programs")
         { "type R = { d: u8 }\nlet r = { d = 5 }\nlet x = 100 / r.d\n", "divisionByZero" },
         { "type R = { d: u8 }\nlet r = { d = 0 }\nlet x = 100 / r.d\n", "divisionByZero!" },
         { "type R = { d: ref<u8> }\nlet r = { d = ref 5 }\nlet x = 100 / r.d.value\n", "divisionByZero!" },
-        // Floats never are proven to be something.
-        { "let f (x: f64) = i64 x\n", "narrowing!" },
-        { "let f (x: f64) = if x == x then 1 else unreachable\n", "unreachable!" },
         // Built-in functions
         { "let f (n: i64) = if n > -5 then abs n else 0\n", "overflow" },
         { "let f (n: i64) = abs n\n", "overflow!" },
@@ -224,6 +245,165 @@ TEST_CASE("verifier.programs")
     }));
     CAPTURE(source);
     CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.floats")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        // Two infinities can cancel out.
+        { "let f (x: f64) (y: f64) = x + y\n", "notANumber!" },
+        { "let f (x: f64) (y: f64) = if x < 1e300 && x > -1e300 then x + y else 0.0\n", "notANumber" },
+        { "let f (x: f64) (y: f64) = if x >= 0.0 && y >= 0.0 then x + y else 0.0\n", "notANumber" },
+        { "let f (x: f64) (y: f64) = if x >= 0.0 && y >= 0.0 then x - y else 0.0\n", "notANumber!" },
+        { "let f (x: f64) (y: f64) = if x >= 0.0 && y <= 0.0 then x - y else 0.0\n", "notANumber" },
+        // 0 / 0, and 0 times infinity.
+        { "let f (x: f64) (y: f64) = x / y\n", "notANumber!" },
+        { "let f (x: f64) (y: f64) = if y != 0.0 then x / y else 0.0\n", "notANumber!" },
+        { "let f (x: f64) (y: f64) = if y > 1.0 && y < 9.0 then x / y else 0.0\n", "notANumber" },
+        { "let f (x: f32) (y: f32) = if y > 1.0 && y < 9.0 then x * y else 0.0\n", "notANumber" },
+        { "let f (x: f64) = if x < 9.0 then x % 2.0 else 0.0\n", "notANumber!" },
+        { "let f (x: f64) = if x < 9.0 && x > -9.0 then x % 2.0 else 0.0\n", "notANumber" },
+        { "let f (x: f64) = if x >= 0.0 then x ** 0.5 else 0.0\n", "notANumber" },
+        { "let f (x: f64) = x ** 0.5\n", "notANumber!" },
+        // What is computed is known.
+        { "let f (n: u8) = 1.0 / f64 n + 1.0 / f64 n\n", "notANumber" },
+        { "let f (n: i64) (x: f64) = if n > 0 && x < 1.0 && x > 0.0 then x / f64 n else 0.0\n",
+          "notANumber" },
+        { "let f (n: bigint) (x: f64) = if n > bigint 0 && x > 0.0 then x / f64 n else 0.0\n",
+          "notANumber!" },
+        { "let f (x: f64) = if x > 1.0 && x + 1.0 < 2.0 then unreachable else 0\n", "unreachable" },
+        { "let f (x: f64) = if x > 1.0 && x + 1.0 <= 2.5 then unreachable else 0\n", "unreachable!" },
+        { "let f (x: f64) = if abs x < 0.0 then unreachable else 0\n", "overflow, unreachable" },
+        // The usual surprises: rounding, and two zeros that are equal, although 1 divided by them is not.
+        { "let x = if 0.1 + 0.2 == 0.3 then unreachable else 0\n", "unreachable" },
+        { "let f (x: f64) = if x == 0.0 && 1.0 / x < 0.0 then unreachable else 0\n", "unreachable!" },
+        { "let f (x: f64) = if x + 1.0 == x && x < 1e15 && x > -1e15 then unreachable else 0\n",
+          "unreachable" },
+        // Every value is a number.
+        { "let f (x: f64) = if x == x then 1 else unreachable\n", "unreachable" },
+        { "let f (x: f64) (y: f64) = if x < y || x == y || x > y then 1 else unreachable\n", "unreachable" },
+        // Conversions drop the fraction.
+        { "let f (x: f64) = i64 x\n", "narrowing!" },
+        { "let f (x: f64) = if x > -1.0 && x < 256.0 then u8 x else 0\n", "narrowing" },
+        { "let f (x: f64) = if x >= -1.0 && x < 256.0 then u8 x else 0\n", "narrowing!" },
+        { "let f (x: f64) = if x > -1.0 && x <= 256.0 then u8 x else 0\n", "narrowing!" },
+        { "let f (x: f64) = if x >= -9223372036854775808.0 && x < 9223372036854775808.0 then i64 x else 0\n",
+          "narrowing" },
+        { "let f (x: f64) = if x >= -9223372036854775808.0 && x <= 9223372036854775808.0 then i64 x else 0\n",
+          "narrowing!" },
+        { "let f (x: f32) = if x >= -2147483648.0 && x < 2147483648.0 then i32 x else 0\n", "narrowing" },
+        { "let f (x: f64) = bigint x\n", "narrowing!" },
+        { "let f (x: f64) = if x < 1e300 && x > -1e300 then bigint x else bigint 0\n", "narrowing" },
+        // In a list, a record and a contract
+        { "type P = { x: f64; y: f64 }\nlet f (p: P) = if p.y > 1.0 && p.y < 2.0 then p.x / p.y else 0.0\n",
+          "notANumber" },
+        { "let f (total: f64) (n: i64): f64\n    requires n > 0\n  = total / f64 n\n", "notANumber" },
+        { "let f (total: f64) (n: i64): f64\n    requires n >= 0\n  = total / f64 n\n", "notANumber!" },
+        { "let f (xs: list<f64>) = sum xs\n", "overflow, notANumber!" },
+        { "let f (xs: list<u8>) = sum (map i64 xs)\n", "overflow!, notANumber" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.where_elements_come_from")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        // A literal
+        { "let x = map (fun (n: u8) -> 100 / n) [1; 2; 5]\n", "divisionByZero" },
+        { "let x = map (fun (n: u8) -> 100 / n) [1; 0; 5]\n", "divisionByZero!" },
+        { "let f (xs: list<u8>) = map (fun n -> 100 / n) xs\n", "divisionByZero!" },
+        // A range
+        { "let x = map (fun n -> n * 2) [1..5]\n", "overflow" },
+        { "let x = map (fun n -> 100 / n) [1..5]\n", "overflow, divisionByZero" },
+        { "let x = map (fun n -> 100 / n) [0..5]\n", "overflow, divisionByZero!" },
+        { "let f (n: i64) = map (fun i -> i + 1) [1..n]\n", "overflow!" },
+        { "let f (n: i64) = map (fun i -> i - 1) [1..n]\n", "overflow" },
+        { "let x = [for n in [1..5] -> 100 / n]\n", "overflow, divisionByZero" },
+        { "let x = for n in [1..5] do ignore (100 / (n - 3))\n", "overflow, divisionByZero!, overflow" },
+        // An empty one
+        { "let x = map (fun n -> 100 / n) [5..1]\n", "overflow, divisionByZero" },
+        // What was filtered
+        { "let f (xs: list<u8>) = xs |> filter (fun n -> n > 0) |> map (fun n -> 100 / n)\n",
+          "divisionByZero" },
+        { "let f (xs: list<u8>) = xs |> filter (fun n -> n < 9) |> map (fun n -> 100 / n)\n",
+          "divisionByZero!" },
+        { "let f (xs: list<u8>) (d: u8) = xs |> filter (fun n -> n > d) |> map (fun n -> 100 / n)\n",
+          "divisionByZero" },
+        // What was computed
+        { "let f (xs: list<u8>) = xs |> map (fun n -> i64 n + 1) |> map (fun n -> 100 / n)\n",
+          "overflow, divisionByZero, overflow" },
+        { "let f (xs: list<u8>) = xs |> map (fun n -> i64 n) |> map (fun n -> 100 / n)\n",
+          "overflow, divisionByZero!" },
+        // In another order, and only some
+        { "let x = [3; 1; 2] |> sort |> reverse |> take 2 |> map (fun (n: u8) -> 100 / n)\n",
+          "divisionByZero" },
+        { "let x = [3; 0; 2] |> sort |> reverse |> take 2 |> map (fun (n: u8) -> 100 / n)\n",
+          "divisionByZero!" },
+        { "let x = ([1; 2; 3] |> map (fun (n: u8) -> n))[2]\n", "index" },
+        { "let x = ([1; 2; 3] |> map (fun (n: u8) -> n))[3]\n", "index!" },
+        { "let x = ([1; 2; 3] |> filter (fun (n: u8) -> n > 1))[0]\n", "index!" },
+        // Other functions, and the other parameter of fold
+        { "let x = fold 0 (fun (sum: i64) (n: i64) -> 100 / n) [1; 2]\n", "overflow, divisionByZero" },
+        { "let x = fold 0 (fun (sum: i64) (n: i64) -> 100 / sum) [1; 2]\n", "overflow, divisionByZero!" },
+        { "let x = exists (fun (n: u8) -> 100 / n > 3) [1; 2]\n", "divisionByZero" },
+        // A function with a name can be called from elsewhere.
+        { "let inverse (n: u8) = 100 / n\nlet x = map inverse [1; 2]\n", "divisionByZero!" },
+        // Nothing wrong follows from a list that no program gets to see.
+        { "let f (n: u8) = [1 / n] |> map (fun (k: u8) -> 100 / k)\n", "divisionByZero!, divisionByZero!" },
+        { "let f (b: i64) =\n    let xs = map (fun (n: i64) -> n + b) [1; 2]\n    100 / b\n",
+          "overflow!, overflow, divisionByZero!" },
+        // Sizes and times
+        { "let x = 1KB + 2MB\n", "overflow" },
+        { "let f (n: i64) = Size.fromKB n\n", "overflow!" },
+        { "let x = 100 / (Size.fromKB 1).bytes\n", "overflow, divisionByZero, overflow" },
+        { "let x = 2h + 30min\n", "overflow" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.guessed_endings")
+{
+    /// A source, and whether each thing in it that repeats ends, in the order of the source.
+    auto const [source, ends] = GENERATE(table<std::string, std::string>({
+        { "let rec fact (n: i64): i64 = if n <= 1 then 1 else n * fact (n - 1)\n", "fact" },
+        { "let rec fact (n: i64): i64 = if n == 0 then 1 else n * fact (n - 1)\n", "" },
+        { "let rec fact (n: u8): u8 = if n == 0 then 1 else n * fact (n - 1)\n", "fact" },
+        { "let rec fib (n: i64): i64 = if n < 2 then n else fib (n - 1) + fib (n - 2)\n", "fib" },
+        { "let rec half (n: i64): i64 = if n <= 1 then 0 else 1 + half (n / 2)\n", "half" },
+        { "let rec half (n: i64): i64 = if n <= 0 then 0 else 1 + half (n - n / 2)\n", "" },
+        // The distance of two parameters
+        { "let rec up (i: i64) (n: i64): i64 = if i >= n then 0 else up (i + 1) n\n", "up" },
+        { "let rec up (i: i64) (n: i64): i64 = if i >= n then 0 else up (i + 1) (n + 1)\n", "" },
+        // Another parameter than the first, and one call of two that does not get smaller
+        { "let rec f (a: i64) (n: i64): i64 = if n <= 0 then a else f (a + 1) (n - 1)\n", "f" },
+        { "let rec f (n: i64): i64 = if n <= 0 then 0 elif n > 5 then f (n - 1) else f n\n", "" },
+        // With what is required, and as a value, where nobody knows the arguments
+        { "let rec f (n: i64): i64\n    requires n >= 0\n  = if n == 0 then 0 else f (n - 1)\n", "f" },
+        { "let rec f (n: i64): i64 = if n <= 0 then 0 else fold 0 (fun a g -> g (n - 1)) [f]\n", "" },
+        // Two that call each other
+        { "let rec isEven (n: u8): bool = if n == 0 then true else isOdd (n - 1)\n"
+          "and isOdd (n: u8): bool = if n == 0 then false else isEven (n - 1)\n",
+          "isEven isOdd" },
+        { "let rec isEven (n: i64): bool = if n == 0 then true else isOdd (n - 1)\n"
+          "and isOdd (n: i64): bool = if n == 0 then false else isEven (n - 1)\n",
+          "" },
+        // A local one
+        { "let f (n: i64) =\n    let rec go (k: i64): i64 = if k <= 0 then 0 else go (k - 1)\n    go n\n",
+          "go" },
+        // Loops
+        { "let f (n: i64) =\n    let mut i = 0\n    while i < n do\n        i <- i + 1\n", "loop" },
+        { "let f (n: i64) =\n    let mut i = n\n    while i > 0 do\n        i <- i - 1\n", "loop" },
+        { "let f (n: i64) =\n    let mut i = n\n    while i <> 0 do\n        i <- i - 1\n", "" },
+        { "let f (n: u8) =\n    let mut i = n\n    while i <> 0 do\n        i <- i - 1\n", "loop" },
+        { "let f (n: i64) (b: bool) =\n    let mut i = 0\n    while b && i < n do\n        i <- i + 2\n",
+          "loop" },
+        { "let f (n: i64) =\n    let mut i = 0\n    while i < n do\n        if i == 7 then i <- 8\n", "" },
+        { "let f (b: bool) =\n    while b do\n        ()\n", "" },
+    }));
+    CAPTURE(source);
+    CHECK(endingsIn(source) == ends);
 }
 
 TEST_CASE("verifier.contracts")

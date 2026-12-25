@@ -102,7 +102,8 @@ bool hasUnknownName(syntax::TypeExpr const& type)
 
 EffectScheme effectsOfType(syntax::TypeExpr const& type)
 {
-    auto result = EffectScheme { .arrows = {}, .shown = {}, .hasUnknownName = hasUnknownName(type) };
+    auto result =
+        EffectScheme { .arrows = {}, .shown = {}, .kept = {}, .hasUnknownName = hasUnknownName(type) };
     ArrowReader { result.arrows }.type(type);
     return result;
 }

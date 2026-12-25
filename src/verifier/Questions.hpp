@@ -36,6 +36,24 @@ struct Question
     std::optional<typedtree::SourceRange> place;
 };
 
+/// Something that repeats and does not say why it ends. The verifier guesses a number that could get smaller
+/// each time: a parameter, the distance between two, or that in the condition of a loop.
+struct Repetition
+{
+    /// A function that calls itself, or one of a group that call each other.
+    struct Function
+    {
+        std::string name;
+        typedtree::SourceRange body; ///< Where its body is.
+    };
+
+    std::vector<Function> functions;            ///< The functions; empty for a loop.
+    std::optional<typedtree::SourceRange> loop; ///< Where the loop is.
+    std::vector<std::vector<Question>> guesses; ///< It ends if all questions of one guess are proven.
+    /// Whether it can repeat in a way that no question is about, so that no guess helps.
+    bool isOpen = false;
+};
+
 /// The questions about a tree.
 struct Questions
 {
@@ -44,6 +62,7 @@ struct Questions
     /// hold in front of the loop and behind each round, and a `requires` at each use of the function. If
     /// nothing uses it, that has none.
     std::vector<Question> questions;
+    std::vector<Repetition> repetitions; ///< What has no `decreases`.
 };
 
 /// The trees of the modules that a program imports, by the name in an ImportRef. If one is not here, or null,

@@ -135,5 +135,6 @@ These things look like F#, and are different:
 - [Lexical elements](lexical-elements.md): lines, comments, names, reserved words, literals
 - [Grammar](grammar.md): the syntax in a formal notation
 - [Checking files](check.md): `endo check`, its options and its output
+- [What Endo promises](trust.md): what is checked, what is only trusted, and the known holes
 
 [Moving to the new language](../migration.md) lists what changes from the old language.

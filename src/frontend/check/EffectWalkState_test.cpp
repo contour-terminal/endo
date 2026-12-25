@@ -194,9 +194,6 @@ TEST_CASE("EffectWalkState: a text of a ref reads it", "[frontend][effects]")
         // The text of these does not look into them.
         { .source = "let f (g: unit -> ref<i64>) = $\"{g}\"\n", .name = "f", .arrows = "none; + 0" },
         { .source = "let f (l: lazy<ref<i64>>) = $\"{l}\"\n", .name = "f", .arrows = "none" },
-        { .source = "let show x = $\"{lazy x}\"\nlet f (r: ref<i64>) = show r\n",
-          .name = "f",
-          .arrows = "none" },
     });
     CHECK(mismatchesOf(analysed("let total = ref 0\nlet l = lazy $\"{total}\"\n"))
           == "2:17 Lazy given state allowed none\n");
@@ -336,8 +333,95 @@ TEST_CASE("EffectWalkText: which functions of the catalogue make a text", "[fron
     {
         auto const effects = inferEffects(file, {}, {}, builtInLibrary().catalogue, {});
         for (auto const& [node, scheme]: effects.definitions)
+        {
             CHECK(scheme.shown == std::vector<uint32_t> {});
+            // And none keeps one.
+            CHECK(scheme.kept == std::vector<uint32_t> {});
+        }
     }
+}
+
+TEST_CASE("EffectWalkState: a generic function cannot hide a ref in what it gives out", "[frontend][effects]")
+{
+    /// Definitions, what uses them with `r: ref<i64>`, and the mismatches without their places.
+    struct Row
+    {
+        std::string_view definitions;
+        std::string_view use;
+        std::string_view mismatches;
+    };
+
+    auto const rows = std::vector<Row> {
+        { .definitions = "let hide x (wrap: lazy<i64> -> 'b): 'b = wrap (lazy (snd (x, 1)))\n",
+          .use = "hide r (fun l -> l)",
+          .mismatches = "Kept taker hide what r\n" },
+        { .definitions = "type Box = { get: lazy<i64> }\nlet box x = { get = lazy (snd (x, 1)) }\n",
+          .use = "box r",
+          .mismatches = "Kept taker box what r\n" },
+        { .definitions = "let later x = fun () -> x\n",
+          .use = "later r",
+          .mismatches = "Kept taker later what r\n" },
+        // Its text does not show the ref, but it keeps it.
+        { .definitions = "let show x = $\"{lazy x}\"\n",
+          .use = "show r",
+          .mismatches = "Kept taker show what r\n" },
+        { .definitions = "let count xs = lazy (length xs)\n",
+          .use = "count [r]",
+          .mismatches = "Kept taker count\n" },
+        // Through other functions, whatever their order.
+        { .definitions = "let later x = fun () -> x\nlet twice x = later x\n",
+          .use = "twice r",
+          .mismatches = "Kept taker twice what r\n" },
+        { .definitions = "let later x =\n    let get () = x\n    fun () -> get ()\n",
+          .use = "later r",
+          .mismatches = "Kept taker later what r\n" },
+        { .definitions = "let later x =\n    let give y = fun () -> y\n    give x\n",
+          .use = "later r",
+          .mismatches = "Kept taker later what r\n" },
+        { .definitions = "let first x =\n    match x with\n    | Some y -> fun () -> Some y\n    | None -> "
+                         "fun () -> None\n",
+          .use = "first (Some r)",
+          .mismatches = "Kept taker first\n" },
+        { .definitions = "let once x = seq { yield (snd (x, 1)) }\n",
+          .use = "once r",
+          .mismatches = "Kept taker once what r\n" },
+        // A partial application leaves the function.
+        { .definitions = "let pair a b = (a, b)\nlet keep x = pair x\n",
+          .use = "keep r",
+          .mismatches = "Kept taker keep what r\n" },
+        // A function that uses a ref.
+        { .definitions = "let later x = fun () -> x\n",
+          .use = "later (fun () -> r <- 1)",
+          .mismatches = "Kept given state allowed process, gc taker later\n" },
+        // The function does not leave.
+        { .definitions = "let all x ys = map (fun y -> (x, y)) ys\n", .use = "all r [1]", .mismatches = "" },
+        { .definitions = "let pair a b = (a, b)\nlet all x ys = map (pair x) ys\n",
+          .use = "all r [1]",
+          .mismatches = "" },
+        { .definitions = "let compose f g = fun x -> g (f x)\n",
+          .use = "(r.value, compose (fun (n: i64) -> n + 1) (fun (n: i64) -> n * 2))",
+          .mismatches = "" },
+        { .definitions = "let later x = fun () -> x\nlet say (s: str) = println s\n",
+          .use = "(r.value, later 1, later [1], later say)",
+          .mismatches = "" },
+    };
+    auto const withoutPlaces = [](std::string const& text) {
+        auto result = std::string {};
+        for (auto const line: std::views::split(std::string_view { text }, '\n'))
+            if (auto const each = std::string_view { line }; !each.empty())
+                result += std::format("{}\n", each.substr(each.find(' ') + 1));
+        return result;
+    };
+    for (auto const& row: rows)
+    {
+        auto const source = std::format("{}let probe (r: ref<i64>) = {}\n", row.definitions, row.use);
+        INFO(source);
+        CHECK(withoutPlaces(mismatchesOf(analysed(source))) == row.mismatches);
+    }
+
+    auto const file = analysed("let pair a b = (a, b)\nlet later (n: i64) x = fun () -> (n, x)\n");
+    CHECK(file.effects.definitions.at(nodeOf(file, "pair")).kept == std::vector<uint32_t> {});
+    CHECK(file.effects.definitions.at(nodeOf(file, "later")).kept == std::vector<uint32_t> { 0 });
 }
 
 TEST_CASE("EffectWalkState: nothing else looks into a ref", "[frontend][effects]")
@@ -397,6 +481,95 @@ TEST_CASE("EffectWalkState: a field has to say that it changes a ref", "[fronten
     auto const missing = analysed(std::format("type Counter = {{ next: unit -> i64 }}\n{}", Make));
     CHECK(arrowsOf(missing, "make") == "state");
     CHECK(mismatchesOf(missing) == "7:14 Field given state allowed none taker next\n");
+}
+
+TEST_CASE("EffectWalkState: a function that keeps a ref has the effect state", "[frontend][effects]")
+{
+    auto const account = std::string { "type Account = { owner: str; balance: ref<i64> }\n" };
+    auto const onAccount = [&](std::string_view rest) {
+        return account + std::string { rest };
+    };
+    auto const inner = onAccount("let f (a: Account) = fun () -> a.owner\n");
+    auto const each = onAccount("let f (a: Account) = [1; 2] |> each (fun i -> println (i, a.owner))\n");
+    auto const field = onAccount("let f (a: Account) = println a.owner\n");
+    auto const topLevel = onAccount("let acct = { owner = \"a\"; balance = ref 1 }\nlet f () = acct.owner\n");
+    checkArrows({
+        { .source = "let f (r: ref<i64>) = fun () -> snd (r, 1)\n", .name = "f", .arrows = "none; state" },
+        // Each function between the ref and its use keeps it.
+        { .source = "let f (r: ref<i64>) = fun () -> fun () -> snd (r, 1)\n",
+          .name = "f",
+          .arrows = "none; state; state" },
+        { .source = inner, .name = "f", .arrows = "none; state" },
+        { .source = each, .name = "f", .arrows = "console, state" },
+        { .source = field, .name = "f", .arrows = "console" },
+        { .source = topLevel, .name = "f", .arrows = "state" },
+        // A function that lacks some arguments keeps the others.
+        { .source = "let bump (r: ref<i64>) (n: i64) = r <- n\nlet f r = bump r\n",
+          .name = "f",
+          .arrows = "none; state" },
+        { .source = "let second (r: ref<i64>) (a: str) (b: str) = b\nlet f r = second r\n",
+          .name = "f",
+          .arrows = "none; state; state" },
+        { .source = "let second (r: ref<i64>) (b: str) = b\nlet f (r: ref<i64>) = r |> second\n",
+          .name = "f",
+          .arrows = "none; state" },
+        { .source = "let second (r: ref<i64>) (b: str) = b\nlet f r = second r \"b\"\n",
+          .name = "f",
+          .arrows = "none" },
+        // A function that uses one is kept in the same way.
+        { .source = "let f (g: unit -> i64 uses state) = fun () -> snd (g, 1)\n",
+          .name = "f",
+          .arrows = "none; state; state" },
+        { .source = "let f (g: unit -> i64) = fun () -> snd (g, 1)\n",
+          .name = "f",
+          .arrows = "none; + 0; + 0" },
+        // Any other effect needs a call.
+        { .source = "let say (s: str) = println s\nlet f () = fun () -> snd (say, 1)\n",
+          .name = "f",
+          .arrows = "none; none" },
+        { .source = "let f () = (let n = ref 0 in [1] |> each (fun x -> ignore (n, x)))\n",
+          .name = "f",
+          .arrows = "state" },
+    });
+    auto const property =
+        analysed(onAccount("let acct = { owner = \"a\"; balance = ref 1 }\n"
+                           "let Owner with get () = acct.owner and set (v: str) = ignore (acct, v)\n"));
+    CHECK(mismatchesOf(property).empty());
+    CHECK(std::ranges::count_if(property.effects.bodies,
+                                [](auto const& body) { return textOf(body.second.effects) == "state"; })
+          == 2);
+}
+
+TEST_CASE("EffectWalkState: what a lazy or seq keeps", "[frontend][effects]")
+{
+    /// A source and its mismatches.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view mismatches;
+    };
+
+    auto const rows = std::vector<Row> {
+        { .source = "let f (r: ref<i64>) = lazy (snd (r, 1))\n",
+          .mismatches = "1:34 Lazy given none allowed none what r\n" },
+        { .source = "let f (r: ref<i64>) = seq { yield (snd (r, 1)) }\n",
+          .mismatches = "1:41 Seq given none allowed diverge what r\n" },
+        { .source = "type A = { n: ref<i64> }\nlet f (a: A) = lazy (snd (a, 1))\n",
+          .mismatches = "2:27 Lazy given none allowed none what a\n" },
+        { .source = "let f (g: unit -> i64 uses state) = lazy (snd (g, 1))\n",
+          .mismatches = "1:48 Lazy given state allowed none\n" },
+        { .source = "let f (g: unit -> i64) = lazy (snd (g, 1))\n",
+          .mismatches = "1:37 Lazy given none allowed none what g\n" },
+        // What is wrong with what it does is said once.
+        { .source = "let f (g: unit -> i64 uses state) = lazy (g ())\n",
+          .mismatches = "1:43 Lazy given state allowed none\n" },
+        { .source = "let say (s: str) = println s\nlet f () = lazy (snd (say, 1))\n", .mismatches = "" },
+    };
+    for (auto const& row: rows)
+    {
+        INFO(row.source);
+        CHECK(mismatchesOf(analysed(row.source)) == row.mismatches);
+    }
 }
 
 TEST_CASE("EffectWalkState: refs and what runs later", "[frontend][effects]")

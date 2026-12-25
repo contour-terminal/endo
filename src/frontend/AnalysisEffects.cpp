@@ -23,10 +23,11 @@ namespace endo::frontend
 
 namespace
 {
-    /// @return The effects in a type of which it is known that no variable of it is made a text of.
-    [[nodiscard]] EffectScheme withoutTexts(EffectScheme effects)
+    /// @return The effects in a type of which it is known that its variables can stand for any type.
+    [[nodiscard]] EffectScheme withoutLimits(EffectScheme effects)
     {
         effects.shown.emplace();
+        effects.kept.emplace();
         return effects;
     }
 
@@ -95,7 +96,8 @@ namespace
                                                                 : std::nullopt;
         };
         auto const wrap = [](std::vector<LatentEffects> arrows, bool isComplete) {
-            return WrittenEffects { .type = EffectScheme { .arrows = std::move(arrows), .shown = {} },
+            return WrittenEffects { .type =
+                                        EffectScheme { .arrows = std::move(arrows), .shown = {}, .kept = {} },
                                     .isComplete = isComplete };
         };
         auto const* const lambda = wholeLambdaOf(binding);
@@ -178,8 +180,8 @@ namespace
                 });
             auto const holdsFunction = countArrows(_type->types, _type->type) > 0;
             if (parameter == places.parameters().end() || parameter->type == nullptr)
-                return complete(holdsFunction ? std::nullopt : std::optional { withoutTexts({}) });
-            auto facts = complete(withoutTexts(effectsOfType(*parameter->type)));
+                return complete(holdsFunction ? std::nullopt : std::optional { withoutLimits({}) });
+            auto facts = complete(withoutLimits(effectsOfType(*parameter->type)));
             // Without `uses`, a parameter takes any function.
             auto const* const function = std::get_if<syntax::FunctionType>(&parameter->type->node);
             if (holdsFunction && (function == nullptr || !function->uses))
@@ -262,7 +264,7 @@ namespace
                 return ofShellProperty(property->property.form);
             auto const* const function = _catalogue.findFunction(ref.name);
             // One that makes a text takes a ref too: a call of it has the effect `state` then.
-            return function == nullptr ? SymbolFacts {} : complete(withoutTexts(function->effects));
+            return function == nullptr ? SymbolFacts {} : complete(withoutLimits(function->effects));
         }
 
         [[nodiscard]] SymbolFacts operator()(CaseRef const& ref) const { return complete(ofCase(ref)); }
@@ -310,7 +312,7 @@ namespace
                     auto const isGet = kind == syntax::AccessorKind::Get;
                     auto const& type = isGet ? function.type : function.parameters.front().type;
                     if (type && !facts.type)
-                        facts.type = withoutTexts(effectsOfType(*type));
+                        facts.type = withoutLimits(effectsOfType(*type));
                     (isGet ? facts.get : facts.set) = declaredIn(function);
                     facts.hasUses = facts.hasUses || function.clauses.uses.has_value();
                 }
@@ -332,7 +334,9 @@ namespace
         {
             // Each case of the language that is a function takes one value of any type.
             if (ref.type.module == BuiltinModule)
-                return EffectScheme { .arrows = { LatentEffects {} }, .shown = std::vector<uint32_t> {} };
+                return EffectScheme { .arrows = { LatentEffects {} },
+                                      .shown = std::vector<uint32_t> {},
+                                      .kept = std::vector<uint32_t> {} };
             auto const parts = partsOf(ref.type);
             auto const* const cases =
                 parts ? std::get_if<std::vector<CaseParts>>(&parts->definition) : nullptr;
@@ -341,7 +345,7 @@ namespace
             auto const found = std::ranges::find(*cases, ref.name, &CaseParts::name);
             if (found == cases->end())
                 return std::nullopt;
-            auto effects = withoutTexts(EffectScheme {});
+            auto effects = withoutLimits(EffectScheme {});
             for (auto const& part: found->parts)
             {
                 effects.arrows.emplace_back();
@@ -368,7 +372,7 @@ namespace
             // To read a value runs nothing.
             if (countArrows(_type->types, _type->type) == 0)
             {
-                auto facts = complete(withoutTexts({}));
+                auto facts = complete(withoutLimits({}));
                 if (canHoldFunction(_type->types, _type->type) && hasWrongEffects(file, binding))
                     facts.furtherEffects = Answer::NotKnown;
                 return facts;
@@ -382,7 +386,10 @@ namespace
                                  : LatentEffects { .own = body->effects.own, .ofParameters = {} };
             auto written = writtenEffects(binding, *_type, own);
             if (written.type)
-                written.type->shown = shownIn(binding, body);
+            {
+                written.type->shown = limitedIn(binding, body, &BodyEffects::shown);
+                written.type->kept = limitedIn(binding, body, &BodyEffects::kept);
+            }
 
             // The body of a value is only there if it is a `fun`.
             auto const isValue = binding.parameters.empty() && wholeLambdaOf(binding) == nullptr;
@@ -425,9 +432,12 @@ namespace
         }
 
         /// @param body What the function does; null if that is not known.
-        /// @return See EffectScheme::shown, only for its own variables.
-        [[nodiscard]] std::optional<std::vector<uint32_t>> shownIn(syntax::Binding const& binding,
-                                                                   BodyEffects const* body) const
+        /// @param variables Which of its variables: BodyEffects::shown or BodyEffects::kept.
+        /// @return See EffectScheme::shown and EffectScheme::kept, only for its own variables.
+        [[nodiscard]] std::optional<std::vector<uint32_t>> limitedIn(
+            syntax::Binding const& binding,
+            BodyEffects const* body,
+            std::vector<uint32_t> BodyEffects::* variables) const
         {
             auto const& generics = _analysis.typed().generics;
             auto const known = generics.find(binding.target->id);
@@ -438,7 +448,7 @@ namespace
             // With variables of the function around it, the numbers are those of the whole definition.
             auto const& own = known->second.variables;
             auto const isRenumbered = _type->variables.size() == own.size();
-            return body->shown
+            return body->*variables
                    | std::views::transform([&](uint32_t index) { return isRenumbered ? index : own[index]; })
                    | std::ranges::to<std::vector>();
         }
@@ -448,7 +458,7 @@ namespace
         {
             auto const own = LatentEffects { .own = ShellPropertyEffects, .ofParameters = {} };
             auto const isFunction = form == PropertyForm::Function;
-            auto facts = complete(isFunction ? std::nullopt : std::optional { withoutTexts({}) });
+            auto facts = complete(isFunction ? std::nullopt : std::optional { withoutLimits({}) });
             facts.get = isFunction ? std::nullopt : std::optional { own };
             facts.set = form == PropertyForm::ReadOnly ? std::nullopt : std::optional { own };
             return facts;
@@ -464,7 +474,7 @@ namespace
             auto const found = std::ranges::find(*fields, _symbol.name, &TypePart::name);
             if (found == fields->end())
                 return std::nullopt;
-            return withoutTexts(found->effects);
+            return withoutLimits(found->effects);
         }
 
         /// @return What a type is made of, with effects; nothing if it is not known, or built in.

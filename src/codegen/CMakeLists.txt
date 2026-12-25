@@ -1,60 +1,60 @@
-# The code generator, which turns typed trees into WebAssembly modules for Isoline. See ENDO_USE_ISOLINE in cmake/EndoThirdParties.cmake.
-if(ENDO_USE_ISOLINE)
-    add_library(endo-codegen STATIC
-        Bigints.cpp
-        Bigints.hpp
-        Builtins.cpp
-        Builtins.hpp
-        CompiledModule.hpp
-        Compiler.cpp
-        Compiler.hpp
-        Countdown.cpp
-        Countdown.hpp
-        DebugScopes.hpp
-        DebugTables.cpp
-        DebugTables.hpp
-        Exits.hpp
-        FunctionBuilder.cpp
-        FunctionBuilder.hpp
-        FunctionValues.cpp
-        FunctionValues.hpp
-        InstructionRole.hpp
-        Linking.cpp
-        Linking.hpp
-        Loops.hpp
-        Lowering.cpp
-        Lowering.hpp
-        LoweringCleanup.cpp
-        LoweringCommands.cpp
-        LoweringControl.cpp
-        LoweringData.cpp
-        LoweringFunctions.cpp
-        LoweringLibrary.cpp
-        LoweringLoops.cpp
-        LoweringNumbers.cpp
-        LoweringPatterns.cpp
-        LoweringPrompt.cpp
-        LoweringSequences.cpp
-        LoweringStrings.cpp
-        ModuleBuilder.cpp
-        ModuleBuilder.hpp
-        Numbers.cpp
-        Numbers.hpp
-        Objects.cpp
-        Objects.hpp
-        Representation.cpp
-        Representation.hpp
-        RuntimeTypes.cpp
-        RuntimeTypes.hpp
-        Sequences.hpp
-    )
-    target_include_directories(endo-codegen PUBLIC ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(endo-codegen PUBLIC endo-typedtree isoline::core)
-    # Only for the bytes of the runtime module and the literals of bigint.
-    target_link_libraries(endo-codegen PRIVATE endo-runtime)
-    enable_sanitizers(endo-codegen)
-    enable_clang_tidy(endo-codegen)
+# The code generator, which turns typed trees into WebAssembly modules. Of Isoline, it needs only isoline::binary, see
+# ENDO_ISOLINE_LIBRARY in cmake/EndoThirdParties.cmake.
+add_library(endo-codegen STATIC
+    Bigints.cpp
+    Bigints.hpp
+    Builtins.cpp
+    Builtins.hpp
+    CompiledModule.hpp
+    Compiler.cpp
+    Compiler.hpp
+    Countdown.cpp
+    Countdown.hpp
+    DebugScopes.hpp
+    DebugTables.cpp
+    DebugTables.hpp
+    Exits.hpp
+    FunctionBuilder.cpp
+    FunctionBuilder.hpp
+    FunctionValues.cpp
+    FunctionValues.hpp
+    InstructionRole.hpp
+    Linking.cpp
+    Linking.hpp
+    Loops.hpp
+    Lowering.cpp
+    Lowering.hpp
+    LoweringCleanup.cpp
+    LoweringCommands.cpp
+    LoweringControl.cpp
+    LoweringData.cpp
+    LoweringFunctions.cpp
+    LoweringLibrary.cpp
+    LoweringLoops.cpp
+    LoweringNumbers.cpp
+    LoweringPatterns.cpp
+    LoweringPrompt.cpp
+    LoweringSequences.cpp
+    LoweringStrings.cpp
+    ModuleBuilder.cpp
+    ModuleBuilder.hpp
+    Numbers.cpp
+    Numbers.hpp
+    Objects.cpp
+    Objects.hpp
+    Representation.cpp
+    Representation.hpp
+    RuntimeTypes.cpp
+    RuntimeTypes.hpp
+    Sequences.hpp
+)
+target_include_directories(endo-codegen PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(endo-codegen PUBLIC endo-typedtree ${ENDO_ISOLINE_LIBRARY})
+target_link_libraries(endo-codegen PUBLIC endo-runtime-module)
+enable_sanitizers(endo-codegen)
+enable_clang_tidy(endo-codegen)
 
+if(ENDO_USE_ISOLINE)
     # Measures the start of a program for docs/internals/runtime.md. Built only when asked for.
     add_executable(endo-startup-benchmark EXCLUDE_FROM_ALL benchmark/Startup.cpp)
     target_link_libraries(endo-startup-benchmark PRIVATE endo-codegen endo-runtime)

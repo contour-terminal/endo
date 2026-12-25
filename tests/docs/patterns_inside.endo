@@ -32,6 +32,6 @@ println (describe { name = "Ann"; age = Some 30 })
 # => Ann, 30
 
 match (parseI64 "4", parseI64 "x") with
-| (Ok a, Ok b) -> println (a + b)
+| (Ok a, Ok b) -> println (a, b)
 | (Error message, _) | (_, Error message) -> println message
 # => not a whole number

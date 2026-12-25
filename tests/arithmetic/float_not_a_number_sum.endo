@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A sum stops the program if infinities cancel out in it
+# expect: 3.0
+# expect-exit: 1
+# mode: check
+
+uses console
+
+let zero = 0.0
+let big = 1.0 / zero
+println (sum [1.0; 2.0])
+println (sum [big; -big])

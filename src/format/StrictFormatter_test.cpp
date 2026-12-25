@@ -152,6 +152,11 @@ TEST_CASE("StrictFormatter: declarations", "[format]")
             "uses console\n# why\nrequires proof # all\nprintln 1\n",
         },
         {
+            "line without a proof",
+            "without    proof\nlet a = 1\n",
+            "without proof\nlet a = 1\n",
+        },
+        {
             "modules",
             "import A\nopen B with (x,y)\nmodule M =\n  let a = 1\n",
             "import A\nopen B with (x, y)\n\nmodule M =\n    let a = 1\n",

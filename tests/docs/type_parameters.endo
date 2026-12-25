@@ -2,7 +2,7 @@
 #
 # description: Types and functions that work for any type
 # expect: { first = "one"; second = 1 }
-# expect: ("hey!!", 20)
+# expect: ("hey!!", 5)
 # expect:
 # mode: check
 
@@ -17,5 +17,5 @@ println (swap { first = 1; second = "one" })
 
 let twice f x = f (f x)
 
-println (twice (fun s -> s + "!") "hey", twice (_ * 2) 5)
-# => ("hey!!", 20)
+println (twice (fun s -> s + "!") "hey", twice (_ / 2) 20)
+# => ("hey!!", 5)

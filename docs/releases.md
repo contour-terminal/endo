@@ -17,6 +17,7 @@ Endo has a new language, and files for older versions need changes.
 - Names and types of a file are checked before anything of it runs; a faulty statement of `init.endo` is left out
 - Programs are compiled to WebAssembly and run by [Isoline](https://github.com/contour-terminal/isoline)
 - `endo check` checks files without running them
+- The [playground](playground.md) on the website runs programs in one file
 - Commands in files begin with `&`; one that fails ends the script unless it is handled
 - Files say what they do, as in `uses console, fs.read`, and so do functions that other files can use. A script that does
   more than its `uses` line says does not run; `endo check --fix` writes what is missing
@@ -25,8 +26,11 @@ Endo has a new language, and files for older versions need changes.
   is a warning, and they run
 - Functions, loops and types can have [contracts](language/contracts.md). They are checked while a program runs, and
   `endo check --prove` proves that no check can fail
-- A file with the line `requires proof` runs only if all of it is proven, and `endo --proven FILE` asks that of any file
-- A loop or recursion that nothing shows to end needs `decreases …` or `uses diverge`
+- **`endo FILE` runs a file only if all of it is proven**: that no number gets too large, no index is wrong, and
+  everything ends. A file with the line `without proof` runs with its checks as before, and so does any file with
+  `endo --unproven FILE`. The prompt and `init.endo` need no proof
+- An operation on floating point numbers whose result is not a number, such as `0.0 / 0.0`, stops the program
+- A loop or recursion that nothing shows to end needs `decreases …` or `uses diverge`. Simple ones are found by the proof
 
 **Editors**
 
@@ -57,7 +61,6 @@ Endo has a new language, and files for older versions need changes.
 - Process substitution (`<(…)`, `>(…)`)
 - In editors: everything but error messages, hover, completion, go to definition, formatting and debugging
 - In builds with the experimental AI agent: MCP servers, and settings of the agent in `init.endo`
-- The playground on the website
 
 ### 0.2 -- The Old Language (not released, branch `release/0.2`)
 

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
@@ -109,6 +111,44 @@ namespace
         return from.numberClass == NumberClass::Signed || from.bits >= to.bits;
     }
 
+    /// @return The value of a float literal, also behind a minus; nothing for any other expression.
+    std::optional<double> literalOf(Tree const& tree, ExprId id)
+    {
+        auto const& expr = tree.expr(id);
+        if (std::holds_alternative<NegateExpr>(expr.kind) && !expr.children.empty())
+            return literalOf(tree, expr.children.front());
+        auto const* const literal = std::get_if<FloatExpr>(&expr.kind);
+        return literal == nullptr ? std::nullopt : std::optional { literal->value };
+    }
+
+    /// No operand is not-a-number, since each operation that could make one has the mark. But it can be
+    /// infinite.
+    /// @param expr A float, computed from two others.
+    /// @return Whether some operands could give not-a-number. A literal often shows that none can.
+    bool canBeNotANumber(Tree const& tree, Expr const& expr, ArithOp op)
+    {
+        auto const anyLiteral = [&](auto const& isFine) {
+            return std::ranges::any_of(expr.children, [&](ExprId id) {
+                auto const value = literalOf(tree, id);
+                return value && std::isfinite(*value) && isFine(*value);
+            });
+        };
+        switch (op)
+        {
+            // Only two infinities can cancel out.
+            case ArithOp::Add:
+            case ArithOp::Sub: return !anyLiteral([](double) { return true; });
+            // Only 0 times infinity, 0 / 0, and infinity / infinity.
+            case ArithOp::Mul:
+            case ArithOp::Div: return !anyLiteral([](double value) { return value != 0.0; });
+            case ArithOp::Mod: return true;
+            case ArithOp::Pow: break;
+        }
+        // Only a negative number with a fraction in its exponent.
+        auto const exponent = expr.children.size() < 2 ? std::nullopt : literalOf(tree, expr.children[1]);
+        return !exponent || !std::isfinite(*exponent) || std::trunc(*exponent) != *exponent;
+    }
+
     std::optional<MarkPlace> placeOf(Tree const& tree, Expr const& expr)
     {
         if (auto const* arith = std::get_if<ArithExpr>(&expr.kind))
@@ -148,6 +188,10 @@ std::vector<MarkKind> requiredMarks(Tree const& tree, Expr const& expr)
     for (auto const& rule: MarkRules)
         if (rule.place == place && (rule.types & type) != 0)
             marks.push_back(rule.mark);
+    if (auto const* const arith = std::get_if<ArithExpr>(&expr.kind);
+        arith != nullptr && type == std::to_underlying(NumberClass::Float)
+        && canBeNotANumber(tree, expr, arith->op))
+        marks.push_back(MarkKind::NotANumber);
     return marks;
 }
 

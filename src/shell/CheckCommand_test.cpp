@@ -1429,20 +1429,27 @@ TEST_CASE("CheckCommand: what no proof is about is an error too")
     auto files = InMemoryFileSystem {};
     auto questions = 0;
     auto const proven = withSolver({ .answer = Answer::Proven, .example = {}, .reason = {} }, questions);
-    auto const outputFor = [&](std::string_view source) {
+    auto const outputWith = [&](auto const& solver, std::string_view source) {
         REQUIRE(files.writeFile("/p/a.endo", std::string { source }).has_value());
-        auto const outcome = run(files, { "/p/a.endo", "--prove" }, proven);
+        auto const outcome = run(files, { "/p/a.endo", "--prove" }, solver);
         CHECK(outcome.status == (outcome.err.empty() ? 0 : 1));
         return outcome.err.substr(0, outcome.err.find('\n'));
     };
+    auto const outputFor = [&](std::string_view source) {
+        return outputWith(proven, source);
+    };
 
-    // A loop that seems to end, without a measure and with one
-    constexpr auto Loop = std::string_view { "let f (n: i64) =\n    let mut k = n\n    while k > 0 do\n" };
-    CHECK(outputFor(std::format("{}        k <- k - 1\n    k\n", Loop))
-          == "error: nothing proves that this loop ends");
+    // What repeats ends without a measure only if a guess is proven.
+    auto const unknown = withSolver({ .answer = Answer::Unknown, .example = {}, .reason = {} }, questions);
+    constexpr auto Loop = std::string_view { "let f (n: bigint) =\n    let mut k = n\n    while k > 0 do\n" };
+    constexpr auto Recursion =
+        std::string_view { "let rec f (n: bigint): bigint = if n < 1 then n else f (n - 1)\n" };
+    auto const loop = std::format("{}        k <- k - 1\n    k\n", Loop);
+    CHECK(outputWith(unknown, loop) == "error: nothing proves that this loop ends");
+    CHECK(outputWith(unknown, Recursion) == "error: nothing proves that 'f' ends");
+    CHECK(outputFor(loop).empty());
+    CHECK(outputFor(Recursion).empty());
     CHECK(outputFor(std::format("{}        decreases k\n        k <- k - 1\n    k\n", Loop)).empty());
-    CHECK(outputFor("let rec f (n: i64): i64 = if n < 1 then 0 else f (n - 1)\n")
-          == "error: nothing proves that 'f' ends");
     // Who says so may go on for ever.
     CHECK(outputFor("let rec f (n: i64): i64 uses diverge\n  = f (n + 1)\n").empty());
     // Conditions that the running program does not check either

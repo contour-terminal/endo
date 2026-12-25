@@ -745,7 +745,7 @@ namespace
             if (file.uses)
                 add(file.uses->range);
             if (file.proof)
-                add(*file.proof);
+                add(file.proof->range);
             for (auto const& comment: file.comments)
                 if (comment.place == syntax::CommentPlace::OwnLine)
                     add(comment.range);

@@ -1,24 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <string>
 #include <vector>
 
+#include <runtime/FloatText.hpp>
 #include <runtime/HostFunctions.hpp>
 
 namespace endo::runtime
 {
-
-/// A float as programs print it: with the fewest digits that read back equal, as docs/internals/typed-tree.md
-/// says under "Printing".
-/// @param value The number.
-/// @return Its text, at most 32 bytes.
-[[nodiscard]] std::string floatText(float value);
-
-/// As above, for an `f64`.
-/// @param value The number.
-/// @return Its text, at most 32 bytes.
-[[nodiscard]] std::string floatText(double value);
 
 /// The host functions for floats. There is one for each width, whose name ends in `_f32` or `_f64`; below,
 /// `f` stands for that type.

@@ -126,9 +126,11 @@ CheckedFile checkFile(syntax::File file,
 {
     auto const name = file.name;
     if (file.proof && kind == typedtree::FileKind::Session)
-        diagnostics.error(*file.proof,
+        diagnostics.error(file.proof->range,
                           "a session file runs without a proof, as the prompt does",
-                          "remove the line, or move the code to a module that has it");
+                          file.proof->wish == syntax::ProofWish::Required
+                              ? "remove the line, or move the code to a module that has it"
+                              : "remove the line");
     auto names = resolve(std::move(file),
                          kind,
                          catalogue,

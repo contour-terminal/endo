@@ -158,8 +158,16 @@ namespace
                                 frontend::DefaultEffectChecks,
                                 codegen::InterruptChecks::InLongRuns,
                                 { .demand = demand, .solver = [&] { return solverFor(path); } })
-            .transform_error(
-                [](program::Rejection const& rejection) { return linesOf(rejection.diagnostics); });
+            .transform_error([&](program::Rejection const& rejection) {
+                auto lines = linesOf(rejection.diagnostics);
+                if (rejection.isWaivable)
+                    lines.push_back(std::format("endo: {} did not start, since it is not proven; the line "
+                                                "'without proof' in it lets it "
+                                                "run with checks, and so does: endo --unproven {}",
+                                                frontend::printable(path.filename().string()),
+                                                frontend::printable(path.string())));
+                return lines;
+            });
     }
 
     /// Reads and compiles a file with source.

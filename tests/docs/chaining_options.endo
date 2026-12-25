@@ -3,7 +3,7 @@
 # description: Working with values that may be missing
 # expect: (Some "Alice", None)
 # expect: no nickname
-# expect: 21
+# expect: 20
 # expect: (0, true)
 # expect:
 # mode: check
@@ -20,8 +20,8 @@ println (person?.name, person?.nickname)
 println (person?.nickname ?| "no nickname")
 # => no nickname
 
-println (Some 20 |> Option.map (_ + 1) |> Option.defaultValue 0)
-# => 21
+println (Some 20 |> Option.map toText |> Option.defaultValue "none")
+# => 20
 
 println (parseI64 "x" ?| 0, person.isSome)
 # => (0, true)

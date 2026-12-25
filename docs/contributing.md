@@ -218,10 +218,28 @@ your idea is already planned. When proposing a new feature:
 src/
   lexer/ frontend/   # The language: tokens, parser, names, types, rules
   codegen/ runtime/  # Compiles to WebAssembly, and runs it with Isoline
+  playground/        # The compiler as WebAssembly, for the page on the web site
   endo-test/         # .endo test runner (standalone, no Catch2)
   shell/             # Shell runtime (builtins, job control, prompt)
 tests/               # .endo test files (language behavior tests)
 ```
+
+## Playground
+
+The [playground](playground.md) is built with [Emscripten](https://emscripten.org/) 7.0.5. The build needs one
+tool and the tables of libunicode, which are built for your machine first:
+
+```bash
+cmake --preset clang-release
+cmake --build build/clang-release --target endo-assemble-wat unicode
+source /path/to/emsdk/emsdk_env.sh
+cmake --preset emscripten-release -DENDO_HOST_TOOLS_DIR=$PWD/build/clang-release/src/runtime
+cmake --build --preset emscripten-release --target endo-playground
+```
+
+Then, in `build/emscripten-release/src/playground`, `node node.mjs FILE.endo` runs a program as the page does, and
+`node test.mjs ../../../../tests` runs all tests that need no system; `node --test run_test.mjs` tests the rest. The page itself is in `docs/assets/playground`. To
+see it, copy `endo-playground.mjs`, `endo-playground.wasm`, `run.mjs` and `values.wasm` there and call `mkdocs serve`.
 
 ## Roadmap Reference
 

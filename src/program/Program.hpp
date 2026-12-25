@@ -57,6 +57,8 @@ struct Rejection
     RejectionKind kind {}; ///< Why.
     std::vector<frontend::Diagnostic>
         diagnostics; ///< The reasons, each with its place. Has an error at least.
+    /// For NotProven: whether it could run without that proof, since no file asks for it itself.
+    bool isWaivable = false;
 };
 
 /// Checks and compiles a source file and the modules that it imports.

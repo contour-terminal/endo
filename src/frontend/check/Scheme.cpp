@@ -259,11 +259,17 @@ namespace
     /// The limit of a variable that cannot stand for a type that holds a ref, see EffectScheme::shown.
     constexpr auto RefFree = std::string_view { "refFree" };
 
-    /// @param shown See EffectScheme::shown: if it is not known, all variables count.
+    /// The limit of a variable whose values are kept, see EffectScheme::kept. It implies RefFree.
+    constexpr auto Crosses = std::string_view { "crosses" };
+
+    /// @param effects See EffectScheme::shown and EffectScheme::kept: if one is not known, all variables
+    /// count.
     /// @return The limits as they stand behind a name, `<'a: ordered>`; empty if there are none.
-    [[nodiscard]] std::string limitListOf(Scheme const& scheme,
-                                          std::optional<std::vector<uint32_t>> const& shown)
+    [[nodiscard]] std::string limitListOf(Scheme const& scheme, EffectScheme const& effects)
     {
+        auto const counts = [](std::optional<std::vector<uint32_t>> const& variables, std::size_t index) {
+            return !variables || std::ranges::contains(*variables, index);
+        };
         auto list = std::string {};
         for (auto const index: std::views::iota(std::size_t { 0 }, scheme.variables.size()))
         {
@@ -277,7 +283,9 @@ namespace
             // What can be compared, and any number, holds no ref.
             auto const canHoldRef =
                 std::ranges::all_of(limits, [](TypeLimit limit) { return limit == TypeLimit::FunctionFree; });
-            if (canHoldRef && (!shown || std::ranges::contains(*shown, index)))
+            if (canHoldRef && counts(effects.kept, index))
+                add(Crosses);
+            else if (canHoldRef && counts(effects.shown, index))
                 add(RefFree);
             if (names.empty())
                 continue;
@@ -323,7 +331,7 @@ std::string declarationOf(std::string_view name,
     auto writer = TypeWriter { scheme.types, &effects };
     auto const type =
         parameterNames.empty() ? writer(scheme.type) : writer.definition(scheme.type, parameterNames);
-    return std::format("{}{} : {}", name, limitListOf(scheme, effects.shown), type);
+    return std::format("{}{} : {}", name, limitListOf(scheme, effects), type);
 }
 
 } // namespace endo::frontend
