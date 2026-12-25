@@ -481,13 +481,13 @@ val charRange : str -> str -> list<str>
 val File.open : str -> str -> result<FileHandle, str> uses fs.read, fs.write gives new
 
 /// A buffer with the same value `count` times; an empty one if `count` is below 1.
-val Buffer.make : i64 -> 'a -> Buffer<'a> keeps
+val Buffer.make : i64 -> 'a -> Buffer<'a> gives new keeps
 
 /// Ends a buffer before the end of its name. Nobody has to call it.
 val Buffer.free : own Buffer<'a> -> unit
 
 /// A buffer with the elements of a list.
-val Buffer.ofList : list<'a> -> Buffer<'a> keeps
+val Buffer.ofList : list<'a> -> Buffer<'a> gives new keeps
 
 /// The elements of a buffer as a list, which does not change with it.
 val Buffer.toList : Buffer<'a> -> list<'a>

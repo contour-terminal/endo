@@ -556,7 +556,8 @@ TEST_CASE("Catalogue: who gives a value to be closed has the effects of closing 
         if (type.closedBy.empty())
             continue;
         auto const closing = whenCalled(type.closedBy).own;
-        CHECK_FALSE(closing.empty());
+        // Nobody sees that memory is free again.
+        CHECK(closing.empty() == (type.name == "Buffer"));
         for (auto const& function: Catalogue::builtIn().functions())
         {
             if (!mentions(function.type.types, resultOf(function), type.name))
@@ -568,7 +569,9 @@ TEST_CASE("Catalogue: who gives a value to be closed has the effects of closing 
         }
     }
     std::ranges::sort(givers);
-    CHECK(givers == std::vector<std::string_view> { "File.open", "Server.listen", "Server.next" });
+    CHECK(givers
+          == std::vector<std::string_view> {
+              "Buffer.make", "Buffer.ofList", "File.open", "Server.listen", "Server.next" });
 }
 
 TEST_CASE("Catalogue: the functions with a text behind them", "[frontend][catalogue]")
