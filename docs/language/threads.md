@@ -37,8 +37,8 @@ All three return when every call has. So no thread is left behind, and there is 
 
 There are never more threads than processors. A function that runs on a thread can use `Thread.map` as well.
 
-**When it pays:** for calls that take long, such as computing much or waiting for a server. For `n + 1`, a plain `map` is
-faster, since everything that a thread gets and gives is copied.
+**When it pays:** for calls that take long, such as computing much or waiting for a server. For calls as small as `n + 1`,
+nothing is gained, since everything that a thread gets and gives is copied.
 
 ## Serving
 

@@ -253,14 +253,15 @@ jobs:
     - name: Build
       env:
         TSAN_OPTIONS: suppressions=${{ github.workspace }}/cmake/tsan-suppressions.txt
-      run: cmake --build build/clang-tsan --target endo-test test-endo-runtime
+      run: cmake --build build/clang-tsan --target endo-test test-endo-program test-endo-runtime
 
     - name: Test
       env:
         TSAN_OPTIONS: suppressions=${{ github.workspace }}/cmake/tsan-suppressions.txt
       run: |
         set -e
-        build/clang-tsan/src/runtime/test-endo-runtime "Threads*,Locks*"
+        build/clang-tsan/src/runtime/test-endo-runtime "Threads*,Locks*,natives.Connections*"
+        build/clang-tsan/src/program/test-endo-program "Program.a_server*"
         for round in $(seq 20); do
           build/clang-tsan/src/endo-test/endo-test --dir tests/threads
         done
