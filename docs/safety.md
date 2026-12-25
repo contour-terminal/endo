@@ -12,6 +12,7 @@ then.** `endo FILE` starts a script only if it is proven that
 - every function is called as its contract asks, and gives what its contract says,
 - everything ends, or the script says that it may go on for ever,
 - no value with one owner is used after it was closed or given away,
+- no thread changes what another one is looking at,
 - the script does nothing to files, the network or other programs that it does not say.
 
 If one of these is open, nothing of the script runs. Endo names the place, and often an example of what goes wrong.
@@ -104,6 +105,12 @@ error: 'job' was handed over in line 12, so it cannot be used here
 ```
 
 This is a borrow checker without lifetimes to write. See [Ownership](language/ownership.md).
+
+## Threads
+
+A program can use [several threads](language/threads.md), and two mistakes that are hard to find elsewhere cannot be
+written: a data race, since what a thread gets is a copy and nobody shares a variable, and a circle of locks whose levels
+the source shows, since they are only taken in one order.
 
 ## When You Do Not Want a Proof
 

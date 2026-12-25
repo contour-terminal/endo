@@ -123,6 +123,17 @@ division by zero and a negative exponent, the `checked…` functions give `None`
 
 `x.isSome` and `x.isNone`, and `r.isOk` and `r.isError` for a `result`, are of the type `bool`.
 
+## Threads
+
+| Function | Result |
+|---|---|
+| `Thread.map f xs`, `Thread.each f xs` | as `map` and `each`, with several calls at once |
+| `Thread.both f g` | the results of two functions that run at once |
+| `Lock.make x`, `Lock.at level x` | a lock that guards a value |
+| `Lock.read lock f`, `Lock.change lock f` | gives `f` the value; lets `f` change it |
+
+[Threads](threads.md) explains what a thread can use, and what the levels of locks are for.
+
 ## Files
 
 | Function | Result |

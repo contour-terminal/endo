@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Threads start programs at the same time, and each gets the end of its own
+# expect: [true]
+# expect:
+# only-on: posix
+# mode: check
+
+uses console, process, threads
+
+let run (n: i64): bool = (exec (if n % 2 == 0 then "true" else "false") []).isOk == (n % 2 == 0)
+
+println ([1 .. 40] |> Thread.map run |> distinct)

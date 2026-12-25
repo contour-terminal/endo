@@ -36,6 +36,8 @@ Endo has a new language, and files for older versions need changes.
 - Types can [depend on values](language/contracts.md#types-that-depend-on-values): `Vec<str, 'n>` is a list with `'n`
   elements, and `Index<3>` a number below 3. Conditions can also stand [inside of `option`, `result` and
   tuples](language/contracts.md#inside-of-other-types), and [say what a function gets](language/contracts.md#what-a-function-gets)
+- **[Threads](language/threads.md)**: `Thread.map`, `Thread.each` and `Thread.both` use all processors, and a `Lock`
+  guards what threads change together. A data race cannot be written, and locks are taken in the order of their levels
 - An operation on floating point numbers whose result is not a number, such as `0.0 / 0.0`, stops the program
 - A loop or recursion that nothing shows to end needs `decreases …` or `uses diverge`. Simple ones are found by the proof
 

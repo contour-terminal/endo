@@ -5,16 +5,17 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include <isoline/api/Types.hpp>
+#include <platform/LargeThread.hpp>
 #include <runtime/RuntimeModule.hpp>
 
 /// @file Threads.hpp
@@ -172,7 +173,7 @@ class Threads
     std::size_t _idle = 0;                           ///< How many threads wait for calls.
     std::size_t _starting = 0;                       ///< How many threads make their workers.
     bool _isEnding = false;                          ///< Whether the threads are to end.
-    std::vector<std::thread> _threads;               ///< Last, as they use the others.
+    std::deque<platform::LargeThread> _threads;      ///< Last, as they use the others.
 };
 
 } // namespace endo::runtime

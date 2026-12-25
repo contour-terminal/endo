@@ -26,8 +26,8 @@ Threads::~Threads()
             work->isStopped = true;
     }
     _hasWork.notify_all();
-    for (auto& thread: _threads)
-        thread.join();
+    // Waits for each of them.
+    _threads.clear();
 }
 
 void Threads::provideWorkers(MakeWorker make)
@@ -57,6 +57,7 @@ void Threads::give(int32_t work, std::string argument)
         if (_make && _idle + _starting + 1 < waitingCalls() && _threads.size() < _most)
             try
             {
+                // Counted first, as it may run at once. The mutex keeps it waiting until this is done.
                 _threads.emplace_back([this] { run(); });
                 ++_starting;
             }

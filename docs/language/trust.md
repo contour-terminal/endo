@@ -35,7 +35,9 @@ Nobody proves these. A mistake in one of them can make a promise of this page wr
 - what built-in functions such as `File.open` say about their effects,
 - the proofs that endo has kept from earlier runs, which are files of the user. Whoever can change them can also
   change the program,
-- the operating system.
+- the operating system,
+- for [threads](threads.md), that what the threads of endo itself share is guarded: ThreadSanitizer looks for mistakes
+  there while tests run, but that is no proof.
 
 ## What to Look At
 

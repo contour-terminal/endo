@@ -211,6 +211,61 @@ jobs:
         "$endo" agent status 2>&1 | grep -q "not available in this build"
         ! "$endo" --help | grep -q "AGENT COMMANDS"
 
+  # What endo itself shares between the threads of a program: nothing else would find a race there.
+  thread-sanitizer:
+    runs-on: ubuntu-latest
+    name: "Linux x86_64 (threads)"
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # full history + tags so the version is derived correctly
+
+    - name: Install clang
+      run: |
+        wget https://apt.llvm.org/llvm.sh
+        chmod +x llvm.sh
+        sudo ./llvm.sh ${{ env.LLVM_VERSION }}
+
+    - name: ccache
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ccache-linux-threads
+        max-size: 1G
+
+    - name: Install CMake
+      uses: ssrobins/install-cmake@v1
+
+    - name: Install Ninja
+      uses: seanmiddleditch/gha-setup-ninja@master
+
+    # The kernel of the runner places memory so randomly that ThreadSanitizer sometimes does not start.
+    - name: Prepare the kernel for ThreadSanitizer
+      run: sudo sysctl vm.mmap_rnd_bits=28
+
+    - name: Configure CMake
+      run: >
+        cmake --preset clang-tsan
+        -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
+        -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
+
+    # Tools of endo run during the build, too.
+    - name: Build
+      env:
+        TSAN_OPTIONS: suppressions=${{ github.workspace }}/cmake/tsan-suppressions.txt
+      run: cmake --build build/clang-tsan --target endo-test test-endo-runtime
+
+    - name: Test
+      env:
+        TSAN_OPTIONS: suppressions=${{ github.workspace }}/cmake/tsan-suppressions.txt
+      run: |
+        set -e
+        build/clang-tsan/src/runtime/test-endo-runtime "Threads*,Locks*"
+        for round in $(seq 20); do
+          build/clang-tsan/src/endo-test/endo-test --dir tests/threads
+        done
+      timeout-minutes: 20
+
   # In Alpine Linux, since its C library, musl, may be part of an executable that we give to others.
   static-build:
     runs-on: ubuntu-latest

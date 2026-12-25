@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The sample of docs/language/threads.md for Thread.map
+# expect: [1; 8; 21; 55]
+# mode: check
+
+uses console, threads
+
+let rec fib (n: bigint): bigint
+    decreases n
+  = if n < 2 then n else fib (n - 1) + fib (n - 2)
+
+println ([1; 6; 8; 10] |> Thread.map fib)

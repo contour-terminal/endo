@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A thread has as much stack as the main one
+# expect: [5000; 5000]
+# expect:
+# mode: check
+
+uses console, threads
+
+let rec count (n: i64): i64 = if n == 0 then 0 else 1 + count (n - 1)
+
+println ([5000; 5000] |> Thread.map count)

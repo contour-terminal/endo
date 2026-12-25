@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The sample of docs/language/threads.md for levels
+# expect: ["pen"; ""]
+# mode: check
+
+uses console, shared 10
+
+let zero: bigint = 0
+let sold = Lock.at 10 zero
+let journal = Lock.at 20 [""]
+
+let sell (item: str): unit
+    uses shared 10
+  = Lock.change sold (fun (count: mut bigint) ->
+        count <- count + 1
+        Lock.change journal (fun (lines: mut list<str>) -> lines <- item :: lines))
+
+sell "pen"
+println (Lock.read journal (fun lines -> lines))

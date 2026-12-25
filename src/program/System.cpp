@@ -78,7 +78,10 @@ std::expected<runtime::Session, std::string> System::createSession(runtime::Host
 
 std::expected<runtime::ThreadSession, std::string> System::createThreadSession(runtime::Host& host) const
 {
-    auto system = std::make_shared<System>(_surroundings);
+    auto surroundings = _surroundings;
+    // It can ask the terminal, which must not happen twice at the same time.
+    surroundings.terminal.sixel = {};
+    auto system = std::make_shared<System>(std::move(surroundings));
     return system->createSession(host).transform([&](runtime::Session session) {
         return runtime::ThreadSession { .system = system, .session = std::move(session) };
     });
