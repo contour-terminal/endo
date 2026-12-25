@@ -619,6 +619,18 @@ class Lowerer
     /// that.
     /// @param type Null if not written.
     void addKnown(std::vector<ExprId>& statements, syntax::TypeExpr const* type, LocalId local);
+    /// Does the same for the names in a pattern, by the types that were found for them, as for `p` in `Some
+    /// p` if the value is an `option<Port>`.
+    /// @param pattern One whose names are bound.
+    void addKnown(std::vector<ExprId>& statements, syntax::Pattern const& pattern);
+    /// @param pattern One whose names are bound.
+    /// @return An expression behind what the types of the names say, or itself if that is nothing.
+    [[nodiscard]] ExprId behindKnown(syntax::Pattern const& pattern, ExprId value);
+    /// @param node The expression or pattern that the value is of.
+    /// @return The value with what its type says about it, or itself if that is nothing.
+    [[nodiscard]] ExprId withKnown(ExprId value, syntax::NodeId node);
+    /// @return The function for the condition in the type of an expression or pattern, if it has one.
+    [[nodiscard]] std::optional<typedtree::Target> conditionAt(syntax::NodeId node);
     /// @return A number of a type that is its own, as `bigint` if the other one has another type.
     [[nodiscard]] std::pair<ExprId, ExprId> sameNumbers(ExprId left, ExprId right, TypeId computed);
     /// Takes a value apart: a `match` with one arm.

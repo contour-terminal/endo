@@ -35,6 +35,9 @@ struct InferredTypes
 {
     /// The type of each expression and pattern, by NodeId; none for other nodes and what was not looked at.
     std::vector<std::optional<TermId>> typeOf;
+    /// The expressions and patterns whose type has a condition and no arguments, with its name. In `typeOf`,
+    /// they have the type that it is made of.
+    std::unordered_map<syntax::NodeId, TypeName> conditions;
     /// What the variables stand for at each use of something generic.
     std::unordered_map<syntax::NodeId, std::vector<TermId>> typeArguments;
     /// The type of each name that a definition gives, by the node of its NamePattern. For a property it is

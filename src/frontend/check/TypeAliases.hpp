@@ -29,6 +29,9 @@ class TypeAliases
     /// @return Whether a type with a condition is a part of a type.
     [[nodiscard]] bool isIn(TermId type) const;
 
+    /// @return The name of a type that has a condition and no arguments, such as `Port`; nothing for others.
+    [[nodiscard]] std::optional<TypeName> nameIfAlias(TermId type) const;
+
     /// @return The type that a type with a condition is made of, down to one without; other types as they
     /// are.
     [[nodiscard]] TermId plain(TermId type) const;

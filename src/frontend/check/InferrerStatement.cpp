@@ -61,8 +61,14 @@ InferredTypes Inferrer::run() &&
     // Values with a condition do not differ from others when the program runs.
     if (_declared.hasAliases())
     {
-        for (auto& type: _result.typeOf)
-            type = type.transform([&](TermId known) { return _aliases.erased(known); });
+        for (auto const& [index, type]: std::views::enumerate(_result.typeOf))
+        {
+            if (!type)
+                continue;
+            if (auto name = _aliases.nameIfAlias(*type))
+                _result.conditions.emplace(static_cast<syntax::NodeId>(index), *std::move(name));
+            type = _aliases.erased(*type);
+        }
         for (auto& [node, arguments]: _result.typeArguments)
             for (auto& argument: arguments)
                 argument = _aliases.erased(argument);

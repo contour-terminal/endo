@@ -384,8 +384,8 @@ LocalId Lowerer::letParts(syntax::Let const& let,
         auto names = PatternNames { .areCopies = true, .only = text, .copies = {}, .locals = {} };
         auto const parts = pattern(*binding.target, names);
         auto const part = localAt(names.copies.front().second, name->range);
-        auto const content =
-            takeApart(localAt(whole, binding.target->range), parts, part, binding.target->range);
+        auto const content = withKnown(
+            takeApart(localAt(whole, binding.target->range), parts, part, binding.target->range), name->id);
         block.add(add(
             typedtree::LetExpr { .local = bindName(*name, isMutable), .name = text, .isMutable = isMutable },
             _unit,
@@ -671,6 +671,7 @@ ExprId Lowerer::checkedRound(syntax::Stmt const& statement, syntax::For const& l
 {
     // Its `invariant` can name the element, so it holds in front of each round.
     auto statements = std::vector<ExprId> {};
+    addKnown(statements, *loop.pattern);
     addChecks(statements, loop.clauses, syntax::ClauseKind::Invariant);
     addKnownOfVariables(statements, statement);
     auto const body = lower(*loop.body);

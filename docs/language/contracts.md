@@ -244,7 +244,9 @@ If neither helps, `without proof` lets the file run with its checks.
   as in `map (fun (x: i64 where self > 0) -> 10 / x) xs`. If any other function calls it, nothing proves its condition.
 - A `where` inside of another type than a list, as in `option<(i64 where self > 0)>`, or in the type of a field of a
   generic type is read, but not checked. A program with one does not run. Give the type a name, as in
-  `type Port = i64 where …`. The same goes for a `let mut` at the top level of a module or of the prompt, and for the
+  `type Port = i64 where …`: then `option<Port>`, `(str, Port)` and `Box<Port>` work, and `--prove` knows the condition
+  of what comes out of them.
+- The same goes for the condition of a `let mut` at the top level of a module or of the prompt, and for that of the
   elements of a list in a file that declares a type `list` of its own.
 - A type with a value parameter, as in `type Below<'n: i64> = i64 where self < 'n`, is read, but not checked either.
 - Only what stands below a type can make a value of it with `Port n` or `tryPort n`. A program that does so above the

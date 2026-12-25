@@ -73,9 +73,12 @@ ExprId Lowerer::betweenClauses(FunctionParts const& function, TypeId result, Pos
     auto const* const own = function.definition == nullptr ? nullptr : &function.definition->clauses;
     auto statements = std::vector<ExprId> {};
     for (auto const& parameter: function.parameters)
-        if (std::holds_alternative<syntax::NamePattern>(parameter.pattern->node))
-            if (auto const* const target = targetOf(parameter.pattern->id))
-                addKnown(statements, parameter.type.get(), _body.names.at(std::get<LocalRef>(*target).local));
+        if (auto const* const target = targetOf(parameter.pattern->id);
+            target != nullptr && conditionOf(parameter.type.get())
+            && std::holds_alternative<syntax::NamePattern>(parameter.pattern->node))
+            addKnown(statements, parameter.type.get(), _body.names.at(std::get<LocalRef>(*target).local));
+        else
+            addKnown(statements, *parameter.pattern);
     for (auto const* const clauses: { own, function.clauses })
         if (clauses != nullptr)
             addChecks(statements, *clauses, Requires);
@@ -373,6 +376,57 @@ void Lowerer::addKnown(std::vector<ExprId>& statements, syntax::TypeExpr const* 
         statements.push_back(checkThat(fulfils(localAt(local, type->range), *condition, {}, type->range),
                                        typedtree::MarkKind::Known,
                                        type->range));
+}
+
+std::optional<typedtree::Target> Lowerer::conditionAt(syntax::NodeId node)
+{
+    auto const known = _file.conditions.find(node);
+    return known == _file.conditions.end() ? std::nullopt
+                                           : conditionOf(known->second.module, known->second.name);
+}
+
+void Lowerer::addKnown(std::vector<ExprId>& statements, syntax::Pattern const& pattern)
+{
+    for (auto const* const name: namesOf(pattern))
+    {
+        auto const* const target = targetOf(name->id);
+        auto const* const local = target == nullptr ? nullptr : std::get_if<LocalRef>(target);
+        if (local == nullptr)
+            continue;
+        if (auto const condition = conditionAt(name->id))
+            statements.push_back(checkThat(
+                fulfils(localAt(_body.names.at(local->local), name->range), *condition, {}, name->range),
+                typedtree::MarkKind::Known,
+                name->range));
+    }
+}
+
+ExprId Lowerer::behindKnown(syntax::Pattern const& pattern, ExprId value)
+{
+    auto statements = std::vector<ExprId> {};
+    addKnown(statements, pattern);
+    if (statements.empty())
+        return value;
+    auto const type = _tree.expr(value).type;
+    auto const range = _tree.expr(value).range;
+    statements.push_back(value);
+    return add(typedtree::BlockExpr {}, type, range, std::move(statements));
+}
+
+ExprId Lowerer::withKnown(ExprId value, syntax::NodeId node)
+{
+    auto const condition = conditionAt(node);
+    if (!condition)
+        return value;
+    auto const type = _tree.expr(value).type;
+    auto const range = _tree.expr(value).range;
+    auto const local = newLocal(type);
+    auto const let = add(typedtree::LetExpr { .local = local, .name = {} }, _unit, range, { value });
+    auto const holds = fulfils(localAt(local, range), *condition, {}, range);
+    return add(typedtree::BlockExpr {},
+               type,
+               range,
+               { let, checkThat(holds, typedtree::MarkKind::Known, range), localAt(local, range) });
 }
 
 // }}}

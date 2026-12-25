@@ -61,6 +61,7 @@ hooks:
   - docs/highlight.py
 
 exclude_docs: |
+  __pycache__/
   /highlight.py
   /assets/playground/blocks.mjs
 

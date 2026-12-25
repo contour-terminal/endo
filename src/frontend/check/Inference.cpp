@@ -132,6 +132,7 @@ TypedFile infer(ResolvedFile file,
     writeTypes(result, types, declared, unifier, errors);
     result.ownedKinds = ownedKindsOf(result.resolved, catalogue, imported);
     result.commands = std::move(types.commands);
+    result.conditions = std::move(types.conditions);
     std::move(errors).moveTo(diagnostics);
     return result;
 }
