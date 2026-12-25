@@ -800,7 +800,8 @@ ExprPtr Parser::parseParen()
         fail(inner->range,
              "only a name can be lent with 'mut', or a field or an element of one",
              "write 'let mut x = …' in front of it, and lend x");
-    if (at(Token::Comma))
+    // Each argument is lent by itself: `f (mut a) (mut b)`.
+    if (at(Token::Comma) && !lending)
         inner = parseTupleRest(opening.range, std::move(inner), Precedence::Assign);
     expect(Token::RndClose, "to close", opening);
     auto const count = std::exchange(_placeholders, outside).count;

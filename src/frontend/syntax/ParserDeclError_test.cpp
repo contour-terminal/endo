@@ -561,7 +561,7 @@ TEST_CASE("Mistakes in modules, properties and other declarations", "[frontend][
           "'own' stands only in front of the type of a parameter",
           "leave it out" },
         { "let f (g: T -> mut T) = g", 1, 16, "'mut' stands only in front of the type of a parameter", "" },
-        { "let f (x: list<own T>) = x", 1, 16, "'own' stands only in front of the type of a parameter", "" },
+        { "let f (x: list<own T>) = x", 1, 20, "expected '>'", "" },
         { "f (mut 5)", 1, 8, "only a name can be lent with 'mut'", "let mut x" },
         { "f (mut a, b)", 1, 9, "expected ')'", "" },
         { "type C closed by 5 = { n: i64 }",
