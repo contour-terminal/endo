@@ -164,6 +164,7 @@ void checkOwners(std::span<OwnerRow const> rows)
 
 TEST_CASE("Ownership: new parts in a function type leave what it does with its parameter")
 {
+    namespace typedtree = endo::typedtree;
     using typedtree::FunctionType;
     using typedtree::Passing;
     auto const parts = std::array { typedtree::TypeId { 3 }, typedtree::TypeId { 4 } };
