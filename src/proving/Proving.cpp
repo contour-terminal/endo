@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <iterator>
 #include <optional>
@@ -205,6 +206,48 @@ namespace
         return places;
     }
 
+    /// @return Whether something that repeats is what an entry waits for.
+    [[nodiscard]] bool isAbout(verifier::Repetition const& repetition, Waiting const& entry)
+    {
+        auto const startOf = [](SourceRange const& range) {
+            return std::pair { range.line, range.column };
+        };
+        if (repetition.loop)
+            return entry.name.empty() && startOf(*repetition.loop) == startOf(entry.range);
+        return std::ranges::any_of(repetition.functions, [&](verifier::Repetition::Function const& function) {
+            return function.name == entry.name && startOf(function.body) > startOf(entry.range);
+        });
+    }
+
+    /// Takes away what waits for a proof that it ends, if the verifier finds out why it does.
+    [[nodiscard]] std::expected<void, verifier::SolverError> findEndings(CheckResult& file,
+                                                                         verifier::Modules const& modules,
+                                                                         verifier::Solver& solver)
+    {
+        auto const isGuessed = [](Waiting const& entry) {
+            return entry.kind == WaitingKind::Ending && !entry.measure;
+        };
+        if (!file.tree || std::ranges::none_of(file.waiting, isGuessed))
+            return {};
+        auto const ending =
+            verifier::findEndings(*file.tree, modules, solver, [&](verifier::Repetition const& each) {
+                return std::ranges::any_of(file.waiting, [&](Waiting const& entry) {
+                    return isGuessed(entry) && isAbout(each, entry);
+                });
+            });
+        if (!ending)
+            return std::unexpected { ending.error() };
+        // Two functions can have one name, and which one an entry means is not certain. So all have to end.
+        std::erase_if(file.waiting, [&](Waiting const& entry) {
+            auto const isThis = [&](verifier::Repetition const& each) {
+                return isAbout(each, entry);
+            };
+            return isGuessed(entry) && std::ranges::any_of(ending->shown, isThis)
+                   && std::ranges::none_of(ending->notShown, isThis);
+        });
+        return {};
+    }
+
     /// Adds an error for whatever keeps a file from being proven as a whole.
     void addGaps(CheckResult& file)
     {
@@ -261,6 +304,8 @@ std::expected<ProofCounts, verifier::SolverError> addProofErrors(CheckResult& fi
             return std::unexpected { proofs.error() };
         counts = addProofs(file, *proofs, assumptions);
     }
+    if (auto const found = findEndings(file, modules, solver); !found)
+        return std::unexpected { found.error() };
     addGaps(file);
     if (assumptions == Assumptions::Refused)
         addUnusedConditions(file);

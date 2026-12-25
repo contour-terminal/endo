@@ -50,6 +50,28 @@ namespace
         { .type = Primitive::U64, .least = "0", .most = "18446744073709551615" },
     });
 
+    /// A function that calls one of its arguments for elements of another one, and for nothing else.
+    struct ElementCall
+    {
+        std::string_view name;
+        std::size_t function = 0;  ///< Which argument it calls.
+        std::size_t list = 1;      ///< Which one has the elements.
+        std::size_t parameter = 0; ///< Which parameter of the function gets them.
+    };
+
+    constexpr auto ElementCalls = std::to_array<ElementCall>({
+        { .name = "each" },
+        { .name = "exists" },
+        { .name = "filter" },
+        { .name = "find" },
+        { .name = "fold", .function = 1, .list = 2, .parameter = 1 },
+        { .name = "forall" },
+        { .name = "groupBy" },
+        { .name = "map" },
+        { .name = "reduce", .parameter = 1 },
+        { .name = "sortBy" },
+    });
+
     /// What is known at a place of the program.
     struct State
     {
@@ -90,6 +112,8 @@ namespace
         /// Where a clause in front of the `decreases` uses the function itself, which nothing can prove to
         /// end.
         std::optional<SourceRange> usedBefore;
+        std::vector<TermId> guesses {};           ///< What the guesses in `repetition` are at the start.
+        std::optional<std::size_t> repetition {}; ///< Where it is among Questions::repetitions.
 
         [[nodiscard]] bool isGroupOf(Callee const& callee) const
         {
@@ -197,6 +221,7 @@ namespace
                     _state = { .path = terms().truth(true), .locals = {} };
                     _functions.clear();
                     bind(function->params);
+                    guessMeasure(_running.back(), binding.name, function->params, function->body);
                     evaluate(function->body);
                 }
 
@@ -428,7 +453,170 @@ namespace
 
         [[nodiscard]] TermId elementOf(TermId list, TermId index, TypeId type)
         {
-            return withLimits(type, _lists.element(list, index, sortOf(type)));
+            auto const element = withLimits(type, _lists.element(list, index, sortOf(type)));
+            if (auto const origin = _origins.find(list);
+                origin != _origins.end() && _known.insert(element).second)
+                noteOrigin(origin->second, list, index, element, type);
+            return element;
+        }
+
+        /// Where the elements of a list come from, if that is known.
+        struct Origin
+        {
+            /// How.
+            enum class Kind : uint8_t
+            {
+                Range,  ///< They are the whole numbers from `first` to `last`.
+                Same,   ///< Each one is an element of `source`.
+                Mapped, ///< Each one is what `code` makes of the element of `source` at the same place.
+            };
+
+            Kind kind {};
+            TermId source {};
+            TermId first {};
+            TermId last {};
+            /// For a filter, what holds for each element; for Mapped, what computes it.
+            Expr const* code = nullptr;
+            Tree const* tree = nullptr;       ///< That of `code`.
+            std::map<LocalId, TermId> locals; ///< What the names in `code` stand for.
+            TypeId sourceType {};             ///< The type of an element of `source`.
+        };
+
+        /// Says about an element what follows from where its list comes from.
+        void noteOrigin(Origin const& origin, TermId list, TermId index, TermId element, TypeId type)
+        {
+            // Behind the end of the list, nothing is known.
+            auto const isOutside = terms().negation(isIndexOf(index, list));
+            auto const note = [&](TermId fact) {
+                terms().always(element, terms().either(isOutside, fact));
+            };
+            if (origin.kind == Origin::Kind::Range)
+            {
+                note(terms().both(terms().atMost(origin.first, element),
+                                  terms().atMost(element, origin.last)));
+                return;
+            }
+            if (origin.kind == Origin::Kind::Same)
+            {
+                auto const place = terms().apply("place", Sort::Integer, { list, index });
+                note(isIndexOf(place, origin.source));
+                note(terms().equal(element, elementOf(origin.source, place, type)));
+                if (origin.code != nullptr)
+                    note(computedBy(origin, element));
+                return;
+            }
+            auto const value = computedBy(origin, elementOf(origin.source, index, origin.sourceType));
+            // One that does not fit is never an element, as the program has stopped before.
+            if (terms()[value].sort == terms()[element].sort)
+                note(
+                    terms().either(terms().negation(isPossible(type, value)), terms().equal(element, value)));
+        }
+
+        /// @return What the function of an origin gives for a value.
+        [[nodiscard]] TermId computedBy(Origin const& origin, TermId value)
+        {
+            auto const before = _state;
+            auto const* const around = std::exchange(_tree, origin.tree);
+            _state = { .path = terms().truth(true), .locals = origin.locals };
+            auto const& lambda = std::get<LambdaExpr>(origin.code->kind);
+            _state.locals.insert_or_assign(lambda.params.front().local, value);
+            auto const result = recall(origin.code->children.front());
+            _tree = around;
+            _state = before;
+            return result;
+        }
+
+        /// Notes that a list has as many elements as another one, or at most as many.
+        TermId listFrom(Expr const& expr, Origin origin, bool isWhole)
+        {
+            auto const source = origin.source;
+            auto const list = made(expr.type, [&](TermId value) {
+                auto const length = lengthOf(value);
+                return isWhole ? terms().equal(length, lengthOf(source))
+                               : terms().atMost(length, lengthOf(source));
+            });
+            _origins.emplace(list, std::move(origin));
+            return list;
+        }
+
+        /// @return The `fun` with one parameter that an argument is, if it only computes something.
+        [[nodiscard]] Expr const* plainFunction(ExprId id) const
+        {
+            auto const& expr = tree().expr(id);
+            auto const* const lambda = std::get_if<LambdaExpr>(&expr.kind);
+            return lambda != nullptr && lambda->params.size() == 1 && isPlain(tree(), expr.children.front())
+                       ? &expr
+                       : nullptr;
+        }
+
+        std::optional<TermId> callRange(Expr const& expr, std::span<TermId const> arguments)
+        {
+            auto const first = arguments[0];
+            auto const last = arguments[1];
+            auto const list = made(expr.type, [&](TermId value) {
+                return terms().equal(terms().less(last, first),
+                                     terms().equal(lengthOf(value), terms().number(0)));
+            });
+            _origins.emplace(list, Origin { .kind = Origin::Kind::Range, .first = first, .last = last });
+            return list;
+        }
+
+        std::optional<TermId> callMap(Expr const& expr, std::span<TermId const> arguments)
+        {
+            auto const source = arguments[1];
+            auto const* const code = plainFunction(expr.children.front());
+            if (code == nullptr)
+                return made(expr.type,
+                            [&](TermId list) { return terms().equal(lengthOf(list), lengthOf(source)); });
+            return listFrom(expr,
+                            { .kind = Origin::Kind::Mapped,
+                              .source = source,
+                              .code = code,
+                              .tree = _tree,
+                              .locals = _state.locals,
+                              .sourceType = elementTypeOf(tree().expr(expr.children.at(1)).type) },
+                            true);
+        }
+
+        std::optional<TermId> callFilter(Expr const& expr, std::span<TermId const> arguments)
+        {
+            return listFrom(expr,
+                            { .kind = Origin::Kind::Same,
+                              .source = arguments[1],
+                              .code = plainFunction(expr.children.front()),
+                              .tree = _tree,
+                              .locals = _state.locals },
+                            false);
+        }
+
+        /// The same elements in another order.
+        std::optional<TermId> callReordered(Expr const& expr, std::span<TermId const> arguments)
+        {
+            return listFrom(expr, { .kind = Origin::Kind::Same, .source = arguments.back() }, true);
+        }
+
+        /// Some of the elements.
+        std::optional<TermId> callPart(Expr const& expr, std::span<TermId const> arguments)
+        {
+            return listFrom(expr, { .kind = Origin::Kind::Same, .source = arguments.back() }, false);
+        }
+
+        /// A size or time from a number of units.
+        template <std::int64_t Unit>
+        std::optional<TermId> callUnits(Expr const& expr, std::span<TermId const> arguments)
+        {
+            auto const* const fields = fieldsOf(expr.type);
+            if (fields == nullptr || fields->fields.size() != 1)
+                return std::nullopt;
+            auto const& field = fields->fields.front();
+            auto const amount = terms().multiply(arguments[0], terms().number(Unit));
+            auto const fits = isPossible(field.type, amount);
+            ask(expr, MarkKind::Overflow, fits);
+            return made(expr.type, [&](TermId value) {
+                return terms().either(
+                    terms().negation(fits),
+                    terms().equal(partOf(value, "field." + field.name, field.type), amount));
+            });
         }
 
         /// @return Whether an index is one of a list.
@@ -445,6 +633,14 @@ namespace
             return terms().equal(terms().apply("case", Sort::Integer, { value }), terms().number(number));
         }
 
+        /// @return Whether a number fits its type, and is one.
+        [[nodiscard]] TermId isPossible(TypeId type, TermId value)
+        {
+            if (auto const* const limits = limitsOf(type))
+                return isWithin(*limits, value);
+            return isFloat(type) ? isNumber(value) : terms().truth(true);
+        }
+
         /// @param parts The expressions for the parts of a value.
         /// @param values What these compute.
         /// @return Whether each number fits its type. One that does not is never a part, as the program has
@@ -453,13 +649,7 @@ namespace
         {
             auto result = terms().truth(true);
             for (auto const& [part, value]: std::views::zip(parts, values))
-            {
-                auto const type = tree().expr(part).type;
-                if (auto const* const limits = limitsOf(type))
-                    result = terms().both(result, isWithin(*limits, value));
-                if (isFloat(type))
-                    result = terms().both(result, isNumber(value));
-            }
+                result = terms().both(result, isPossible(tree().expr(part).type, value));
             return result;
         }
 
@@ -716,6 +906,8 @@ namespace
             if (!running->mark)
             {
                 running->usedBefore = place;
+                if (running->repetition)
+                    askGuesses(*running->repetition, running->guesses, guessesFor(callee.params, arguments));
                 return;
             }
             auto next = std::vector<TermId> {};
@@ -725,6 +917,101 @@ namespace
             askMeasure(*running->mark,
                        isKnown ? std::optional { isSmaller(next, running->measure) } : std::nullopt,
                        place);
+        }
+
+        /// @param values What the parameters stand for.
+        /// @return What could be the measure of a function, always in the same order.
+        [[nodiscard]] std::vector<TermId> guessesFor(std::span<Param const> params,
+                                                     std::span<TermId const> values)
+        {
+            constexpr auto MostNumbers = std::size_t { 4 }; // Each two have a distance.
+            auto numbers = std::vector<TermId> {};
+            auto guesses = std::vector<TermId> {};
+            for (auto const& [param, value]: std::views::zip(params, values))
+            {
+                if (isWhole(param.type) && numbers.size() < MostNumbers)
+                    numbers.push_back(value);
+                if (std::holds_alternative<ListType>(tree().types()[param.type]))
+                    guesses.push_back(lengthOf(value));
+            }
+            guesses.append_range(numbers);
+            for (auto const& one: numbers)
+                for (auto const& other: numbers)
+                    if (&one != &other)
+                        guesses.push_back(terms().subtract(one, other));
+            return guesses;
+        }
+
+        /// Notes a function that may call itself, for which guesses may be needed.
+        void guessMeasure(Running& running,
+                          std::string const& name,
+                          std::span<Param const> params,
+                          ExprId body)
+        {
+            auto values = std::vector<TermId> {};
+            for (auto const& param: params)
+                values.push_back(_state.locals.at(param.local));
+            running.guesses = guessesFor(params, values);
+            // Functions that call each other end together.
+            // The locals of another function have the same numbers.
+            auto const key =
+                std::pair { running.group.value_or(BindingId { static_cast<std::uint32_t>(_current) }),
+                            running.locals };
+            auto const known = _guessed.find(key);
+            if (known == _guessed.end())
+            {
+                running.repetition = _result.repetitions.size();
+                _guessed.emplace(key, *running.repetition);
+                _result.repetitions.push_back(
+                    { .functions = {},
+                      .loop = {},
+                      .guesses = std::vector<std::vector<Question>>(running.guesses.size()) });
+            }
+            else
+            {
+                running.repetition = known->second;
+            }
+            _result.repetitions[*running.repetition].functions.push_back(
+                { .name = name, .body = tree().expr(body).range });
+        }
+
+        /// Asks for each guess whether it gets smaller here.
+        void askGuesses(std::size_t repetition, std::span<TermId const> now, std::span<TermId const> next)
+        {
+            auto& about = _result.repetitions[repetition];
+            if (now.size() != next.size() || now.size() != about.guesses.size())
+            {
+                about.isOpen = true;
+                return;
+            }
+            for (auto const& [questions, before, after]: std::views::zip(about.guesses, now, next))
+                questions.push_back({ .mark = {},
+                                      .path = _state.path,
+                                      .claim = isSmaller(std::span { &after, 1 }, std::span { &before, 1 }),
+                                      .place = {} });
+        }
+
+        /// @return For each comparison that has to hold in a condition, the distance of its sides.
+        [[nodiscard]] std::vector<TermId> distancesIn(ExprId condition)
+        {
+            auto const& expr = tree().expr(condition);
+            if (std::holds_alternative<AndExpr>(expr.kind))
+            {
+                auto distances = distancesIn(expr.children.at(0));
+                distances.append_range(distancesIn(expr.children.at(1)));
+                return distances;
+            }
+            auto const* const compare = std::get_if<CompareExpr>(&expr.kind);
+            if (compare == nullptr || compare->op == CompareOp::Eq
+                || !isWhole(tree().expr(expr.children.front()).type))
+                return {};
+            auto const left = recall(expr.children.at(0));
+            auto const right = recall(expr.children.at(1));
+            // The side that has to be larger comes first.
+            if (compare->op == CompareOp::Ne)
+                return { terms().subtract(left, right), terms().subtract(right, left) };
+            auto const isLess = compare->op == CompareOp::Lt || compare->op == CompareOp::Le;
+            return { isLess ? terms().subtract(right, left) : terms().subtract(left, right) };
         }
 
         /// @return The innermost function around this place that belongs to the group of another one; null if
@@ -817,7 +1104,11 @@ namespace
             if (auto* const running = runningGroupOf(*callee); running != nullptr && running->mark)
                 askMeasure(*running->mark, std::nullopt, place);
             else if (running != nullptr)
+            {
                 running->usedBefore = place;
+                if (running->repetition)
+                    _result.repetitions[*running->repetition].isOpen = true;
+            }
         }
 
         /// Evaluates one of two parts of the program.
@@ -1461,7 +1752,19 @@ namespace
             auto const atEnd = _state;
             assume(goesOn);
             auto const measure = measured(measures);
+            // The condition itself is behind the checks of its clauses.
+            auto const test = invariants.empty() ? expr.children.at(0) : condition.children.back();
+            auto const isGuessed = measures.empty() && _mode == Mode::Follow;
+            auto const distances = isGuessed ? distancesIn(test) : std::vector<TermId> {};
+            auto const repetition = _result.repetitions.size();
+            if (isGuessed)
+                _result.repetitions.push_back(
+                    { .functions = {},
+                      .loop = expr.range,
+                      .guesses = std::vector<std::vector<Question>>(distances.size()) });
             evaluateRound(expr.children.at(1), [&] {
+                if (isGuessed)
+                    askGuesses(repetition, distances, distancesIn(test));
                 if (!measures.empty())
                     askMeasure(*clauseOf(tree(), *measures.front()),
                                isSmaller(measured(measures), measure),
@@ -1684,6 +1987,7 @@ namespace
 
         TermId evaluate(LambdaExpr const& kind, Expr const& expr)
         {
+            auto const given = std::exchange(_given, std::nullopt);
             // Only a call looks into it, see callForall().
             if (_mode == Mode::Recall)
                 return unknown(expr.type);
@@ -1695,6 +1999,16 @@ namespace
                                  .usedBefore = {} });
             aside([&] {
                 bind(kind.params);
+                if (given && given->parameter < kind.params.size()
+                    && terms()[given->value].sort == sortOf(kind.params[given->parameter].type))
+                {
+                    auto const& param = kind.params[given->parameter];
+                    terms().call(given->value, param.name);
+                    _state.locals.insert_or_assign(param.local, given->value);
+                }
+                if (!_running.back().locals.empty())
+                    guessMeasure(
+                        _running.back(), std::exchange(_nameOfNext, {}), kind.params, expr.children.front());
                 evaluate(expr.children.front());
             });
             _running.pop_back();
@@ -1716,10 +2030,13 @@ namespace
             auto locals = std::set<LocalId> {};
             for (auto const& name: kind.names)
                 locals.insert(name.local);
-            for (auto const child: expr.children)
+            for (auto const& [name, child]: std::views::zip(kind.names, expr.children))
             {
                 if (_mode == Mode::Follow)
+                {
                     _namesOfNext = locals;
+                    _nameOfNext = name.name;
+                }
                 evaluate(child);
             }
             return unknown(expr.type);
@@ -1894,8 +2211,9 @@ namespace
 
         TermId evaluate(CallDirectExpr const& kind, Expr const& expr)
         {
-            auto const arguments = evaluateChildren(expr);
             auto const* const builtin = std::get_if<BuiltinRef>(&kind.target);
+            auto const arguments =
+                builtin == nullptr ? evaluateChildren(expr) : argumentsOf(expr, builtin->name);
             if (builtin == nullptr)
             {
                 askAboutModule(kind.target, expr.range);
@@ -1917,6 +2235,30 @@ namespace
 
         // }}}
         // {{{ Built-in functions
+
+        /// Evaluates the arguments of a built-in function. A `fun` among them knows which values it gets.
+        [[nodiscard]] std::vector<TermId> argumentsOf(Expr const& expr, std::string_view name)
+        {
+            auto const calls = std::span { ElementCalls };
+            auto const row = std::ranges::find(calls, name, &ElementCall::name);
+            if (row == calls.end() || expr.children.size() <= std::max(row->function, row->list)
+                || !std::holds_alternative<LambdaExpr>(tree().expr(expr.children[row->function]).kind))
+                return evaluateChildren(expr);
+            // The function is called when all others are there. To evaluate it changes nothing.
+            auto values = std::vector<TermId>(expr.children.size());
+            for (auto const& [index, child]: std::views::enumerate(expr.children))
+                if (static_cast<std::size_t>(index) != row->function)
+                    values[static_cast<std::size_t>(index)] = evaluate(child);
+            auto const list = values[row->list];
+            auto const index = terms().unknown(Sort::Integer);
+            auto const type = elementTypeOf(tree().expr(expr.children[row->list]).type);
+            aside([&] {
+                assume(isIndexOf(index, list));
+                _given = Given { .parameter = row->parameter, .value = elementOf(list, index, type) };
+                values[row->function] = evaluate(expr.children[row->function]);
+            });
+            return values;
+        }
 
         /// Says what a call gives; nothing if that is not known for these arguments.
         using Meaning = std::optional<TermId> (Walk::*)(Expr const&, std::span<TermId const>);
@@ -2017,13 +2359,32 @@ namespace
             static constexpr auto Rows = std::to_array<Row>({
                 { .name = "abs", .meaning = &Walk::callAbs },
                 { .name = "append", .meaning = &Walk::callAppend },
+                { .name = "distinct", .meaning = &Walk::callPart },
+                { .name = "drop", .meaning = &Walk::callPart },
                 { .name = "exit", .meaning = &Walk::callExit },
+                { .name = "filter", .meaning = &Walk::callFilter },
                 { .name = "forall", .meaning = &Walk::callForall },
                 { .name = "isEmpty", .meaning = &Walk::callIsEmpty },
                 { .name = "length", .meaning = &Walk::callLength },
+                { .name = "map", .meaning = &Walk::callMap },
                 { .name = "max", .meaning = &Walk::callMax },
                 { .name = "min", .meaning = &Walk::callMin },
                 { .name = "not", .meaning = &Walk::callNot },
+                { .name = "range", .meaning = &Walk::callRange },
+                { .name = "reverse", .meaning = &Walk::callReordered },
+                { .name = "sort", .meaning = &Walk::callReordered },
+                { .name = "sortBy", .meaning = &Walk::callReordered },
+                { .name = "take", .meaning = &Walk::callPart },
+                { .name = "Size.fromBytes", .meaning = &Walk::callUnits<1> },
+                { .name = "Size.fromKB", .meaning = &Walk::callUnits<1024> },
+                { .name = "Size.fromMB", .meaning = &Walk::callUnits<1024 * 1024> },
+                { .name = "Size.fromGB", .meaning = &Walk::callUnits<1024 * 1024 * 1024> },
+                { .name = "Size.fromTB", .meaning = &Walk::callUnits<1024LL * 1024 * 1024 * 1024> },
+                { .name = "TimeSpan.fromMilliseconds", .meaning = &Walk::callUnits<1> },
+                { .name = "TimeSpan.fromSeconds", .meaning = &Walk::callUnits<1000> },
+                { .name = "TimeSpan.fromMinutes", .meaning = &Walk::callUnits<60 * 1000> },
+                { .name = "TimeSpan.fromHours", .meaning = &Walk::callUnits<60 * 60 * 1000> },
+                { .name = "TimeSpan.fromDays", .meaning = &Walk::callUnits<24 * 60 * 60 * 1000> },
             });
             auto const rows = std::span { Rows };
             auto const row = std::ranges::find(rows, name, &Row::name);
@@ -2048,6 +2409,17 @@ namespace
         int _depth = 0;                     ///< In how many it is.
         Questions _result;                  ///< What is given back in the end.
         Lists _lists { _result.terms };     ///< The lists among the values.
+        std::map<TermId, Origin> _origins;  ///< Where the elements of some lists come from.
+        std::set<TermId> _known;            ///< The elements of these of which that has been said.
+
+        /// A value that the next `fun` gets.
+        struct Given
+        {
+            std::size_t parameter = 0; ///< As which parameter.
+            TermId value {};
+        };
+
+        std::optional<Given> _given;
         /// Those found so far. Those without a mark are about conditions in other files.
         std::map<std::optional<MarkId>, std::vector<Question>> _questions;
         std::set<MarkId> _neededMarks;         ///< Those of each `requires`.
@@ -2056,8 +2428,12 @@ namespace
         /// The place of the function that is being looked at among all bindings. The top-level code can only
         /// be reached by itself.
         std::ptrdiff_t _current = std::numeric_limits<std::ptrdiff_t>::max();
-        std::vector<Running> _running;        ///< The functions around this place, the outermost first.
-        std::set<LocalId> _namesOfNext;       ///< Running::locals for the lambda that comes next.
+        std::vector<Running> _running;  ///< The functions around this place, the outermost first.
+        std::set<LocalId> _namesOfNext; ///< Running::locals for the lambda that comes next.
+        std::string _nameOfNext;        ///< The name of that one.
+        /// The functions that are noted in Questions::repetitions, by the group, or for local ones by
+        /// the function around them and their names.
+        std::map<std::pair<BindingId, std::set<LocalId>>, std::size_t> _guessed;
         std::set<MarkId> _loopMeasures;       ///< The marks of each `decreases` of a loop.
         std::map<LocalId, Callee> _functions; ///< The locals that are a `fun`.
         std::set<Expr const*> _named;         ///< Each `fun` that is the value of such a local.
