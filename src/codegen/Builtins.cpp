@@ -212,6 +212,7 @@ namespace
         { .name = "min", .home = Library, .import = "min", .marks = {}, .module = PreludeModule },
         { .name = "not", .home = Library, .import = "not", .marks = {}, .module = PreludeModule },
         { .name = "nth", .home = Library, .import = "nth", .marks = {}, .module = PreludeModule },
+        { .name = "old", .home = Library, .import = "old", .marks = {}, .module = PreludeModule },
         { .name = "parseF64", .home = Host, .import = {}, .marks = {} },
         { .name = "parseI64", .home = Host, .import = {}, .marks = {} },
         { .name = "print", .home = RuntimeModule, .import = "print", .marks = {} },

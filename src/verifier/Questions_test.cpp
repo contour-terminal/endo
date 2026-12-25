@@ -1014,6 +1014,33 @@ TEST_CASE("verifier.the_library")
     }
 }
 
+TEST_CASE("verifier.what_a_function_changes")
+{
+    constexpr auto Add = std::string_view { "let add (n: mut i64) (by: i64): unit\n"
+                                            "    requires n >= 0 && n < 100 && by >= 0 && by < 100\n"
+                                            "    ensures n == old n + by\n"
+                                            "  = n <- n + by\n" };
+    auto const [rest, verdicts] = GENERATE(table<std::string_view, std::string_view>({
+        // The caller knows the new value.
+        { "let f () =\n    let mut x = 1\n    add (mut x) 2\n    100 / (x - 2)\n",
+          "requires, overflow, divisionByZero" },
+        { "let f () =\n    let mut x = 1\n    add (mut x) 2\n    100 / (x - 3)\n",
+          "requires, overflow, divisionByZero!" },
+        // Twice, and what is needed of the value in between
+        { "let f () =\n    let mut x = 1\n    add (mut x) 2\n    add (mut x) 3\n    100 / x\n",
+          "requires, requires, divisionByZero" },
+        { "let f () =\n    let mut x = 60\n    add (mut x) 60\n    add (mut x) 3\n", "requires, requires!" },
+        // Without a promise, nothing is known behind a call.
+        { "let clear (n: mut i64): unit = n <- 0\n"
+          "let f () =\n    let mut x = 1\n    clear (mut x)\n    100 / x\n",
+          "divisionByZero!" },
+    }));
+    CAPTURE(rest);
+    auto const all = verdictsOn(std::string { Add } + std::string { rest });
+    CAPTURE(all);
+    CHECK(all.ends_with(verdicts));
+}
+
 TEST_CASE("verifier.a_requires_that_others_can_break_keeps_its_check")
 {
     using endo::typedtree::FileKind;

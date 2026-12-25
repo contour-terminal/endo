@@ -31,7 +31,7 @@ namespace
     {
       public:
         /// @param reports Receives the errors; must outlive this object.
-        explicit LendingWords(Reports& reports): _reports { reports } {}
+        LendingWords(ResolvedFile const& file, Reports& reports): _file { file }, _reports { reports } {}
 
         void found(syntax::Expr const& /*whole*/, syntax::Paren const& node)
         {
@@ -45,12 +45,30 @@ namespace
                                "give the list itself, and let the function give a new one back");
         }
 
-        void found(syntax::Expr const& /*whole*/, syntax::Lambda const& node) { lookAt(node.parameters); }
+        void found(syntax::Expr const& /*whole*/, syntax::Lambda const& node)
+        {
+            lookAt(node.parameters);
+            allowOld(node.clauses);
+        }
+
+        void found(syntax::Expr const& whole, syntax::Name const& /*node*/)
+        {
+            auto const target = _file.targets.find(whole.id);
+            auto const* const builtin =
+                target == _file.targets.end() ? nullptr : std::get_if<BuiltinRef>(&target->second);
+            if (builtin != nullptr && builtin->name == OldValue && !_allowed.contains(whole.id))
+                _reports.error(whole.range,
+                               "'old' means something only in an 'ensures', with one argument",
+                               "keep the value in a 'let' before it changes");
+        }
 
         void found(syntax::Stmt const& /*whole*/, syntax::Let const& node)
         {
             for (auto const& binding: node.bindings)
+            {
                 lookAt(binding.parameters);
+                allowOld(binding.clauses);
+            }
         }
 
         void found(syntax::Stmt const& /*whole*/, syntax::TypeDecl const& node)
@@ -67,6 +85,27 @@ namespace
         }
 
       private:
+        /// Notes the names in the promises of a function that are called with one argument.
+        void allowOld(syntax::Clauses const& clauses)
+        {
+            auto const look = [&](this auto const& self, syntax::Expr const& expr) -> void {
+                if (auto const* const call = std::get_if<syntax::Call>(&expr.node);
+                    call != nullptr && call->arguments.size() == 1)
+                    _allowed.insert(call->callee->id);
+                std::visit(
+                    [&](auto const& node) {
+                        syntax::forEachChild(node, [&](auto const& child) {
+                            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Expr>)
+                                self(child);
+                        });
+                    },
+                    expr.node);
+            };
+            for (auto const& clause: clauses.conditions)
+                if (clause.kind == syntax::ClauseKind::Ensures)
+                    look(*clause.condition);
+        }
+
         void lookAt(std::span<syntax::Parameter const> parameters)
         {
             // Nobody would check what the function writes.
@@ -78,6 +117,8 @@ namespace
                                    "declare a type with it, or write 'requires' and 'ensures'");
         }
 
+        ResolvedFile const& _file;
+        std::unordered_set<syntax::NodeId> _allowed; ///< The names that may be `old`.
         Reports& _reports;
     };
 
@@ -248,7 +289,7 @@ void checkLending(RuleInput const& input, Reports& reports)
         content.checkTypes(input.file.resolved.file.statements, {});
         content.visitAll(input.file.resolved.file);
     }
-    auto walk = LendingWords { reports };
+    auto walk = LendingWords { input.file.resolved, reports };
     walk.visitAll(input.file.resolved.file);
 }
 

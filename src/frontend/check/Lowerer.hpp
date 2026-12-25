@@ -508,6 +508,9 @@ class Lowerer
     [[nodiscard]] ExprId withLent(std::span<LentArgument const> arguments, ExprId call);
     /// Gives a name, or a field of what a name has, another value.
     [[nodiscard]] ExprId store(syntax::Expr const& place, ExprId value, FieldCheck check, SourceRange range);
+    /// Computes what `old` stands for in the promises of a function, in front of its body.
+    /// @param statements Receives that.
+    void addOldValues(std::vector<ExprId>& statements, syntax::Clauses const* clauses);
     /// Lowers a body in which the parameters with `mut` are variables, and gives the new values back behind
     /// it.
     [[nodiscard]] ExprId givingBack(Parameters const& parameters,
@@ -961,6 +964,8 @@ class Lowerer
     std::vector<LocalId> _placeholders;              ///< What `_` stands for, the innermost last.
     std::vector<ExprId> _main;                       ///< The statements of `main` so far.
     std::vector<typedtree::BindingCleanup> _cleanup; ///< What is closed at the end of `main`.
+    std::unordered_map<syntax::NodeId, LocalId>
+        _oldValues; ///< What each call of `old` in a promise stands for.
     std::unordered_map<ExprId, LentArgument>
         _lent; ///< The lent arguments of calls that are not finished yet.
     std::unordered_map<syntax::NodeId, Flag> _flags; ///< By the pattern of the name.

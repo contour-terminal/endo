@@ -43,6 +43,8 @@ namespace
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Call const& /*node*/, Position position)
 {
+    if (auto const value = _oldValues.find(expr.id); value != _oldValues.end())
+        return localAt(value->second, expr.range);
     return finish(applicationOf(expr), typeOf(expr), expr.range, position);
 }
 

@@ -66,6 +66,8 @@ void checkCollectedTypes(RuleInput const& input, Reports& reports);
 
 /// Refuses the words for owners and lending, which nothing checks yet.
 void checkLending(RuleInput const& input, Reports& reports);
+/// The function that gives, in an `ensures`, what a value was when the function was called.
+inline constexpr auto OldValue = std::string_view { "old" };
 
 /// Reports calculations with numbers alone whose result is not a number, such as `0.0 / 0.0`.
 void checkConstantFloats(RuleInput const& input, Reports& reports);

@@ -9,6 +9,8 @@
 #include <vector>
 
 #include <frontend/check/Lowerer.hpp>
+#include <frontend/check/Lowering.hpp>
+#include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
 
 /// Values that are lent for a change. In the tree, the function gets a `ref` that nobody else has: the caller
@@ -143,6 +145,37 @@ ExprId Lowerer::store(syntax::Expr const& place, ExprId value, FieldCheck check,
     return lost(range, not_lowered::LentPlace);
 }
 
+void Lowerer::addOldValues(std::vector<ExprId>& statements, syntax::Clauses const* clauses)
+{
+    if (clauses == nullptr || _promises == Promises::Proven)
+        return;
+    auto const look = [&](this auto const& self, syntax::Expr const& expr) -> void {
+        auto const* const call = std::get_if<syntax::Call>(&expr.node);
+        auto const* const function = call == nullptr ? nullptr : targetOf(call->callee->id);
+        auto const* const builtin = function == nullptr ? nullptr : std::get_if<BuiltinRef>(function);
+        if (builtin != nullptr && builtin->name == OldValue && call->arguments.size() == 1)
+        {
+            auto const value = lower(*call->arguments.front());
+            auto const local = newLocal(_tree.expr(value).type);
+            statements.push_back(
+                add(typedtree::LetExpr { .local = local, .name = {} }, _unit, expr.range, { value }));
+            _oldValues.insert_or_assign(expr.id, local);
+            return;
+        }
+        std::visit(
+            [&](auto const& node) {
+                syntax::forEachChild(node, [&](auto const& child) {
+                    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Expr>)
+                        self(child);
+                });
+            },
+            expr.node);
+    };
+    for (auto const& clause: clauses->conditions)
+        if (clause.kind == syntax::ClauseKind::Ensures)
+            look(*clause.condition);
+}
+
 ExprId Lowerer::givingBack(Parameters const& parameters,
                            FunctionParts const& function,
                            TypeId result,
@@ -168,6 +201,8 @@ ExprId Lowerer::givingBack(Parameters const& parameters,
         newValues.push_back(add(
             typedtree::WriteRefExpr {}, _unit, range, { localAt(cell, range), localAt(variable, range) }));
     }
+    addOldValues(statements, function.definition == nullptr ? nullptr : &function.definition->clauses);
+    addOldValues(statements, function.clauses);
     auto const body = lowerBody(Position::Inner);
     if (EarlyExits::areIn(*function.body))
     {
