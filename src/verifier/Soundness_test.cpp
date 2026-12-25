@@ -446,10 +446,13 @@ struct Outcome
 /// @return Whether the marks of a tree are the first ones of another tree, so that its proofs hold there too.
 [[nodiscard]] bool startsWithMarksOf(typedtree::Tree const& whole, typedtree::Tree const& part)
 {
-    return std::ranges::starts_with(
-        whole.marks(), part.marks(), [](typedtree::Mark const& one, typedtree::Mark const& other) {
-            return one.kind == other.kind && one.range == other.range;
-        });
+    auto const count = std::ranges::size(part.marks());
+    return count <= std::ranges::size(whole.marks())
+           && std::ranges::equal(whole.marks() | std::views::take(count),
+                                 part.marks(),
+                                 [](typedtree::Mark const& one, typedtree::Mark const& other) {
+                                     return one.kind == other.kind && one.range == other.range;
+                                 });
 }
 
 /// @return A number from the environment, so that somebody can try other programs, and more of them.
