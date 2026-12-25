@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Programs that nobody has thought of are proven, and then run with all of their checks: one of which it was
-// proven that it cannot fail must not fail. This does not depend on how questions are written down for a
-// solver, so it can find mistakes for which no other test has a row.
+// proven that it cannot fail must not fail, and without the proven checks a program must do the same. This
+// does not depend on how questions are written down for a solver, so it can find mistakes for which no other
+// test has a row.
 #include <core/Environment.hpp>
 #include <core/platform/NativeFileSystem.hpp>
-#include <core/platform/testing/InMemoryFileSystem.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -25,7 +25,7 @@
 #include <variant>
 #include <vector>
 
-#include <frontend/check/Modules.hpp>
+#include <codegen/Compiler.hpp>
 #include <frontend/check/TestLowering.hpp>
 #include <program/EmbeddedLibrary.hpp>
 #include <program/Program.hpp>
@@ -130,11 +130,11 @@ class ProgramWriter
         constexpr auto Bytes = std::to_array<std::string_view>({ "0", "1", "5", "255" });
         // What fails in one of them hides what would fail in the other one.
         if (below(2) == 0)
-            return std::format("ignore (h {} {} {})\n",
+            return std::format("println (h {} {} {})\n",
                                pick({ "0", "1", "2", "(-1)", "5" }),
                                pick({ "0", "1", "2", "(-1)", "5" }),
                                pick({ "[]", "[2]", "[1; 2; 3]", "[5; 1]", "[-1; 4]", "[3; 0]" }));
-        return std::format("ignore (f {} {} {} {})\n",
+        return std::format("println (f {} {} {} {})\n",
                            Values[below(Values.size())],
                            Values[below(Values.size())],
                            Bytes[below(Bytes.size())],
@@ -395,34 +395,61 @@ class ProgramWriter
     int _count = 0;                          ///< For names that are different.
 };
 
-/// Nobody looks at what the programs print.
-class SilentHost final: public runtime::Host
+/// Keeps what the programs print.
+class KeepingHost final: public runtime::Host
 {
   public:
-    platform::WriteResult write(runtime::Stream /*stream*/, std::string_view /*text*/) noexcept override
+    platform::WriteResult write(runtime::Stream /*stream*/, std::string_view text) noexcept override
     {
+        _output += text;
         return platform::WriteResult::Complete;
     }
+
+    /// @return All that was printed.
+    [[nodiscard]] std::string const& output() const noexcept { return _output; }
 
     platform::WriteResult flush() noexcept override { return platform::WriteResult::Complete; }
 
     [[nodiscard]] runtime::CtrlC takeInterrupt() noexcept override { return runtime::CtrlC::NotPressed; }
+
+  private:
+    std::string _output;
 };
 
-/// @return How a program ends that has all of its checks.
-[[nodiscard]] runtime::Ending endingOf(std::string const& source)
+/// What a program did.
+struct Outcome
 {
-    auto const files = core::platform::testing::InMemoryFileSystem {};
-    auto modules = frontend::FileModuleSource { files, {} };
-    auto program = program::compile(
-        "/t.endo", source, modules, program::EmbeddedLibrary::instance(), frontend::EffectChecks::Off);
+    runtime::Ending ending; ///< How it ended.
+    std::string output;     ///< What it printed.
+    bool operator==(Outcome const&) const = default;
+};
+
+/// Runs a program.
+/// @param tree The program.
+/// @param proofs What is proven: those checks are left out.
+[[nodiscard]] Outcome outcomeOf(typedtree::Tree const& tree, typedtree::ProofTable const& proofs)
+{
+    auto module = codegen::compile(tree, proofs);
+    REQUIRE(module.has_value());
+    auto modules = std::vector<codegen::CompiledModule> {};
+    modules.push_back(*std::move(module));
+    auto program = program::link(std::move(modules), program::EmbeddedLibrary::instance());
     REQUIRE(program.has_value());
-    auto host = SilentHost {};
+    auto host = KeepingHost {};
     auto session = runtime::Session::create({}, host);
     REQUIRE(session.has_value());
     auto ending = program::run(*session, *std::move(program));
     REQUIRE(ending.has_value());
-    return *std::move(ending);
+    return { .ending = *std::move(ending), .output = host.output() };
+}
+
+/// @return Whether the marks of a tree are the first ones of another tree, so that its proofs hold there too.
+[[nodiscard]] bool startsWithMarksOf(typedtree::Tree const& whole, typedtree::Tree const& part)
+{
+    return std::ranges::starts_with(
+        whole.marks(), part.marks(), [](typedtree::Mark const& one, typedtree::Mark const& other) {
+            return one.kind == other.kind && one.range == other.range;
+        });
 }
 
 /// @return A number from the environment, so that somebody can try other programs, and more of them.
@@ -475,8 +502,14 @@ TEST_CASE("verifier.what_is_proven_does_not_fail")
         {
             auto const call = writer.call();
             CAPTURE(call);
-            auto const ending = endingOf(function + call);
-            auto const* const failure = std::get_if<runtime::Failure>(&ending);
+            auto const program = frontend::testing::lowered(function + call);
+            REQUIRE(program.tree.has_value());
+            auto const checked = outcomeOf(*program.tree, {});
+            // A wrong proof would show here even if the check that is left out has no mark of its own: an
+            // overflow without its check goes on with a wrong number.
+            REQUIRE(startsWithMarksOf(*program.tree, *lowered.tree));
+            CHECK((outcomeOf(*program.tree, table) == checked));
+            auto const* const failure = std::get_if<runtime::Failure>(&checked.ending);
             if (failure == nullptr)
                 continue;
             ++failures;
@@ -489,4 +522,18 @@ TEST_CASE("verifier.what_is_proven_does_not_fail")
     CAPTURE(programs, proven, failures);
     CHECK(std::cmp_greater(proven, programs));
     CHECK(failures > programs / 2);
+}
+
+TEST_CASE("verifier.a_wrong_proof_shows_without_its_check")
+{
+    // Otherwise the test above could compare two programs that have all of their checks.
+    auto const program = frontend::testing::lowered("let more (n: i64): i64 = n + 1\n"
+                                                    "println (more 9223372036854775807)\n");
+    REQUIRE(program.tree.has_value());
+    auto wrong = typedtree::ProofTable {};
+    for (auto const index: std::views::iota(std::size_t { 0 }, program.tree->marks().size()))
+        wrong.emplace(typedtree::MarkId { static_cast<std::uint32_t>(index) }, typedtree::MarkState::Proven);
+    auto const checked = outcomeOf(*program.tree, {});
+    CHECK(std::holds_alternative<runtime::Failure>(checked.ending));
+    CHECK((outcomeOf(*program.tree, wrong) != checked));
 }
