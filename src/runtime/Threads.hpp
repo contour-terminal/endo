@@ -119,32 +119,53 @@ class Threads
                                                    RunHere const& runHere,
                                                    std::function<bool()> const& isStopped);
 
+    /// Waits until fewer calls of a work than a number have not ended, and forgets the results of those that
+    /// have. For a work that goes on for long: whoever waits runs calls itself only if there is no thread.
+    /// @param work The number of the work.
+    /// @param limit The number, at least 1. There can be as many threads, even if the computer has fewer
+    /// processors.
+    /// @param runHere See take().
+    /// @param isStopped See take().
+    /// @return How the first call ended that did not return, or that all have; nothing if it gave up.
+    [[nodiscard]] std::optional<ThreadEnding> waitForFewer(int32_t work,
+                                                           std::size_t limit,
+                                                           RunHere const& runHere,
+                                                           std::function<bool()> const& isStopped);
+
     /// Stops the calls of a work and waits until none runs any more. Its number is free afterwards.
     /// @param work The number of the work.
-    void end(int32_t work);
+    /// @param runHere If it is not empty, it runs the calls that nobody has started, stopped from the
+    /// beginning: so
+    ///                each closes the value that was handed over to it. Without it, they are forgotten.
+    void end(int32_t work, RunHere const& runHere = {});
 
     /// @return How many threads there are.
     [[nodiscard]] std::size_t count() const;
 
   private:
+    /// One call.
+    struct Call
+    {
+        std::string argument;               ///< Its argument; empty once it has started.
+        std::optional<ThreadEnding> ending; ///< How it ended.
+    };
+
     /// The calls of one function.
     struct Work
     {
-        std::shared_ptr<ThreadFunction const> function;   ///< The function.
-        std::vector<std::string> arguments;               ///< One for each call; empty once it has started.
-        std::vector<std::optional<ThreadEnding>> endings; ///< The same, once it has ended.
-        std::size_t started = 0;                          ///< How many calls have started.
-        std::size_t running = 0;                          ///< How many of them have not ended.
-        std::size_t taken = 0;                            ///< How many results were given out.
-        std::optional<ThreadEnding> failure;              ///< The first that did not return.
-        std::atomic<bool> isStopped = false;              ///< See ThreadWorker::call().
+        std::shared_ptr<ThreadFunction const> function; ///< The function.
+        std::deque<std::shared_ptr<Call>> calls;   ///< Those whose results nobody has taken, in their order.
+        std::deque<std::shared_ptr<Call>> waiting; ///< Those of them that nobody has started.
+        std::size_t running = 0;                   ///< How many have started and not ended.
+        std::optional<ThreadEnding> failure;       ///< The first that did not return.
+        std::atomic<bool> isStopped = false;       ///< See ThreadWorker::call().
     };
 
     /// A call that somebody has to run.
     struct Started
     {
         std::shared_ptr<Work> work;
-        std::size_t index = 0;
+        std::shared_ptr<Call> call;
         std::string argument;
     };
 
@@ -152,7 +173,18 @@ class Threads
     [[nodiscard]] static Started start(std::shared_ptr<Work> const& work);
 
     /// Notes how a call ended. The mutex is locked.
-    void finish(Started const& call, ThreadEnding ending);
+    void finish(Started const& started, ThreadEnding ending);
+
+    /// Runs a call of a work on this thread, which waits for it.
+    /// @param lock Holds the mutex, but not while the call runs.
+    /// @return A failure of another call that was there before this one threw; else nothing.
+    [[nodiscard]] std::optional<ThreadEnding> runOne(std::shared_ptr<Work> const& work,
+                                                     RunHere const& runHere,
+                                                     std::unique_lock<std::mutex>& lock);
+
+    /// Starts a thread if there are more calls than threads that wait for one. The mutex is locked.
+    /// @param here How many calls whoever waits will run.
+    void startThread(std::size_t here);
 
     /// @return A work with a call that nobody has started, or null. The mutex is locked.
     [[nodiscard]] std::shared_ptr<Work> waitingWork() const;
@@ -171,9 +203,10 @@ class Threads
     std::map<int32_t, std::shared_ptr<Work>> _works; ///< By number.
     int32_t _next = 0;                               ///< The number of the next work.
     std::size_t _idle = 0;                           ///< How many threads wait for calls.
-    std::size_t _starting = 0;                       ///< How many threads make their workers.
-    bool _isEnding = false;                          ///< Whether the threads are to end.
-    std::deque<platform::LargeThread> _threads;      ///< Last, as they use the others.
+    std::size_t _gone = 0;                      ///< How many threads have ended, since they could do nothing.
+    std::size_t _starting = 0;                  ///< How many threads make their workers.
+    bool _isEnding = false;                     ///< Whether the threads are to end.
+    std::deque<platform::LargeThread> _threads; ///< Last, as they use the others.
 };
 
 } // namespace endo::runtime

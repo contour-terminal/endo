@@ -4,6 +4,7 @@
 #include <functional>
 #include <ranges>
 #include <system_error>
+#include <tuple>
 #include <utility>
 
 #include <runtime/Threads.hpp>
@@ -46,40 +47,49 @@ int32_t Threads::begin(ThreadFunction function)
     return number;
 }
 
+void Threads::startThread(std::size_t here)
+{
+    if (!_make || _idle + _starting + here >= waitingCalls() || _threads.size() >= _most)
+        return;
+    try
+    {
+        // It may run at once, but the mutex keeps it waiting until this is done.
+        _threads.emplace_back([this] { run(); });
+        ++_starting;
+    }
+    catch (std::system_error const&)
+    {
+        // Those that there are do it, or whoever waits.
+        _most = _threads.size();
+    }
+}
+
 void Threads::give(int32_t work, std::string argument)
 {
     {
         auto const lock = std::scoped_lock { _mutex };
         auto& known = *_works.at(work);
-        known.arguments.push_back(std::move(argument));
-        known.endings.emplace_back();
+        auto call = std::make_shared<Call>(Call { .argument = std::move(argument), .ending = std::nullopt });
+        known.calls.push_back(call);
+        known.waiting.push_back(std::move(call));
         // Whoever waits runs one itself.
-        if (_make && _idle + _starting + 1 < waitingCalls() && _threads.size() < _most)
-            try
-            {
-                // Counted first, as it may run at once. The mutex keeps it waiting until this is done.
-                _threads.emplace_back([this] { run(); });
-                ++_starting;
-            }
-            catch (std::system_error const&)
-            {
-                // Those that there are do it, or whoever waits.
-                _most = _threads.size();
-            }
+        startThread(1);
     }
     _hasWork.notify_one();
 }
 
 Threads::Started Threads::start(std::shared_ptr<Work> const& work)
 {
-    auto const index = work->started++;
+    auto call = std::move(work->waiting.front());
+    work->waiting.pop_front();
     ++work->running;
-    return { .work = work, .index = index, .argument = std::move(work->arguments[index]) };
+    auto argument = std::move(call->argument);
+    return { .work = work, .call = std::move(call), .argument = std::move(argument) };
 }
 
-void Threads::finish(Started const& call, ThreadEnding ending)
+void Threads::finish(Started const& started, ThreadEnding ending)
 {
-    auto& work = *call.work;
+    auto& work = *started.work;
     --work.running;
     if (ending.kind != EndingKind::Returned && !work.failure)
     {
@@ -88,14 +98,39 @@ void Threads::finish(Started const& call, ThreadEnding ending)
             work.failure = ending;
         work.isStopped = true;
     }
-    work.endings[call.index] = std::move(ending);
+    started.call->ending = std::move(ending);
     _hasEnded.notify_all();
+}
+
+std::optional<ThreadEnding> Threads::runOne(std::shared_ptr<Work> const& work,
+                                            RunHere const& runHere,
+                                            std::unique_lock<std::mutex>& lock)
+{
+    auto const started = start(work);
+    lock.unlock();
+    auto ending = ThreadEnding {};
+    try
+    {
+        ending = runHere(work->function, started.argument, work->isStopped);
+    }
+    catch (...)
+    {
+        lock.lock();
+        auto failure = work->failure;
+        finish(started, { .kind = EndingKind::Cancelled });
+        if (failure)
+            return failure;
+        throw;
+    }
+    lock.lock();
+    finish(started, std::move(ending));
+    return std::nullopt;
 }
 
 std::shared_ptr<Threads::Work> Threads::waitingWork() const
 {
     for (auto const& work: _works | std::views::values)
-        if (!work->isStopped && work->started < work->arguments.size())
+        if (!work->isStopped && !work->waiting.empty())
             return work;
     return nullptr;
 }
@@ -104,7 +139,7 @@ std::size_t Threads::waitingCalls() const
 {
     return std::ranges::fold_left(_works | std::views::values
                                       | std::views::transform([](std::shared_ptr<Work> const& work) {
-                                            return work->arguments.size() - work->started;
+                                            return work->isStopped ? std::size_t { 0 } : work->waiting.size();
                                         }),
                                   std::size_t { 0 },
                                   std::plus {});
@@ -122,6 +157,8 @@ void Threads::run()
     {
         // Another one could not either.
         _most = 0;
+        ++_gone;
+        _hasEnded.notify_all();
         return;
     }
     while (true)
@@ -131,11 +168,11 @@ void Threads::run()
         --_idle;
         if (_isEnding)
             return;
-        auto const call = start(waitingWork());
+        auto const started = start(waitingWork());
         lock.unlock();
-        auto ending = worker->call(call.work->function, call.argument, call.work->isStopped);
+        auto ending = worker->call(started.work->function, started.argument, started.work->isStopped);
         lock.lock();
-        finish(call, std::move(ending));
+        finish(started, std::move(ending));
     }
 }
 
@@ -149,31 +186,16 @@ std::optional<ThreadEnding> Threads::take(int32_t work,
     {
         if (known->failure)
             return known->failure;
-        if (auto& ending = known->endings.at(known->taken))
+        if (auto& first = known->calls.front(); first->ending)
         {
-            ++known->taken;
-            return std::exchange(ending, ThreadEnding {});
+            auto ending = *std::move(first->ending);
+            known->calls.pop_front();
+            return ending;
         }
-        if (known->started < known->arguments.size())
+        if (!known->waiting.empty())
         {
-            auto const call = start(known);
-            lock.unlock();
-            auto ending = ThreadEnding {};
-            try
-            {
-                ending = runHere(known->function, call.argument, known->isStopped);
-            }
-            catch (...)
-            {
-                lock.lock();
-                auto const failure = known->failure;
-                finish(call, { .kind = EndingKind::Cancelled });
-                if (failure)
-                    return failure;
-                throw;
-            }
-            lock.lock();
-            finish(call, std::move(ending));
+            if (auto failure = runOne(known, runHere, lock))
+                return failure;
             continue;
         }
         _hasEnded.wait_for(lock, Patience);
@@ -184,7 +206,39 @@ std::optional<ThreadEnding> Threads::take(int32_t work,
     }
 }
 
-void Threads::end(int32_t work)
+std::optional<ThreadEnding> Threads::waitForFewer(int32_t work,
+                                                  std::size_t limit,
+                                                  RunHere const& runHere,
+                                                  std::function<bool()> const& isStopped)
+{
+    auto lock = std::unique_lock { _mutex };
+    auto const known = _works.at(work);
+    if (_gone == 0)
+        _most = std::max(_most, limit);
+    while (true)
+    {
+        if (known->failure)
+            return known->failure;
+        std::erase_if(known->calls,
+                      [](std::shared_ptr<Call> const& call) { return call->ending.has_value(); });
+        if (known->calls.size() < limit)
+            return ThreadEnding {};
+        startThread(0);
+        if (!known->waiting.empty() && _threads.size() == _gone)
+        {
+            if (auto failure = runOne(known, runHere, lock))
+                return failure;
+            continue;
+        }
+        _hasEnded.wait_for(lock, Patience);
+        lock.unlock();
+        if (isStopped())
+            return std::nullopt;
+        lock.lock();
+    }
+}
+
+void Threads::end(int32_t work, RunHere const& runHere)
 {
     auto lock = std::unique_lock { _mutex };
     auto const found = _works.find(work);
@@ -192,6 +246,9 @@ void Threads::end(int32_t work)
         return;
     auto const known = found->second;
     known->isStopped = true;
+    // From here on, no thread starts one of them.
+    while (runHere && !known->waiting.empty())
+        std::ignore = runOne(known, runHere, lock);
     _hasEnded.wait(lock, [&] { return known->running == 0; });
     _works.erase(work);
 }

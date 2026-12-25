@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -221,4 +223,66 @@ TEST_CASE("Threads.the_end_stops_what_still_runs")
         threads->give(work, "x");
     threads.reset();
     SUCCEED();
+}
+
+TEST_CASE("Threads.a_long_work_keeps_no_results_and_never_has_too_many_calls")
+{
+    auto running = std::atomic<int> { 0 };
+    auto most = std::atomic<int> { 0 };
+    auto const behaviour = Behaviour { [&](auto const&, auto const&) {
+        auto const now = ++running;
+        for (auto seen = most.load(); seen < now && !most.compare_exchange_weak(seen, now);)
+        {
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds { 200 });
+        --running;
+        return ThreadEnding { .result = "x" };
+    } };
+    // Without any processor for them, the calls still get their threads.
+    auto threads = Threads { 0 };
+    auto const here = [](auto const&, auto const&, auto const&) -> ThreadEnding {
+        throw std::logic_error { "there are threads" };
+    };
+    threads.provideWorkers(workersAs(behaviour));
+    auto const work = threads.begin({});
+    for ([[maybe_unused]] auto const index: std::views::iota(0, 1000))
+    {
+        REQUIRE(threads.waitForFewer(work, 4, here, Never).value().kind == EndingKind::Returned);
+        threads.give(work, "x");
+    }
+    REQUIRE(threads.waitForFewer(work, 1, here, Never).value().kind == EndingKind::Returned);
+    CHECK(running == 0);
+    CHECK(most <= 4);
+    CHECK(threads.count() <= 4);
+    threads.end(work);
+}
+
+TEST_CASE("Threads.what_was_handed_over_is_run_once_even_when_all_is_stopped")
+{
+    for ([[maybe_unused]] auto const round: std::views::iota(0, 200))
+    {
+        auto seen = std::array<std::atomic<int>, 20> {};
+        auto const behaviour =
+            Behaviour { [&](std::string const& argument, std::atomic<bool> const& isStopped) {
+                auto const index = static_cast<std::size_t>(std::stoi(argument));
+                ++seen.at(index);
+                if (index == 7)
+                    return failure(1);
+                return index % 3 == 0 ? untilStopped(isStopped) : ThreadEnding {};
+            } };
+        auto threads = Threads { 3 };
+        threads.provideWorkers(workersAs(behaviour));
+        auto const work = threads.begin({});
+        auto given = std::size_t { 0 };
+        while (given < seen.size()
+               && threads.waitForFewer(work, 8, hereAs(behaviour), Never).value().kind
+                      == EndingKind::Returned)
+            threads.give(work, std::to_string(given++));
+        threads.end(work, hereAs(behaviour));
+        for (auto const& [index, count]: std::views::zip(std::views::iota(std::size_t { 0 }), seen))
+        {
+            CAPTURE(index, given);
+            CHECK(count == (index < given ? 1 : 0));
+        }
+    }
 }
