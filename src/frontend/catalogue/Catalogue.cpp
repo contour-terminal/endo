@@ -207,7 +207,12 @@ class Catalogue::Loader
   public:
     /// @param limits See Catalogue::load(); must outlive this object.
     /// @param missing See there, too.
-    Loader(FunctionLimits const& limits, MissingLimits missing): _limits { limits }, _missing { missing } {}
+    /// @param privates See there, too.
+    Loader(FunctionLimits const& limits, MissingLimits missing, PrivateFunctions privates):
+        _limits { limits }, _missing { missing }
+    {
+        _catalogue._privates = privates;
+    }
 
     [[nodiscard]] std::expected<Catalogue, std::vector<Diagnostic>> load(
         std::span<LibraryFile const> files, std::span<ShellProperty const> properties)
@@ -307,9 +312,12 @@ class Catalogue::Loader
         }
 
         /// @return A function type with one more parameter.
-        [[nodiscard]] TypeId function(TypeId parameter, TypeId result)
+        [[nodiscard]] TypeId function(TypeId parameter,
+                                      TypeId result,
+                                      typedtree::Passing passing = typedtree::Passing::Look)
         {
-            return _types.intern(typedtree::FunctionType { .parameter = parameter, .result = result });
+            return _types.intern(
+                typedtree::FunctionType { .parameter = parameter, .result = result, .passing = passing });
         }
 
         [[nodiscard]] TypeId primitive(typedtree::Primitive primitive)
@@ -401,8 +409,9 @@ class Catalogue::Loader
             for (auto const& parameter: type.parameters)
                 parameters.push_back(convert(*parameter.type));
             auto result = convert(*type.result);
-            for (auto const parameter: parameters | std::views::reverse)
-                result = function(parameter, result);
+            for (auto const& [written, parameter]:
+                 std::views::zip(type.parameters, parameters) | std::views::reverse)
+                result = function(parameter, result, written.passing);
             return result;
         }
 
@@ -452,12 +461,29 @@ class Catalogue::Loader
             addType(source,
                     type.name,
                     { .name = type.name.name, .declaration = nullptr, .closedBy = type.closedBy.name });
+        for (auto const& type: source.natives.hiddenTypes)
+            addType(source,
+                    type.name,
+                    { .name = type.name.name,
+                      .declaration = nullptr,
+                      .closedBy = {},
+                      .parameters = static_cast<uint32_t>(type.parameters.size()),
+                      .isOwned = true });
         for (auto& statement: source.natives.types)
             addTypeDecl(source, std::move(statement));
         for (auto& statement: source.statements)
             if (std::holds_alternative<syntax::TypeDecl>(statement->node))
                 addTypeDecl(source, std::move(statement));
         std::erase(source.statements, nullptr);
+    }
+
+    /// @return The name of a function as it is written, with its module.
+    [[nodiscard]] static std::string pathIn(syntax::Expr const& function)
+    {
+        if (auto const* const field = std::get_if<syntax::Field>(&function.node))
+            return std::format("{}.{}", pathIn(*field->base), field->name);
+        auto const* const name = std::get_if<syntax::Name>(&function.node);
+        return name != nullptr ? name->name : std::string {};
     }
 
     /// Adds a type that is declared as in every file, and takes the declaration.
@@ -467,7 +493,10 @@ class Catalogue::Loader
         {
             addType(source,
                     declaration->name,
-                    { .name = declaration->name.name, .declaration = declaration, .closedBy = {} });
+                    { .name = declaration->name.name,
+                      .declaration = declaration,
+                      .closedBy = declaration->closing ? pathIn(*declaration->closing) : std::string {},
+                      .isOwned = declaration->owned.has_value() });
             _pending.push_back({ .source = &source, .declaration = declaration });
         }
         _catalogue._declarations.push_back(std::move(statement));
@@ -533,7 +562,7 @@ class Catalogue::Loader
         auto const* const type = _catalogue.findType(name);
         if (type == nullptr)
             return std::nullopt;
-        return type->declaration == nullptr ? 0 : type->declaration->parameters.size();
+        return type->declaration == nullptr ? type->parameters : type->declaration->parameters.size();
     }
 
     /// @return A kind for each type that is `closed by` a function.
@@ -544,7 +573,10 @@ class Catalogue::Loader
             if (!type.closedBy.empty())
                 kinds[std::string { BuiltinModule }].emplace(
                     type.name,
-                    OwnedKind { .finishedBy = type.closedBy, .verb = "close", .participle = "closed" });
+                    OwnedKind { .finishedBy = type.closedBy,
+                                .function = BuiltinRef { type.closedBy },
+                                .verb = "close",
+                                .participle = "closed" });
         return OwnedKinds { std::move(kinds) };
     }
 
@@ -622,6 +654,12 @@ class Catalogue::Loader
                         .owner = {},
                         .parameters = std::vector<Kept>(arity, Kept::Never),
                         .stored = {} };
+        else if (function != nullptr && isPlain(*function->result))
+            sources = { .hasNew = false,
+                        .isUnsure = false,
+                        .owner = {},
+                        .parameters = std::vector<Kept>(arity, Kept::Never),
+                        .stored = {} };
         // Without a mark, its type offers no place for what it could keep.
         sources.stored.assign(arity, { .canBeStored = value.keeps == syntax::NativeKeeps::Arguments });
         addFunction(source,
@@ -634,6 +672,14 @@ class Catalogue::Loader
                       .sources = std::move(sources),
                       .marks = marksOf(source, value.marks),
                       .visibility = value.visibility });
+    }
+
+    /// @return Whether no value of a type can hold an argument: it is a number, a text or the like.
+    [[nodiscard]] static bool isPlain(syntax::TypeExpr const& type)
+    {
+        auto const* const named = std::get_if<syntax::NamedType>(&type.node);
+        return std::holds_alternative<syntax::UnitType>(type.node)
+               || (named != nullptr && named->arguments.empty() && primitiveNamed(named->name).has_value());
     }
 
     /// @return Whether a function that the runtime implements gets something that can have code in it, or a
@@ -834,8 +880,9 @@ class Catalogue::Loader
                 parameters.push_back(statedType(signature, source, parameter.type, parameter.range, name));
         }
         auto type = statedType(signature, source, binding.type, binding.target->range, name);
-        for (auto const parameter: parameters | std::views::reverse)
-            type = signature.function(parameter, type);
+        for (auto const& [written, parameter]:
+             std::views::zip(binding.parameters, parameters) | std::views::reverse)
+            type = signature.function(parameter, type, written.passing);
         // The limits follow from the body.
         auto limits = std::vector<std::vector<TypeLimit>>(signature.variables().size());
         return std::move(signature).scheme(type, std::move(limits));
@@ -881,15 +928,16 @@ class Catalogue::Loader
 std::expected<Catalogue, std::vector<Diagnostic>> Catalogue::load(std::span<LibraryFile const> files,
                                                                   FunctionLimits const& limits,
                                                                   std::span<ShellProperty const> properties,
-                                                                  MissingLimits missing)
+                                                                  MissingLimits missing,
+                                                                  PrivateFunctions privates)
 {
-    return Loader { limits, missing }.load(files, properties);
+    return Loader { limits, missing, privates }.load(files, properties);
 }
 
 std::expected<Catalogue, std::vector<Diagnostic>> Catalogue::restore(EmbeddedCatalogue const& embedded)
 {
     auto const noLimits = FunctionLimits {};
-    return Loader { noLimits, MissingLimits::Allowed }.restore(embedded);
+    return Loader { noLimits, MissingLimits::Allowed, PrivateFunctions::Hidden }.restore(embedded);
 }
 
 std::string libraryNameOf(std::string_view file, std::string_view name)

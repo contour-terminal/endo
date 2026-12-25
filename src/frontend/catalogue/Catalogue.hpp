@@ -51,6 +51,8 @@ struct CatalogueType
     typedtree::TypeTable types = {};        ///< What `fields` refers to.
     /// The types of the fields of a record, in the order of its declaration; empty for any other type.
     std::vector<typedtree::TypeId> fields;
+    uint32_t parameters = 0; ///< The number of type parameters, if it has no visible parts.
+    bool isOwned = false;    ///< Whether each value has one owner, see OwnTypes.
 };
 
 /// A property of the shell with its type.
@@ -79,6 +81,13 @@ enum class MissingLimits : uint8_t
     Refused, ///< That is an error.
 };
 
+/// Who can name the private functions of a catalogue.
+enum class PrivateFunctions : uint8_t
+{
+    Hidden,     ///< Nobody.
+    ForLibrary, ///< The files of the library itself, while they are checked.
+};
+
 struct EmbeddedCatalogue;
 
 /// The built-in functions and types. The type checker takes them from here, and the code generator
@@ -94,13 +103,18 @@ class Catalogue
     ///               checkLibrary().
     /// @param properties The properties of the shell. The files must have their types.
     /// @param missing What to do about a function that is not in the limits.
+    /// @param privates Who can name the private functions.
     /// @return The catalogue, or all errors, each with its file and place. The line of an error in a property
     ///         is its number in `properties`, counted from 1.
     [[nodiscard]] static std::expected<Catalogue, std::vector<Diagnostic>> load(
         std::span<LibraryFile const> files,
         FunctionLimits const& limits = {},
         std::span<ShellProperty const> properties = {},
-        MissingLimits missing = MissingLimits::Allowed);
+        MissingLimits missing = MissingLimits::Allowed,
+        PrivateFunctions privates = PrivateFunctions::Hidden);
+
+    /// @return Who can name the private functions.
+    [[nodiscard]] PrivateFunctions privateFunctions() const noexcept { return _privates; }
 
     /// Makes a catalogue of the tables that endo-write-catalogue has written, without reading a library file.
     /// @param embedded The tables.
@@ -141,6 +155,7 @@ class Catalogue
     [[nodiscard]] bool hasModule(std::string_view name) const;
 
   private:
+    PrivateFunctions _privates = PrivateFunctions::Hidden; ///< Who can name the private functions.
     class Loader;
 
     Catalogue() = default;

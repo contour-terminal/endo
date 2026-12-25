@@ -19,6 +19,10 @@
 /// Does nothing. Discards a value that is not needed, such as a `result`.
 let ignore (_: 'a): unit = ()
 
+/// In an `ensures`, what a value was when the function was called, as in `ensures n == old n + 1` for a parameter `n`
+/// with `mut`.
+let old (value: 'a): 'a = value
+
 /// @return The opposite of a truth value.
 let not (value: bool): bool =
     if value then false else true
@@ -331,6 +335,46 @@ module Option =
         match value with
         | None -> fallback
         | Some content -> content
+
+# --- Buffers ---
+
+module Buffer =
+    /// @return The element at an index, or `None` if there is none.
+    let get (buffer: Buffer<'a>) (index: i64): option<'a> =
+        if index >= 0 && index < Buffer.length buffer then Some (Buffer.itemAt buffer index) else None
+
+    /// Puts another value at an index.
+    /// @return Whether there is an element at that index. Without it, nothing changes.
+    let set (buffer: mut Buffer<'a>) (index: i64) (value: 'a): bool =
+        if index >= 0 && index < Buffer.length buffer then
+            Buffer.putAt (mut buffer) index value
+            true
+        else
+            false
+
+    /// Exchanges two elements.
+    /// @return Whether there are elements at both indices. Without that, nothing changes.
+    let swap (buffer: mut Buffer<'a>) (first: i64) (second: i64): bool =
+        let count = Buffer.length buffer
+        if first >= 0 && first < count && second >= 0 && second < count then
+            let kept = Buffer.itemAt buffer first
+            let other = Buffer.itemAt buffer second
+            Buffer.putAt (mut buffer) first other
+            Buffer.putAt (mut buffer) second kept
+            true
+        else
+            false
+
+    /// Takes the last element out.
+    /// @return It, or `None` if the buffer is empty.
+    let pop (buffer: mut Buffer<'a>): option<'a> =
+        let count = Buffer.length buffer
+        if count > 0 then
+            let last = Buffer.itemAt buffer (count - 1)
+            Buffer.shorten (mut buffer)
+            Some last
+        else
+            None
 
 # --- Commands ---
 

@@ -363,10 +363,12 @@ Parameter Parser::parseParameter()
         take();
     if (at(Token::RndOpen))
     {
-        auto [pattern, type] = parseParenPattern(Annotation::Allowed);
-        return {
-            .range = spanFrom(start), .kind = kind, .pattern = std::move(pattern), .type = std::move(type)
-        };
+        auto [pattern, type, passing] = parseParenPattern(Annotation::Allowed);
+        return { .range = spanFrom(start),
+                 .kind = kind,
+                 .pattern = std::move(pattern),
+                 .type = std::move(type),
+                 .passing = passing };
     }
     auto pattern = parsePatternPrimary();
     return { .range = spanFrom(start), .kind = kind, .pattern = std::move(pattern), .type = nullptr };

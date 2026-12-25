@@ -179,7 +179,7 @@ void checkSame(CatalogueFunction const& left, CatalogueFunction const& right)
 
 void checkSame(CatalogueType const& left, CatalogueType const& right)
 {
-    auto const& [name, declaration, closedBy, types, fields] = left;
+    auto const& [name, declaration, closedBy, types, fields, parameters, isOwned] = left;
     CAPTURE(name);
     CHECK(name == right.name);
     REQUIRE((declaration == nullptr) == (right.declaration == nullptr));
@@ -191,6 +191,8 @@ void checkSame(CatalogueType const& left, CatalogueType const& right)
     CHECK(closedBy == right.closedBy);
     checkSame(types, right.types);
     CHECK(fields == right.fields);
+    CHECK(parameters == right.parameters);
+    CHECK(isOwned == right.isOwned);
 }
 
 void checkSame(CatalogueProperty const& left, CatalogueProperty const& right)
@@ -219,10 +221,11 @@ void checkSameKinds(Catalogue const& left, Catalogue const& right)
         REQUIRE((one == nullptr) == (other == nullptr));
         if (one == nullptr)
             continue;
-        auto const& [finishedBy, verb, participle] = *one;
+        auto const& [finishedBy, function, verb, participle] = *one;
         CHECK(finishedBy == other->finishedBy);
         CHECK(verb == other->verb);
         CHECK(participle == other->participle);
+        CHECK(function == other->function);
     }
 }
 
@@ -352,4 +355,35 @@ TEST_CASE("Library: mistakes in the files")
     CHECK_THAT(
         errorsIn("let private f (x: i64): i64 = x\nlet g (x: i64): i64 = f x", "let h (x: i64): i64 = g x"),
         Equals(""));
+}
+
+TEST_CASE("Library: a runtime function whose result must be closed says that it gives new values")
+{
+    // Without that, the checker believes that such a value belongs to somebody else, and nobody has to close
+    // it.
+    auto const& catalogue = builtInLibrary().catalogue;
+    auto found = 0;
+    for (auto const& function: catalogue.functions())
+    {
+        if (!function.isNative)
+            continue;
+        auto const& types = function.type.types;
+        auto result = function.type.type;
+        for ([[maybe_unused]] auto const argument: std::views::iota(uint32_t { 0 }, function.arity))
+            if (auto const* const arrow = std::get_if<endo::typedtree::FunctionType>(&types[result]))
+                result = arrow->result;
+
+        // All types that the result consists of
+        auto parts = std::vector { result };
+        for (auto next = std::size_t { 0 }; next < parts.size(); ++next)
+            parts.append_range(endo::typedtree::partsOf(types[parts[next]]));
+        if (std::ranges::none_of(parts, [&](endo::typedtree::TypeId part) {
+                return catalogue.ownedKinds().find(types[part]) != nullptr;
+            }))
+            continue;
+        ++found;
+        CAPTURE(function.name);
+        CHECK(function.sources.hasNew);
+    }
+    CHECK(found > 0); // At least File.open
 }

@@ -148,6 +148,12 @@
     ;; While it is being printed, the number of the call of `to_text` that does so; new ones have 0.
     (field $printed_by (mut i32))))
 
+  ;; A `Buffer`: the first $count of $items are its elements, and the others are null.
+  (type $slots (array (mut eqref)))
+  (type $growing (struct
+    (field $items (mut (ref $slots)))
+    (field $count (mut i32))))
+
   ;; A function value.
   (type $function (sub (struct
     (field $arity i32)
@@ -865,6 +871,10 @@
   ;; The pieces that printed values are made of.
   (global $t_true (ref $string) (array.new_fixed $string 4 (i32.const 116) (i32.const 114) (i32.const 117) (i32.const 101))) ;; true
   (global $t_false (ref $string) (array.new_fixed $string 5 (i32.const 102) (i32.const 97) (i32.const 108) (i32.const 115) (i32.const 101))) ;; false
+  (global $t_growing (ref $string) ;; <Buffer>
+    (array.new_fixed $string 8
+      (i32.const 60) (i32.const 66) (i32.const 117) (i32.const 102)
+      (i32.const 102) (i32.const 101) (i32.const 114) (i32.const 62)))
   (global $t_unit (ref $string) (array.new_fixed $string 2 (i32.const 40) (i32.const 41))) ;; ()
   (global $t_lazy (ref $string) (array.new_fixed $string 6 (i32.const 60) (i32.const 108) (i32.const 97) (i32.const 122) (i32.const 121) (i32.const 62))) ;; <lazy>
   (global $t_seq (ref $string) (array.new_fixed $string 5 (i32.const 60) (i32.const 115) (i32.const 101) (i32.const 113) (i32.const 62))) ;; <seq>
@@ -1266,6 +1276,7 @@
             (then (global.get $t_true))
             (else (global.get $t_false))))))
     (if (ref.test (ref $unit) (local.get $value)) (then (return (global.get $t_unit))))
+    (if (ref.test (ref $growing) (local.get $value)) (then (return (global.get $t_growing))))
     (local.set $buffer (array.new_default $string (i32.const 32)))
     (if (ref.test (ref $box_f32) (local.get $value))
       (then
@@ -1607,6 +1618,81 @@
   ;; ---- Lists
 
   ;; The built-in length: how many elements $list has.
+  ;; Buffers. One that a function changes comes in a `ref`, as each argument with `mut`.
+  (func $growing_in (param $ref (ref $ref)) (result (ref $growing))
+    (ref.cast (ref $growing) (struct.get $ref $content (local.get $ref))))
+  ;; $length empty places, or the end of the program if there cannot be so many.
+  (func $new_slots (param $length i64) (result (ref $slots))
+    (array.new_default $slots
+      (select
+        (i32.wrap_i64 (local.get $length))
+        (i32.const -1)
+        (i64.le_u (local.get $length) (i64.const 0xffffffff)))))
+  (func (export "buffer_make") (param $count i64) (param $value eqref) (result (ref $growing))
+    (local $items (ref $slots))
+    (if (i64.lt_s (local.get $count) (i64.const 0)) (then (local.set $count (i64.const 0))))
+    (local.set $items (call $new_slots (local.get $count)))
+    (array.fill $slots
+      (local.get $items) (i32.const 0) (local.get $value) (i32.wrap_i64 (local.get $count)))
+    (struct.new $growing (local.get $items) (i32.wrap_i64 (local.get $count))))
+  (func $buffer_add (param $buffer (ref $growing)) (param $value eqref)
+    (local $count i32) (local $larger (ref $slots))
+    (local.set $count (struct.get $growing $count (local.get $buffer)))
+    (if (i32.eq (local.get $count) (array.len (struct.get $growing $items (local.get $buffer))))
+      (then
+        (local.set $larger
+          (call $new_slots
+            (i64.add (i64.mul (i64.extend_i32_u (local.get $count)) (i64.const 2)) (i64.const 8))))
+        (array.copy $slots $slots
+          (local.get $larger) (i32.const 0)
+          (struct.get $growing $items (local.get $buffer)) (i32.const 0) (local.get $count))
+        (struct.set $growing $items (local.get $buffer) (local.get $larger))))
+    (array.set $slots
+      (struct.get $growing $items (local.get $buffer)) (local.get $count) (local.get $value))
+    (struct.set $growing $count (local.get $buffer) (i32.add (local.get $count) (i32.const 1))))
+  (func (export "buffer_append") (param $ref (ref $ref)) (param $value eqref)
+    (call $buffer_add (call $growing_in (local.get $ref)) (local.get $value)))
+  (func (export "buffer_of_list") (param $list (ref null $cell)) (result (ref $growing))
+    (local $buffer (ref $growing))
+    (local.set $buffer (struct.new $growing (call $new_slots (i64.const 8)) (i32.const 0)))
+    (block $end
+      (loop $next
+        (br_if $end (ref.is_null (local.get $list)))
+        (call $count)
+        (call $buffer_add (local.get $buffer) (struct.get $cell $head (local.get $list)))
+        (local.set $list (struct.get $cell $tail (local.get $list)))
+        (br $next)))
+    (local.get $buffer))
+  (func (export "buffer_to_list") (param $buffer (ref $growing)) (result (ref null $cell))
+    (local $index i32) (local $list (ref null $cell))
+    (local.set $index (struct.get $growing $count (local.get $buffer)))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eqz (local.get $index)))
+        (call $count)
+        (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+        (local.set $list
+          (struct.new $cell
+            (array.get $slots (struct.get $growing $items (local.get $buffer)) (local.get $index))
+            (local.get $list)))
+        (br $next)))
+    (local.get $list))
+  (func (export "buffer_length") (param $buffer (ref $growing)) (result i64)
+    (i64.extend_i32_u (struct.get $growing $count (local.get $buffer))))
+  (func (export "buffer_item_at") (param $buffer (ref $growing)) (param $index i64) (result eqref)
+    (array.get $slots (struct.get $growing $items (local.get $buffer)) (i32.wrap_i64 (local.get $index))))
+  (func (export "buffer_put_at") (param $ref (ref $ref)) (param $index i64) (param $value eqref)
+    (array.set $slots
+      (struct.get $growing $items (call $growing_in (local.get $ref)))
+      (i32.wrap_i64 (local.get $index)) (local.get $value)))
+  (func (export "buffer_shorten") (param $ref (ref $ref))
+    (local $buffer (ref $growing)) (local $last i32)
+    (local.set $buffer (call $growing_in (local.get $ref)))
+    (local.set $last (i32.sub (struct.get $growing $count (local.get $buffer)) (i32.const 1)))
+    ;; Nothing else would free the element.
+    (array.set $slots (struct.get $growing $items (local.get $buffer)) (local.get $last) (ref.null eq))
+    (struct.set $growing $count (local.get $buffer) (local.get $last)))
+
   (func (export "length") (param $list (ref null $cell)) (result i64)
     (local $length i64) (local $rest i32)
     (local.set $rest (global.get $countdown))

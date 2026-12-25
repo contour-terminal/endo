@@ -34,9 +34,7 @@ namespace
             _input { input },
             _held { input.file,
                     input.imported,
-                    [&catalogue = input.catalogue](typedtree::Type const& type) {
-                        return mustBeClosed(catalogue, type);
-                    } },
+                    [&file = input.file](typedtree::Type const& type) { return mustBeClosed(file, type); } },
             _reports { reports }
         {
         }
@@ -108,7 +106,7 @@ namespace
         void check(syntax::Pattern const& pattern, LetPlace place)
         {
             auto const* const type = typeOfNode(_input.file, pattern.id);
-            if (type != nullptr && mustBeClosed(_input.catalogue, *type))
+            if (type != nullptr && mustBeClosed(_input.file, *type))
             {
                 _reports.error(pattern.range,
                                "this value must be closed",

@@ -326,6 +326,17 @@ Lowered closeResource(Lowering& lowering, Target const& close, ExprKind resource
 
 namespace
 {
+    /// @param resource What a block closes.
+    /// @return What pushes whether it does; empty if it always does.
+    [[nodiscard]] std::function<void()> pushFlagOf(Lowering& lowering, LocalCleanup const& resource)
+    {
+        if (!resource.when)
+            return {};
+        return [&lowering, flag = *resource.when] {
+            lowering.storageOf(flag).read(lowering.code());
+        };
+    }
+
     // ---- Nodes
 
     /// Writes the statements of a block, whose last is its value. What follows the binding of a resource is
@@ -357,7 +368,7 @@ namespace
                           return closeResource(
                               lowering, resource->close, LocalExpr { resource->local }, expr.range);
                       },
-                  .pushIsNeeded = {} });
+                  .pushIsNeeded = pushFlagOf(lowering, *resource) });
         }
         return {};
     }
@@ -394,7 +405,7 @@ namespace
                               return closeResource(
                                   lowering, resource.close, LocalExpr { resource.local }, expr.range);
                           },
-                      .pushIsNeeded = {} });
+                      .pushIsNeeded = pushFlagOf(lowering, resource) });
             };
         }
         return body();

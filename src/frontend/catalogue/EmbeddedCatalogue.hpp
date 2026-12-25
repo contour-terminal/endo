@@ -36,8 +36,9 @@ struct EmbeddedType
 {
     std::size_t kind = 0;  ///< Which alternative of typedtree::Type it is.
     std::string_view name; ///< The name of a typedtree::NamedType, whose module is `builtin`; else empty.
-    /// Its parts in EmbeddedCatalogue::numbers, as typedtree::partsOf() gives them. Of a type without parts,
-    /// the number of the primitive type or of the variable.
+    /// Its parts in EmbeddedCatalogue::numbers, as typedtree::partsOf() gives them; behind those of a
+    /// function, its typedtree::Passing. Of a type without parts, the number of the primitive type or of the
+    /// variable.
     EmbeddedRange parts;
 };
 

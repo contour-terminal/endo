@@ -64,7 +64,11 @@ namespace
         [](std::string_view, std::span<std::uint32_t const> parts) -> Type {
             return typedtree::TypeVariable { parts.front() };
         },
-        OfParts<typedtree::FunctionType, 2>,
+        [](std::string_view, std::span<std::uint32_t const> parts) -> Type {
+            return typedtree::FunctionType { .parameter = TypeId { parts[0] },
+                                             .result = TypeId { parts[1] },
+                                             .passing = static_cast<typedtree::Passing>(parts[2]) };
+        },
         OfParts<typedtree::ListType, 1>,
         OfParts<typedtree::OptionType, 1>,
         OfParts<typedtree::ResultType, 2>,
@@ -120,8 +124,8 @@ namespace
 
         TypeContents operator()(typedtree::FunctionType const& type) const
         {
-            auto const& [parameter, result] = type;
-            return contentsOf(parameter, result);
+            auto const& [parameter, result, passing] = type;
+            return contentsOf(parameter, result, passing);
         }
 
         TypeContents operator()(typedtree::ListType const& type) const
@@ -215,9 +219,10 @@ namespace
         {
             auto const natives = syntax::parseNatives(file.content, file.name, diagnostics);
             // The values are in the other tables. A new kind of declaration does not compile here.
-            [[maybe_unused]] auto const& [values, closedTypes, types] = natives;
+            [[maybe_unused]] auto const& [values, closedTypes, hiddenTypes, types] = natives;
             addTypes(types);
             std::ranges::transform(closedTypes, std::back_inserter(ranges), &syntax::ClosedType::range);
+            std::ranges::transform(hiddenTypes, std::back_inserter(ranges), &syntax::HiddenType::range);
         }
         else
         {

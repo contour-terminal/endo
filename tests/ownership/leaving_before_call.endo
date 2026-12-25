@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a value that is handed over is closed if the program stops before the call
+# expect: close 2
+# expect: close 1
+# expect-exit: 1
+# mode: check
+
+uses console
+
+own type T closed by T.close = { n: i64 }
+
+module T =
+    let close (t: own T): unit = println $"close {t.n}"
+
+let make (n: i64): T = { n = n }
+
+let both (a: own T) (b: own T) (n: i64): unit = println $"both {n}"
+
+let at (xs: list<i64>) (n: i64): i64 = xs[n]
+
+let f (): unit =
+    let t = make 1
+    both t (make 2) (at [] 9)
+
+f ()

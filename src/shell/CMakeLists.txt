@@ -491,6 +491,13 @@ if(ENDO_TESTING)
                 --endo-path $<TARGET_FILE:endo-bin>
         )
         set_tests_properties(check-debugger PROPERTIES TIMEOUT 300)
+        # Random programs whose values have one owner: whatever is accepted closes each value once.
+        add_test(
+            NAME check-random-owners
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-random-owners.py
+                --endo-path $<TARGET_FILE:endo-bin> --count 300 --reasons
+        )
+        set_tests_properties(check-random-owners PROPERTIES TIMEOUT 900)
         # The interactive shell exits when its terminal hangs up, SIGHUP ignored, rather than
         # reading the dead terminal again at full CPU. It needs a pty, so POSIX only.
         if(NOT WIN32)
@@ -524,6 +531,12 @@ install(TARGETS endo-bin RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # TARGET_RUNTIME_DLLS collects all DLLs from imported targets (e.g. vcpkg).
 if(WIN32)
     install(FILES $<TARGET_RUNTIME_DLLS:endo-bin> DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(CODE "
+        set(ENDO_DLLS \"$<TARGET_RUNTIME_DLLS:endo-bin>\")
+        set(ENDO_DLL_DIRS \"$<TARGET_FILE_DIR:CURL::libcurl>\")
+        set(ENDO_DESTINATION \"\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}\")
+        include(\"${CMAKE_SOURCE_DIR}/cmake/InstallNeededDlls.cmake\")
+    ")
 endif()
 # Endo loads it from there, see src/verifier/Z3Library.cpp. Not in CMAKE_INSTALL_LIBDIR, whose name differs.
 if(ENDO_Z3_FILE)

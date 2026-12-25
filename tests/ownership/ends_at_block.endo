@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: an owner is closed once at the end of its block, the last one first
+# expect: in 3
+# expect: close 2
+# expect: close 1
+# expect: after
+# mode: check
+
+uses console
+
+own type T closed by T.close = { n: i64 }
+
+module T =
+    let close (t: own T): unit = println $"close {t.n}"
+
+let make (n: i64): T = { n = n }
+let look (t: T): i64 = t.n
+let take (t: own T): unit = println $"take {t.n}"
+
+let f (): unit =
+    let a = make 1
+    let b = make 2
+    println $"in {look a + look b}"
+
+f ()
+println "after"

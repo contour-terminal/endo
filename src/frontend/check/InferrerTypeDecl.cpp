@@ -66,6 +66,11 @@ namespace
 
 void Inferrer::declareTypes()
 {
+    // A built-in type without visible parts can have parameters, each of which stands for a type.
+    for (auto const& type: _catalogue.types())
+        if (type.parameters > 0)
+            _declared.addName({ .module = std::string { BuiltinModule }, .name = type.name },
+                              TypeParameters(type.parameters));
     declareBuiltinRecords();
     declareBuiltinUnions();
     declareImports();
@@ -320,6 +325,33 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::TypeDecl const& 
         forEachPart(type, [&](syntax::TypeExpr const& part) { std::ignore = typeFrom(part); });
         reportUndeclared(type);
         _tickNames.pop_back();
+    });
+}
+
+void Inferrer::findClosedTypes()
+{
+    forEachType(_file.file.statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
+        if (type.closing)
+            _closedTypes.insert(name.name);
+        if (auto const* const record = std::get_if<syntax::RecordDecl>(&type.definition))
+            for (auto const& field: record->fields)
+                if (field.changing)
+                    _changingFields.emplace(name.name, field.name);
+    });
+}
+
+void Inferrer::checkClosings()
+{
+    forEachType(_file.file.statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
+        if (!type.closing)
+            return;
+        auto arguments = std::vector<TermId> {};
+        for ([[maybe_unused]] auto const& parameter: type.parameters)
+            arguments.push_back(fresh());
+        check(*type.closing,
+              _unifier.function(_unifier.named(name, std::move(arguments)),
+                                primitive(typedtree::Primitive::Unit),
+                                typedtree::Passing::Take));
     });
 }
 

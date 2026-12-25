@@ -145,9 +145,16 @@ TermId Unifier::make(TermKind kind, std::vector<TermId> parts)
     return add({ .kind = kind, .parts = std::move(parts) });
 }
 
-TermId Unifier::function(TermId parameter, TermId result)
+TermId Unifier::function(TermId parameter, TermId result, typedtree::Passing passing)
 {
-    return make(TermKind::Function, { parameter, result });
+    return add({ .kind = TermKind::Function,
+                 .detail = std::to_underlying(passing),
+                 .parts = { parameter, result } });
+}
+
+typedtree::Passing Unifier::passingOf(TermId id) const
+{
+    return static_cast<typedtree::Passing>(_terms[index(resolve(id))].detail);
 }
 
 TermId Unifier::named(TypeName const& name, std::vector<TermId> arguments)
@@ -192,6 +199,8 @@ InferredScheme Unifier::import(Scheme const& scheme)
         else if (auto const* const namedType = std::get_if<typedtree::NamedType>(&type))
             copies.push_back(
                 named({ .module = namedType->module, .name = namedType->name }, std::move(parts)));
+        else if (auto const* const functionType = std::get_if<typedtree::FunctionType>(&type))
+            copies.push_back(function(parts[0], parts[1], functionType->passing));
         else
             copies.push_back(make(std::visit(KindOf {}, type), std::move(parts)));
     }
@@ -693,7 +702,10 @@ std::string TermWriter::write(TermId id, uint32_t depth)
             auto const parameter = write(_unifier.part(id, 0), depth + 1);
             auto const isFunction = _unifier.kind(_unifier.part(id, 0)) == TermKind::Function;
             auto const result = write(_unifier.part(id, 1), depth + 1);
-            return std::format("{} -> {}", isFunction ? std::format("({})", parameter) : parameter, result);
+            return std::format("{}{} -> {}",
+                               markOf(_unifier.passingOf(id)),
+                               isFunction ? std::format("({})", parameter) : parameter,
+                               result);
         }
         case TermKind::Tuple: return std::format("({})", writeAll(_unifier.parts(id), depth));
         default: break;

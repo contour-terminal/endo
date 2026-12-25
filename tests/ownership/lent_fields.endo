@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: fields are changed in place, and two of them are lent at once
+# expect: 3
+# expect: (2, 1)
+# expect: (2, 5)
+# mode: check
+
+uses console
+
+own type P = { mut a: i64; mut b: i64 }
+
+let swap (x: mut i64) (y: mut i64): unit =
+    let old = x
+    x <- y
+    y <- old
+
+let sum (p: P): i64 = p.a + p.b
+
+let set (p: mut P): unit = p.b <- 5
+
+let f (): unit =
+    let mut p = { a = 1; b = 2 }
+    println (sum p)
+    swap (mut p.a) (mut p.b)
+    println (p.a, p.b)
+    set (mut p)
+    println (p.a, p.b)
+
+f ()

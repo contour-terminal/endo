@@ -591,6 +591,7 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
             visitCondition(*binding.body);
             return head.result;
         }
+        finishParameters(binding.parameters);
         auto const value =
             resultOf(*binding.body, typeOf(binding.body->id), [&] { return walk(*binding.body); });
         if (head.isResultKnown)
@@ -697,8 +698,9 @@ void EffectWalk::visitValue(syntax::Binding const& binding,
         _topLevelCells.emplace(topLevel->binding, made->second);
     if (topLevel != nullptr && let.kind == syntax::LetKind::Mutable)
         defineVariable(topLevel->binding, target);
-    if (let.kind == syntax::LetKind::Use)
+    if (let.kind == syntax::LetKind::Use && !_ownership.ends.names.contains(target.id))
         finishLater(target);
+    finishNames(target);
     if (let.visibility == syntax::Visibility::Exported)
         exportVariable(nameIn(target), target.range);
 }

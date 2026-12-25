@@ -200,16 +200,30 @@ ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Pos
             // The right side can define names, so nothing may point into `names` any more.
             auto const local = known->second;
             auto const variable = _body.variables.find(source->local);
-            auto const value =
-                assignedValue(*node.right, variable == _body.variables.end() ? nullptr : variable->second);
-            return add(typedtree::AssignExpr { LocalRef { local } }, _unit, expr.range, { value });
+            auto const value = assignedValue(lower(*node.right),
+                                             variable == _body.variables.end() ? nullptr : variable->second,
+                                             node.right->range);
+            auto const assign = [&](ExprId given) {
+                return assignLocal(local, given, expr.range);
+            };
+            auto const name = _ownership.ends.replaced.find(expr.id);
+            return name == _ownership.ends.replaced.end()
+                       ? assign(value)
+                       : replacing(expr, *node.left, name->second, value, assign);
         }
     if (auto const* const topLevel = target == nullptr ? nullptr : std::get_if<TopLevelRef>(target);
         topLevel != nullptr && _topLevel.at(std::to_underlying(topLevel->binding)).isMutable)
     {
-        auto const value =
-            assignedValue(*node.right, _topLevel.at(std::to_underlying(topLevel->binding)).clauses);
-        auto const assignment = add(typedtree::AssignExpr { *topLevel }, _unit, expr.range, { value });
+        auto const value = assignedValue(lower(*node.right),
+                                         _topLevel.at(std::to_underlying(topLevel->binding)).clauses,
+                                         node.right->range);
+        auto const assign = [&](ExprId given) {
+            return add(typedtree::AssignExpr { *topLevel }, _unit, expr.range, { given });
+        };
+        auto const name = _ownership.ends.replaced.find(expr.id);
+        auto const assignment = name == _ownership.ends.replaced.end()
+                                    ? assign(value)
+                                    : replacing(expr, *node.left, name->second, value, assign);
         if (_topLevel.at(std::to_underlying(topLevel->binding)).exportedAs.empty())
             return assignment;
         // Programs that are started from here on see the new value.
@@ -230,6 +244,9 @@ ExprId Lowerer::assign(syntax::Expr const& expr, syntax::Binary const& node, Pos
         field != nullptr && target == nullptr && !_file.members.contains(reference->id)
         && typeAs<typedtree::RefType>(typeOf(*field->base)) != nullptr)
         reference = field->base.get();
+    else if (field != nullptr && target == nullptr && !_file.members.contains(reference->id)
+             && typeAs<typedtree::RefType>(typeOf(*reference)) == nullptr)
+        return store(*reference, lower(*node.right), FieldCheck::Now, expr.range);
     auto const cell = lower(*reference);
     auto const value = lower(*node.right);
     return add(typedtree::WriteRefExpr {}, _unit, expr.range, { cell, value });
@@ -262,7 +279,7 @@ ExprId Lowerer::assignToEarlier(syntax::Expr const& expr,
 
 ExprId Lowerer::pipe(syntax::Expr const& expr, syntax::Binary const& node, Position position)
 {
-    auto const value = lower(*node.left);
+    auto const value = lowerPart(*node.left);
     auto application = applicationOf(*node.right);
     give(application, value);
     // It is computed before all that stands behind the `|>`.

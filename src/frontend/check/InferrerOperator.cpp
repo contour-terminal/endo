@@ -8,6 +8,7 @@
 #include <string_view>
 #include <variant>
 
+#include <frontend/check/HeldTypes.hpp>
 #include <frontend/check/Inferrer.hpp>
 #include <frontend/check/NumberText.hpp>
 #include <frontend/check/PropertyHints.hpp>
@@ -291,6 +292,45 @@ void Inferrer::assignProperty(syntax::Binary const& node, ShellProperty const& p
                    hintForText(property, _catalogue, value));
 }
 
+bool Inferrer::canChange(TypeName const& record, std::string const& field) const
+{
+    if (record.module.empty())
+        return _changingFields.contains({ record.name, field });
+    return std::ranges::any_of(reachableModules(_imported), [&](ModuleInterface const* module) {
+        auto const known = module->types.find(record.name);
+        return module->name == record.module && known != module->types.end()
+               && known->second.changingFields.contains(field);
+    });
+}
+
+bool Inferrer::isChangingField(syntax::Expr const& place)
+{
+    auto const* expr = &place;
+    auto hasField = false;
+    while (true)
+    {
+        if (auto const* const paren = std::get_if<syntax::Paren>(&expr->node))
+        {
+            expr = paren->inner.get();
+            continue;
+        }
+        if (auto const* const target = targetOf(expr->id))
+        {
+            auto const* const definition = definitionOf(*target);
+            return hasField && definition != nullptr && definition->mutability == Mutability::Mutable;
+        }
+        auto const* const field = std::get_if<syntax::Field>(&expr->node);
+        if (field == nullptr || field->access != syntax::FieldAccess::Direct)
+            return false;
+        auto const base =
+            _unifier.resolve(_aliases.plain(*_result.typeOf[std::to_underlying(field->base->id)]));
+        if (_unifier.kind(base) != TermKind::Named || !canChange(_unifier.nameOf(base), field->name))
+            return false;
+        hasField = true;
+        expr = field->base.get();
+    }
+}
+
 void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, TermId expected)
 {
     auto const unit = primitive(Primitive::Unit);
@@ -313,7 +353,8 @@ void Inferrer::assign(syntax::Expr const& expr, syntax::Binary const& node, Term
     auto const isContent =
         field != nullptr
         && _unifier.kind(*_result.typeOf[std::to_underlying(field->base->id)]) == TermKind::Ref;
-    if (isContent || (definition != nullptr && definition->mutability == Mutability::Mutable))
+    if (isContent || (definition != nullptr && definition->mutability == Mutability::Mutable)
+        || isChangingField(*node.left))
     {
         check(*node.right, left);
         give(expr, expected, unit);

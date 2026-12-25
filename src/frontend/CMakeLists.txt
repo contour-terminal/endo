@@ -110,6 +110,10 @@ add_library(endo-frontend-objects OBJECT
     check/InferrerTypeDecl.cpp
     check/InferrerUnion.cpp
     check/KeptValues.hpp
+    check/Lending.hpp
+    check/Lending.cpp
+    check/LendingPaths.hpp
+    check/LendingPaths.cpp
     check/Library.hpp
     check/Library.cpp
     check/LocalNames.hpp
@@ -121,7 +125,9 @@ add_library(endo-frontend-objects OBJECT
     check/LowererCommand.cpp
     check/LowererExpr.cpp
     check/LowererFunction.cpp
+    check/LowererLending.cpp
     check/LowererOperator.cpp
+    check/LowererOwners.cpp
     check/LowererPattern.cpp
     check/LowererPrompt.cpp
     check/LowererProperty.cpp
@@ -151,6 +157,7 @@ add_library(endo-frontend-objects OBJECT
     check/OpenFacts.hpp
     check/OpenFacts.cpp
     check/OwnedPaths.hpp
+    check/OwnTypes.cpp
     check/OwnedPaths.cpp
     check/OwnedValues.hpp
     check/OwnedValues.cpp
@@ -178,6 +185,7 @@ add_library(endo-frontend-objects OBJECT
     check/RuleConstantFloats.cpp
     check/RuleExports.cpp
     check/RuleClosedResults.cpp
+    check/RuleLending.cpp
     check/RuleLostResults.cpp
     check/RuleAliases.cpp
     check/RuleOptionValues.cpp
@@ -387,6 +395,8 @@ if(ENDO_TESTING)
         check/InferenceRecord_test.cpp
         check/InferenceSequence_test.cpp
         check/InferenceUnion_test.cpp
+        check/Lending_test.cpp
+        check/LendingPaths_test.cpp
         check/Library_test.cpp
         check/LoweringCommand_test.cpp
         check/LoweringData_test.cpp

@@ -29,7 +29,8 @@ struct RuleInput
 [[nodiscard]] typedtree::Type const* typeOfNode(TypedFile const& file, syntax::NodeId node);
 
 /// @return Whether a value of a type must be closed.
-[[nodiscard]] bool mustBeClosed(Catalogue const& catalogue, typedtree::Type const& type);
+///         Those that a program declares with `closed by` end without a word, see Lending.hpp.
+[[nodiscard]] bool mustBeClosed(TypedFile const& file, typedtree::Type const& type);
 
 /// Reports values that a statement gives and nobody uses. The value of a part of a typed line is used, but it
 /// can be a function without its argument, or nothing that decides about the next part.
@@ -62,6 +63,11 @@ void checkRecursiveTypes(RuleInput const& input, Reports& reports);
 /// Reports types whose values can reach themselves through a `ref` and that are not marked with `gc`, and
 /// marks that are not needed. Counting who holds a value never frees one that holds itself.
 void checkCollectedTypes(RuleInput const& input, Reports& reports);
+
+/// Refuses the words for owners and lending, which nothing checks yet.
+void checkLending(RuleInput const& input, Reports& reports);
+/// The function that gives, in an `ensures`, what a value was when the function was called.
+inline constexpr auto OldValue = std::string_view { "old" };
 
 /// Reports calculations with numbers alone whose result is not a number, such as `0.0 / 0.0`.
 void checkConstantFloats(RuleInput const& input, Reports& reports);

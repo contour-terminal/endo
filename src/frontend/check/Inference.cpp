@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -14,6 +15,8 @@
 
 #include <frontend/check/BuiltinSchemes.hpp>
 #include <frontend/check/DeclaredTypes.hpp>
+#include <frontend/check/FileNames.hpp>
+#include <frontend/check/HeldTypes.hpp>
 #include <frontend/check/Inference.hpp>
 #include <frontend/check/Inferrer.hpp>
 #include <frontend/check/OpenFacts.hpp>
@@ -61,6 +64,54 @@ namespace
     }
 } // namespace
 
+namespace
+{
+    /// @return The name of a function, as a program writes it.
+    [[nodiscard]] std::string nameIn(Target const& function, ResolvedFile const& file)
+    {
+        if (auto const* const own = std::get_if<TopLevelRef>(&function))
+            return file.bindings.at(std::to_underlying(own->binding)).name;
+        if (auto const* const import = std::get_if<ImportRef>(&function))
+            return std::format("{}.{}", import->module, import->name);
+        auto const* const builtin = std::get_if<BuiltinRef>(&function);
+        return builtin == nullptr ? std::string {} : builtin->name;
+    }
+
+    /// Adds the types with `closed by`.
+    void addKinds(ResolvedFile const& file,
+                  std::span<syntax::StmtPtr const> statements,
+                  std::string const& prefix,
+                  OwnedKinds& kinds)
+    {
+        for (auto const& statement: statements)
+            if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+                addKinds(file, statementsOf(*module), std::format("{}{}.", prefix, module->name.name), kinds);
+            else if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node);
+                     type != nullptr && type->closing)
+                if (auto const target = file.targets.find(type->closing->id); target != file.targets.end())
+                    kinds.add({},
+                              prefix + type->name.name,
+                              { .finishedBy = nameIn(target->second, file),
+                                .function = target->second,
+                                .verb = "close",
+                                .participle = "closed" });
+    }
+
+    /// @return All kinds of values that somebody has to finish.
+    [[nodiscard]] OwnedKinds ownedKindsOf(ResolvedFile const& file,
+                                          Catalogue const& catalogue,
+                                          ModuleExports const& imported)
+    {
+        auto kinds = catalogue.ownedKinds();
+        for (auto const* const module: reachableModules(imported))
+            for (auto const& [name, type]: module->types)
+                if (type.kind)
+                    kinds.add(module->name, name, *type.kind);
+        addKinds(file, file.file.statements, {}, kinds);
+        return kinds;
+    }
+} // namespace
+
 TypedFile infer(ResolvedFile file,
                 Catalogue const& catalogue,
                 ModuleExports const& imported,
@@ -79,6 +130,7 @@ TypedFile infer(ResolvedFile file,
     if (shown != nullptr && result.resolved.file.name.empty())
         closeBareValue(result.resolved.file, types, unifier, errors);
     writeTypes(result, types, declared, unifier, errors);
+    result.ownedKinds = ownedKindsOf(result.resolved, catalogue, imported);
     result.commands = std::move(types.commands);
     std::move(errors).moveTo(diagnostics);
     return result;
@@ -357,6 +409,15 @@ ModuleInterface interfaceOf(TypedFile const& file,
                 interface.values.at(*valueName).sources =
                     known == ownership->functions.end() ? ResultSources {} : known->second;
             }
+    for (auto& [typeName, type]: interface.types)
+        if (auto const* const kind = file.ownedKinds.find(
+                typedtree::NamedType { .module = {}, .name = typeName, .arguments = {} });
+            kind != nullptr)
+        {
+            type.kind = *kind;
+            if (std::holds_alternative<TopLevelRef>(kind->function))
+                type.kind->function = ImportRef { .module = interface.name, .name = kind->finishedBy };
+        }
     for (auto& [typeName, type]: interface.types)
         if (auto const parts = file.declared.find(typeName); parts != file.declared.end())
             type.parts = withModule(parts->second);
