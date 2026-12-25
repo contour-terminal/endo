@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Thread.map gives the results in the order of the list
+# expect: [103; 106; 109; 112]
+# expect: []
+# expect: 100010000
+# expect:
+# mode: check
+
+uses console, threads
+
+let factor = 3
+let base = 100
+
+let scaled (n: i64): i64 = n * factor
+
+println ([1; 2; 3; 4] |> Thread.map (fun n -> scaled n + base))
+
+let nothing: list<i64> = []
+println (Thread.map scaled nothing)
+println ([1 .. 10000] |> Thread.map (fun n -> n * 2) |> sum)

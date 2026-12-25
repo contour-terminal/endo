@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A module can use threads, and its values are there in each
+# expect: [11; 12; 13]
+# expect: [5; 5; 6]
+# expect:
+# mode: check
+# aux-file: Work.endo
+let offset = 10
+
+let shifted (numbers: list<i64>): list<i64>
+    uses threads
+  = numbers |> Thread.map (fun n -> n + offset)
+
+let larger (a: i64) (b: i64): i64
+    uses none
+  = if a + 3 > b then a + 3 else b
+
+# main-file:
+
+uses console, threads
+
+import Work
+
+println (Work.shifted [1; 2; 3])
+println ([1; 2; 3] |> Thread.map (fun n -> Work.larger n 5))

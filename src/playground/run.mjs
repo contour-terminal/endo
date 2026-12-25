@@ -109,6 +109,7 @@ export class Playground {
     #forms;
     #functions; ///< The host functions, by name.
     #write = () => {};
+    #threads; ///< What `Thread` works with: the runtime module, the modules by number, and the works.
     #poll = () => {};
     #file = ''; ///< The name of the program, for messages.
     #reason = ''; ///< Why a host function has stopped the program.
@@ -195,10 +196,12 @@ export class Playground {
         // A runtime module of its own for each run, so nothing is left of an earlier program.
         const runtime = await this.#startRuntime();
         const instances = { runtime, host: this.#functions };
+        this.#threads = { runtime, modules: [], works: [] };
         let ending = [0, 0, 0];
         try {
             for (const [number, module] of compiled.entries()) {
                 const instance = await WebAssembly.instantiate(module, { module: { number }, ...instances });
+                this.#threads.modules.push(instance.exports);
                 ending = runtime.enter(instance.exports.main);
                 if (ending[0] !== 0) break;
                 const { name } = modules[number];
@@ -292,7 +295,26 @@ export class Playground {
             return result.size;
         };
 
+        // There is one thread, so whoever waits for a call makes it. The copies stay in one store.
+        const threads = {
+            thread_begin: (module, place, held) => {
+                const { modules, works } = this.#threads;
+                const [make, kinds] = [`thread#${place}`, `thread#${place}#kinds`].map((name) => modules[module][name]);
+                works.push({ make: () => make(held), kinds: kinds.value, calls: [] });
+                return works.length - 1;
+            },
+            thread_give: (work, values) => this.#threads.works[work].calls.push(values),
+            thread_take: (work) => {
+                const { runtime, works } = this.#threads;
+                const known = works[work];
+                known.function ??= known.make();
+                return [0, 0, 0, runtime.call_copied(known.function, known.calls.shift(), known.kinds)];
+            },
+            thread_end: (work) => { this.#threads.works[work] = null; },
+        };
+
         const functions = {
+            ...threads,
             // Nobody asks the program to stop: the page ends the worker that it runs in.
             poll: () => {
                 this.#poll();

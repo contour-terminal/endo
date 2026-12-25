@@ -245,6 +245,7 @@ if(ENDO_TESTING)
         Isoline_test.cpp
         RuntimeModule_test.cpp
         Session_test.cpp
+        Threads_test.cpp
         TestEngine.hpp
         natives/Calendar_test.cpp
         natives/Clock_test.cpp

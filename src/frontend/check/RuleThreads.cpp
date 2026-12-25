@@ -129,6 +129,13 @@ namespace
             if (call.arguments.size() < needed || given < function->arity)
                 return;
             _called.insert(callee.id);
+            if (_input.file.resolved.kind == typedtree::FileKind::Session)
+            {
+                _reports.error(callee.range,
+                               std::format("'{}' cannot be used at the prompt yet", function->name),
+                               "put this into a script or a module");
+                return;
+            }
             checkTypes(callee, *function);
             for (auto const& argument: call.arguments | std::views::take(needed))
                 checkFunction(withoutParentheses(*argument), function->name);
@@ -294,13 +301,6 @@ namespace
             {
                 if (std::holds_alternative<LocalRef>(target))
                     checkCopied(*name, name->range, taker);
-                auto const* const import = std::get_if<ImportRef>(&target);
-                if (import != nullptr && typedtree::isSessionName(import->module))
-                    _reports.error(range,
-                                   std::format("'{}' cannot use '{}' from an earlier command yet",
-                                               taker,
-                                               writtenName(import->name)),
-                                   "put it into a script or a module");
                 if (auto const* const own = std::get_if<TopLevelRef>(&target))
                     checkTopLevel(*own, *name, range, taker, seen);
             }

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Threads can start threads
+# expect: 44100
+# expect:
+# mode: check
+
+uses console, threads
+
+let row (n: i64): i64 = [1 .. 20] |> Thread.map (fun m -> n * m) |> sum
+
+println ([1 .. 20] |> Thread.map row |> sum)

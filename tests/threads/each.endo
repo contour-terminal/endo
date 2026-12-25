@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: What the threads print is not lost, and nothing goes on afterwards
+# expect: 6
+# expect: done
+# expect:
+# mode: check
+
+uses console, env, fs.read, fs.write, threads
+
+let file (n: i64): str = Path.join (Path.temporary_directory ()) $"endo-thread-{n}"
+
+[1; 2; 3] |> Thread.each (fun n -> match File.writeAll (file n) $"{n}" with | Ok () -> () | Error e -> println e)
+
+let numbers = [1; 2; 3] |> map (fun n -> match File.readAll (file n) with | Ok text -> byte_length text * n | Error _ -> 0)
+println (sum numbers)
+[1; 2; 3] |> each (fun n -> match File.delete (file n) with | Ok () -> () | Error e -> println e)
+println "done"
