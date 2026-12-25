@@ -56,6 +56,22 @@ whose result decides about (e) and (f), so these two have a gate and an outline,
 using", and `process` without `state`. So c1 is to use that limit at `Thread` functions and to say why something does not
 cross, and c2 only adds `threads` and `shared n`.
 
+**Built (25 December), and where it differs from the tasks below:**
+
+- c1, c2: as planned. The rule stands in `check/RuleThreads.cpp` and `check/LockLevels.cpp`. Also what closes a value is
+  looked at. Not at the prompt yet, and a function that takes the function for the thread as a parameter does not work.
+- c3: `copied_out` and `copied_in` in `runtime.wat`, instead of a class `Parcel` in C++. The parts of a value stand behind
+  it and are read backwards, so there is no recursion. **A text or list that is used twice becomes two.** What must not
+  cross has no row in the table of kinds, so it traps.
+- c4: read through instead of a table: what is shared has a lock or never changes. The sessions of other threads never ask
+  the terminal. ThreadSanitizer runs in CI.
+- c5: `Threads` is the pool. Whoever waits runs calls itself. A list of more than 512 elements goes in 512 parts.
+- c6: the first failure is told at once, and stops the others.
+- c7: without `Lock.changeWith`, since `Lock.change` gives a result, too. The levels are compared again when it runs.
+- c8: `Thread.serve`, `Server` and `Connection`. A connection crosses as a number; its socket is in a table that all threads
+  share. An open file cannot cross yet, since it follows the older rules.
+- c9: `Thread.map` is `map` for the prover. The playground makes the calls one after the other.
+
 ### Task c1: What may cross
 
 **Files:** `check/{Scheme,Signatures,HeldTypes,EffectWalk*}`, one row of `TypeLimit`.

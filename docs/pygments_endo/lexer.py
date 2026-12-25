@@ -15,7 +15,7 @@ def _word(*names):
     return words(names, prefix=r"(?<![\w'])", suffix=r"(?![\w'])")
 
 
-_EFFECTS = r"(?:console|fs\.read|fs\.write|net|process|env|clock|random|state|diverge|gc|threads|none)(?![\w.])"
+_EFFECTS = r"(?:console|fs\.read|fs\.write|net|process|env|clock|random|state|diverge|gc|threads|shared(?:[ \t]+[0-9]+)?|none)(?![\w.])"
 
 #: What can stand behind a word that introduces a condition, on its line or the next.
 _OPERAND = r"(?=[ \t]+[\w(\"'$\[!-]|[ \t]*$)"
