@@ -43,35 +43,27 @@ jobs:
     needs: create-release
     runs-on: ubuntu-24.04
     name: Linux (static)
+    # See static-build in build.yml.
+    container: alpine:3.24
 
     steps:
+      - name: Install the tools
+        run: |
+          apk add --no-cache git bash clang${{ env.LLVM_VERSION }} lld${{ env.LLVM_VERSION }} g++ cmake ninja-build ccache python3 \
+            linux-headers perl file coreutils procps util-linux tzdata tar zstd github-cli
+          echo /usr/lib/ninja-build/bin >> "$GITHUB_PATH"
+          git config --global --add safe.directory '*'
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.RELEASE_TAG }}
           fetch-depth: 0
-
-      - name: Install Clang ${{ env.LLVM_VERSION }}
-        run: wget -qO- https://apt.llvm.org/llvm.sh | sudo bash -s -- ${{ env.LLVM_VERSION }}
-
-      - name: Install system dependencies
-        run: sudo apt-get install -y ninja-build libc6-dev
-
-      - name: ccache
-        uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          key: ccache-release-linux-static
-          max-size: 1G
-
-      - name: Install CMake
-        uses: ssrobins/install-cmake@v1
 
       - name: Configure
         run: >
           cmake --preset clang-release-static
           -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
           -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
-          -DCMAKE_C_COMPILER_LAUNCHER=ccache
-          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 
       - name: Build
         run: cmake --build --preset clang-release-static
@@ -79,14 +71,16 @@ jobs:
       - name: Verify static binary
         run: |
           set -e
-          echo "--- file output ---"
           file build/clang-release-static/src/shell/endo
-          echo "--- ldd output ---"
-          ldd build/clang-release-static/src/shell/endo 2>&1 && echo "ERROR: binary is dynamically linked" && exit 1 || echo "OK: binary is statically linked"
+          file build/clang-release-static/src/shell/endo | grep -q 'statically linked'
+          if grep -q 'GNU C Library' build/clang-release-static/src/shell/endo; then echo "ERROR: glibc is in it"; exit 1; fi
 
       - name: Test
-        run: ctest --preset clang-release-static
-        timeout-minutes: 5
+        run: |
+          adduser -D tester
+          chown -R tester .
+          su tester -c "ctest --preset clang-release-static"
+        timeout-minutes: 10
 
       - name: Upload to release
         env:
