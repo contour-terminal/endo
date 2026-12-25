@@ -161,7 +161,7 @@ handOver ()
 
 This one is refused, since it deletes a file and says only that it prints:
 
-<!-- tests/docs/undeclared_effect.endo -->
+<!-- tests/errors/effect_undeclared_delete.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console

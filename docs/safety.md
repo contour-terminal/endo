@@ -55,7 +55,7 @@ and what to do [when a proof is missing](language/contracts.md#when-a-proof-is-m
 
 A script says at its top what it does outside of itself. This one deletes a file, and does not say so:
 
-<!-- tests/docs/undeclared_effect.endo -->
+<!-- tests/errors/effect_undeclared_delete.endo -->
 <!-- endo-no-check -->
 ```endo
 uses console
