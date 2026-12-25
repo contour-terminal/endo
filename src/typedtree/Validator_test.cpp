@@ -879,9 +879,9 @@ TEST_CASE("Validator.operators")
             .rule = "arith with another result",
             .build =
                 [](TestTree& t) {
-                    return t.add(ArithExpr { ArithOp::Add }, t.f64, { t.integer(), t.integer() });
+                    return t.add(ArithExpr { ArithOp::Add }, t.bigint, { t.integer(), t.integer() });
                 },
-            .message = "arith has type f64, expected i64",
+            .message = "arith has type bigint, expected i64",
         },
         {
             .rule = "arith on strings",
@@ -2197,6 +2197,47 @@ TEST_CASE("Validator.requiredMarks")
     CHECK(marksOf(ArithExpr { ArithOp::Div }, t.u8) == Kinds { DivisionByZero });
     CHECK(marksOf(ArithExpr { ArithOp::Div }, t.bigint) == Kinds { DivisionByZero });
     CHECK(marksOf(ArithExpr { ArithOp::Mod }, t.i64) == Kinds { DivisionByZero });
+
+    // A float, unless a literal shows that the result is a number.
+    auto const f32 = t.primitive(Primitive::F32);
+    auto const isChecked = [&](ArithOp op, std::optional<double> left, std::optional<double> right) {
+        auto const operand = [&](std::optional<double> value) {
+            return value ? t.add(FloatExpr { *value }, f32) : t.local(0, f32);
+        };
+        auto const marks = marksOf(ArithExpr { op }, f32, { operand(left), operand(right) });
+        CHECK((marks.empty() || marks == Kinds { NotANumber }));
+        return !marks.empty();
+    };
+    auto const x = std::optional<double> {};
+    auto const infinite = std::numeric_limits<double>::infinity();
+    for (auto const op:
+         { ArithOp::Add, ArithOp::Sub, ArithOp::Mul, ArithOp::Div, ArithOp::Mod, ArithOp::Pow })
+        CHECK(isChecked(op, x, x));
+    for (auto const op: { ArithOp::Add, ArithOp::Sub })
+    {
+        CHECK_FALSE(isChecked(op, x, 0.0));
+        CHECK_FALSE(isChecked(op, 1.5, x));
+        CHECK(isChecked(op, x, infinite));
+    }
+    for (auto const op: { ArithOp::Mul, ArithOp::Div })
+    {
+        CHECK_FALSE(isChecked(op, x, 2.0));
+        CHECK_FALSE(isChecked(op, 2.0, x));
+        CHECK(isChecked(op, x, 0.0));
+        CHECK(isChecked(op, 0.0, x));
+        CHECK(isChecked(op, infinite, x));
+        CHECK(isChecked(op, 0.0, 0.0));
+    }
+    CHECK(isChecked(ArithOp::Mod, x, 2.0));
+    CHECK_FALSE(isChecked(ArithOp::Pow, x, 2.0));
+    CHECK_FALSE(isChecked(ArithOp::Pow, x, -1.0));
+    CHECK(isChecked(ArithOp::Pow, x, 0.5));
+    CHECK(isChecked(ArithOp::Pow, 2.0, x));
+    CHECK_FALSE(isChecked(ArithOp::Add, x, 1.0));
+    // A negative literal counts as one.
+    auto const minusTwo = t.add(NegateExpr {}, f32, { t.add(FloatExpr { 2.0 }, f32) });
+    CHECK(marksOf(ArithExpr { ArithOp::Mul }, f32, { t.local(0, f32), minusTwo }).empty());
+    CHECK(marksOf(NegateExpr {}, f32, { t.local(0, f32) }).empty());
     CHECK(marksOf(NegateExpr {}, t.i64) == Kinds { Overflow });
     CHECK_THAT(marksOf(NegateExpr {}, t.bigint), Catch::Matchers::IsEmpty());
     CHECK(marksOf(IndexExpr {}, t.str) == Kinds { Index });
@@ -2204,7 +2245,7 @@ TEST_CASE("Validator.requiredMarks")
     CHECK_THAT(marksOf(NotExpr {}, t.boolean), Catch::Matchers::IsEmpty());
     for (auto const op:
          { ArithOp::Add, ArithOp::Sub, ArithOp::Mul, ArithOp::Div, ArithOp::Mod, ArithOp::Pow })
-        CHECK_THAT(marksOf(ArithExpr { op }, t.f64), Catch::Matchers::IsEmpty());
+        CHECK(marksOf(ArithExpr { op }, t.f64) == Kinds { NotANumber });
 
     CHECK(converted(t.i64, i8) == Kinds { Narrowing });
     CHECK_THAT(converted(i8, t.i64), Catch::Matchers::IsEmpty());

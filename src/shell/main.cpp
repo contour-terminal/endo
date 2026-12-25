@@ -103,8 +103,8 @@ struct ParsedArgs
 #endif
     std::optional<std::string> logFile;        ///< Log file path for protocol messages (DAP, etc.).
     std::vector<std::string_view> modulePaths; ///< Additional module search paths (--module-path).
-    /// What a script has to be proven for before it runs (--proven).
-    endo::engine::ProofDemand proofs = endo::engine::ProofDemand::WhereAsked;
+    /// What a script has to be proven for before it runs (--proven, --unproven).
+    endo::engine::ProofDemand proofs = endo::engine::ProofDemand::UnlessWaived;
     bool noProfile = false;      ///< Skip loading init.endo profile.
     std::string_view outputFile; ///< -o/--output: compile to .wasm/.wat instead of executing.
     bool optimizeOutput = false; ///< -O: optimize the compiled output module.
@@ -259,6 +259,10 @@ ParsedArgs parseArguments(std::span<char const* const> args)
         else if (arg == "--proven")
         {
             result.proofs = endo::engine::ProofDemand::WholeProgram;
+        }
+        else if (arg == "--unproven")
+        {
+            result.proofs = endo::engine::ProofDemand::WhereAsked;
         }
         else if (auto modulePath = consumeOptionValue(arg, "--module-path", i, args))
         {

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Two infinities that cancel out stop the program
+# expect: inf
+# expect-exit: 1
+# mode: check
+
+uses console
+
+let zero = 0.0
+let big = 1.0 / zero
+println big
+println (big - big)

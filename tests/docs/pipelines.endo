@@ -2,7 +2,7 @@
 #
 # description: Values through a chain of functions
 # expect: QUICK-BROWN
-# expect: 8
+# expect: true
 # expect:
 # mode: check
 
@@ -19,5 +19,5 @@ words
     |> println
 # => QUICK-BROWN
 
-println (words |> length |> (_ * 2))
-# => 8
+println (words |> length |> (_ > 3))
+# => true

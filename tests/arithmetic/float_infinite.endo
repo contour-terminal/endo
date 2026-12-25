@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Infinity is a number that one can go on with
+# expect: inf
+# expect: -inf
+# expect: inf
+# expect: 0.0
+# expect: true
+# mode: check
+
+uses console
+
+let zero = 0.0
+let big = 1.0 / zero
+
+println (big + 1.0)
+println (1.0 - big)
+println (2.0 * big)
+println (1.0 / big)
+println (big + big == big)

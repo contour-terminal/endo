@@ -109,17 +109,53 @@ html {
 
 /* -- Playground -- */
 
-#endo-playground {
-  min-height: 400px;
-  max-height: 600px;
-  border-radius: 8px;
-  overflow: hidden;
+.playground-source,
+.playground-output {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0.75rem;
+  background: var(--code-bg);
+  color: #c0caf5;
   border: 1px solid var(--md-default-fg-color--lightest);
-  margin: 1rem 0;
+  border-radius: 8px;
+  font-family: var(--md-code-font-family, monospace);
+  font-size: 0.75rem;
+  line-height: 1.5;
 }
 
-#endo-playground .xterm {
-  padding: 12px;
+.playground-source {
+  resize: vertical;
+  tab-size: 4;
+}
+
+.playground-output {
+  min-height: 6rem;
+  max-height: 24rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.playground-error { color: #f7768e; }
+.playground-warning { color: #e0af68; }
+.playground-note { color: #7aa2f7; }
+
+.playground-mistake {
+  display: block;
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  white-space: pre;
+  cursor: pointer;
+}
+
+.playground-mistake:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.playground-status {
+  font-size: 0.8rem;
 }
 
 .playground-toolbar {
@@ -127,7 +163,7 @@ html {
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
-  margin-bottom: 0.75rem;
+  margin: 0.75rem 0;
 }
 
 .playground-toolbar-label {
@@ -161,21 +197,10 @@ html {
   cursor: not-allowed;
 }
 
-/* Loading state */
-#endo-playground.loading::after {
-  content: 'Loading Endo...';
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  color: var(--md-default-fg-color--light);
-  font-size: 0.9rem;
-}
-
-/* Responsive: smaller terminal on mobile */
+/* On a phone, the button and the output stay in sight, and browsers do not zoom in on the editor. */
 @media (max-width: 768px) {
-  #endo-playground {
-    min-height: 300px;
-    max-height: 450px;
+  .playground-source {
+    height: 14rem;
+    font-size: 16px;
   }
 }

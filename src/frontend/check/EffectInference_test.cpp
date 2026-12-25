@@ -344,10 +344,14 @@ TEST_CASE("EffectInference: functions in records and unions with type parameters
                     "runAll [action loud]\n",
           .effects = "console" },
         // A type whose parameter is given and taken.
-        { .source =
-              "let mk (f: str -> unit) = { get = (fun () -> f); put = ignore }\n((mk loud).get ()) \"a\"\n",
+        { .source = "let mk (f: str -> unit uses console) = { get = (fun () -> f); put = ignore }\n"
+                    "((mk loud).get ()) \"a\"\n",
           .effects = "console" },
-        { .source = "let mk (f: str -> unit) = { get = (fun () -> f); put = ignore }\nlet c = mk "
+        // The field says that its function has no effects, but it keeps one of which nothing is known.
+        { .source = "let mk (f: str -> unit) = { get = (fun () -> f); put = ignore }\nignore (mk quiet)\n",
+          .effects = "none",
+          .mismatches = "9:35 Field given none allowed none taker get what f\n" },
+        { .source = "let mk (f: str -> unit uses none) = { get = (fun () -> f); put = ignore }\nlet c = mk "
                     "quiet\nc.put loud\n",
           .effects = "none",
           .mismatches = "11:7 Argument given console allowed none taker c\n" },
@@ -724,7 +728,7 @@ TEST_CASE("EffectInference: a very large type is an error", "[frontend][effects]
     auto projection = std::string {};
     for ([[maybe_unused]] auto const index: std::views::iota(0, Steps))
         projection += ".fst";
-    CHECK(mainOf(analysed(source + std::format("p{}{} 1\n", Steps - 1, projection))) == "process, state");
+    CHECK(mainOf(analysed(source + std::format("p{}{} 1\n", Steps - 1, projection))) == "process, state, gc");
 
     // In a field, whose limits would be lost.
     auto functions = std::string { "loud" };
@@ -740,6 +744,38 @@ TEST_CASE("EffectInference: a very large type is an error", "[frontend][effects]
                                 + "let run (r: R) = r.fs\n");
     REQUIRE(field.effects.mismatches.size() == 1);
     CHECK(field.effects.mismatches.front().kind == EffectMismatch::Kind::TooLarge);
+}
+
+TEST_CASE("EffectInference: building a value of a type that is marked with gc", "[frontend][effects]")
+{
+    constexpr auto Types = std::string_view { "gc type Node = { name: str; next: ref<option<Node>> }\n"
+                                              "gc type Chain =\n    | Link of ref<Chain>\n    | End\n" };
+
+    /// A function `f` and its effects.
+    struct Row
+    {
+        std::string_view source;
+        std::string_view arrows;
+    };
+
+    for (auto const& [source, arrows]: {
+             Row { .source = "let f (r: ref<option<Node>>) = { name = \"a\"; next = r }\n", .arrows = "gc" },
+             Row { .source = "let f (n: Node) = { n with name = \"b\" }\n", .arrows = "gc" },
+             Row { .source = "let f (r: ref<Chain>) = Link r\n", .arrows = "gc" },
+             Row { .source = "let f = Link\n", .arrows = "gc" },
+             Row { .source = "let f (rs: list<ref<Chain>>) = map Link rs\n", .arrows = "gc" },
+             Row { .source = "let f () = End\n", .arrows = "none" },
+             Row { .source = "let f (n: Node) = n.name\n", .arrows = "none" },
+         })
+    {
+        INFO(source);
+        auto const file = analysed(std::format("{}{}", Types, source));
+        CHECK(arrowsOf(file, "f") == arrows);
+    }
+    auto const exports = exportsOf({ { .name = "Tools", .source = Types } });
+    auto const imported =
+        analysed("import Tools\nlet f (n: Tools.Node) = { n with name = \"b\" }\n", exports);
+    CHECK(arrowsOf(imported, "f") == "gc");
 }
 
 TEST_CASE("EffectInference: what is not known can do anything", "[frontend][effects]")
@@ -771,7 +807,7 @@ TEST_CASE("EffectInference: what is not known can do anything", "[frontend][effe
     {
         INFO(code);
         auto const file = fileWith(code);
-        CHECK(mainOf(file) == "process, state");
+        CHECK(mainOf(file) == "process, state, gc");
         CHECK(mismatchesOf(file).empty());
         CHECK_FALSE(file.effects.notKnown.empty());
     }

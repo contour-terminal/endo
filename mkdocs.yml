@@ -65,6 +65,10 @@ plugins:
 extra_css:
   - assets/stylesheets/extra.css
 
+extra_javascript:
+  - path: assets/playground/page.mjs
+    type: module
+
 nav:
   - Home: index.md
   - Getting Started: getting-started.md
@@ -90,6 +94,7 @@ nav:
     - Lazy Evaluation: language/lazy-evaluation.md
     - Grammar: language/grammar.md
     - Checking Files: language/check.md
+    - What Endo Promises: language/trust.md
     - Formatting: format.md
     - Language Server: language-server.md
   - Examples:

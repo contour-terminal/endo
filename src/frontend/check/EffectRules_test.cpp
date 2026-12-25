@@ -227,7 +227,13 @@ TEST_CASE("EffectRules: the top-level code of a file", "[frontend][effects]")
               .reports = "1:1 this script uses console, since it calls 'println' in line 3 | "
                          "write: uses console\n",
               .fixed = "uses console\n\nprintln 1\n" },
-            // 'process' implies all others but 'state'.
+            { .source = "uses process, state\n\ngc type N = { next: ref<option<N>> }\n& git status\n"
+                        "let n: N = { next = ref None }\n& cd \"/\"\n",
+              .reports = "1:1 this script uses gc, since it builds a 'N' in line 5 | "
+                         "write: uses process, state, gc\n",
+              .fixed = "uses process, state, gc\n\ngc type N = { next: ref<option<N>> }\n& git status\n"
+                       "let n: N = { next = ref None }\n& cd \"/\"\n" },
+            // 'process' implies all others but 'state' and 'gc'.
             { .source = "uses process, net\n\n& git status\n", .reports = "", .fixed = "" },
             { .source = "uses process, console\n\n& git status\n", .reports = "", .fixed = "" },
             { .source = "uses process\n\nlet mut n = 0\nlet f () = n <- 1\n& git status\nf ()\n",
@@ -437,7 +443,7 @@ TEST_CASE("EffectRules: a function where its effects are not allowed", "[fronten
               "'Handler'\n",
           .fixed = "" },
         { .source = "let compose (f: 'a -> 'b) (g: 'b -> 'c): 'a -> 'c = fun x -> g (f x)\n",
-          .reports = "1:53 'compose' gives out a function that calls 'f', so the type of 'f' has to state "
+          .reports = "1:53 'compose' gives out a function that uses 'f', so the type of 'f' has to state "
                      "its effects | "
                      "write (f: 'a -> 'b uses none), or take the last argument too: let compose f g x = …\n",
           .fixed = "" },
@@ -465,6 +471,26 @@ TEST_CASE("EffectRules: a function where its effects are not allowed", "[fronten
         { .source = "let private f () =\n    let n = ref 1\n    lazy (n.value)\n",
           .reports =
               "3:11 a 'lazy' has to be pure, but this uses the ref 'n' | read its value before the 'lazy'\n",
+          .fixed = "" },
+        { .source = "let private later x = fun () -> x\nlet private f (r: ref<i64>) = later r\n",
+          .reports = "2:37 'later' keeps this, so it cannot hold a ref | give it the content: r.value\n",
+          .fixed = "" },
+        { .source =
+              "let private later x = fun () -> x\nlet private f (r: ref<i64>) = later (fun () -> r <- 1)\n",
+          .reports = "2:31 'later' keeps this, so it cannot be a function that uses state\n",
+          .fixed = "" },
+        { .source = "let private f (r: ref<i64>) = lazy (snd (r, 1))\n",
+          .reports =
+              "1:42 a 'lazy' has to be pure, but this uses the ref 'r' | read its value before the 'lazy'\n",
+          .fixed = "" },
+        { .source = "type A = { n: ref<i64> }\nlet private f (a: A) = lazy (snd (a, 1))\n",
+          .reports =
+              "2:35 a 'lazy' has to be pure, but this keeps 'a', which holds a ref | take what is needed "
+              "out of it before the 'lazy'\n",
+          .fixed = "" },
+        { .source = "let private f (g: unit -> i64) = lazy (snd (g, 1))\n",
+          .reports = "1:45 a 'lazy' has to be pure, but this keeps 'g', whose effects are not known | write "
+                     "(g: unit -> i64 uses none)\n",
           .fixed = "" },
         { .source = "let private f () =\n    let helper g = g ()\n    helper (fun () -> println 1)\n    lazy "
                     "(helper "
@@ -1041,15 +1067,12 @@ TEST_CASE("EffectRules: reading what another file can change", "[frontend][effec
                                        "Tools.cell <- 2",
                                        "Tools.Inner.m",
                                        "Tools.act ()",
+                                       // What holds a ref can be changed through it.
+                                       "Tools.cell",
                                        "Tools.bump ()" })
         CHECK(usesOf("", changing));
-    for (auto const* const fixed: { "Tools.one",
-                                    "Tools.size",
-                                    "Tools.Inner.fixed",
-                                    "Tools.pure ()",
-                                    "Tools.bump",
-                                    "Tools.act",
-                                    "Tools.cell" })
+    for (auto const* const fixed:
+         { "Tools.one", "Tools.size", "Tools.Inner.fixed", "Tools.pure ()", "Tools.bump", "Tools.act" })
         CHECK_FALSE(usesOf("", fixed));
     CHECK(usesOf("open Tools\n", "n"));
     CHECK(usesOf("open Tools with (n)\n", "n"));

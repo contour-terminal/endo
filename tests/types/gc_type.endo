@@ -5,7 +5,7 @@
 # expect: b
 # mode: check
 
-uses console, state
+uses console, state, gc
 
 gc type Node = { name: str; next: ref<option<Node>> }
 

@@ -21,14 +21,14 @@ let describe (shape: Shape): str =
     match shape with
     | Circle radius when radius > 10.0 -> "a large circle"
     | Circle _ -> "a circle"
-    | Rect (width, height) as whole -> $"{whole} with the area {width * height}"
+    | Rect (width, height) as whole -> $"{whole} is {width} wide and {height} high"
     | Dot -> "a dot"
 
 println (describe (Circle 20.0))
 # => a large circle
 
 println (describe (Rect (2.0, 3.0)))
-# => Rect (2.0, 3.0) with the area 6.0
+# => Rect (2.0, 3.0) is 2.0 wide and 3.0 high
 
 let size (n: i64): str =
     match n with
@@ -101,7 +101,7 @@ println (describe { name = "Ann"; age = Some 30 })
 # => Ann, 30
 
 match (parseI64 "4", parseI64 "x") with
-| (Ok a, Ok b) -> println (a + b)
+| (Ok a, Ok b) -> println (a, b)
 | (Error message, _) | (_, Error message) -> println message
 # => not a whole number
 ```

@@ -305,7 +305,8 @@ namespace
                 isKnown ? value.effects->type
                         : EffectScheme { .arrows = std::vector<LatentEffects>(
                                              count, { .own = NotKnownEffects, .ofParameters = {} }),
-                                         .shown = {} };
+                                         .shown = {},
+                                         .kept = {} };
             _values += std::format("val {}\n", declarationOf(path, *value.type, effects, parameters));
             if (!isKnown)
                 addRemark("its effects are not known");

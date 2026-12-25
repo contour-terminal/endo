@@ -87,13 +87,15 @@ class EffectWalk
     /// A name whose uses share its sets: a local one, or a function in its own group.
     struct SharedName
     {
-        ShapeId shape { PlainShape };              ///< Its type.
-        std::vector<uint32_t> variables;           ///< The numbers of its type variables.
-        DefinitionKind kind {};                    ///< What it is.
-        std::optional<uint32_t> fixedArguments;    ///< See ResolvedBinding::fixedArguments.
-        std::optional<CellId> cell {};             ///< The ref that a `let r = ref …` has made.
-        std::string name {};                       ///< Its name, for messages.
-        std::optional<syntax::NodeId> function {}; ///< A local function, by its pattern.
+        ShapeId shape { PlainShape };           ///< Its type.
+        std::vector<uint32_t> variables;        ///< The numbers of its type variables.
+        DefinitionKind kind {};                 ///< What it is.
+        std::optional<uint32_t> fixedArguments; ///< See ResolvedBinding::fixedArguments.
+        std::optional<CellId> cell;             ///< The ref that a `let r = ref …` has made.
+        std::string name;                       ///< Its name, for messages.
+        std::optional<syntax::NodeId> function; ///< A local function, by its pattern.
+        std::optional<EffectNode> values;       ///< See Held::values, once something keeps it.
+        std::size_t home = 1; ///< How many bodies are around its definition; those further inside hold it.
     };
 
     /// The parameters of a local function.
@@ -111,7 +113,8 @@ class EffectWalk
         DefinitionKind kind {};                   ///< What it is.
         std::optional<uint32_t> fixedArguments;   ///< See ResolvedBinding::fixedArguments.
         std::optional<syntax::NodeId> definition; ///< Its NamePattern, if it is in this file.
-        std::vector<uint32_t> shown {};           ///< See EffectScheme::shown.
+        std::vector<uint32_t> shown;              ///< See EffectScheme::shown.
+        std::vector<uint32_t> kept;               ///< See EffectScheme::kept.
     };
 
     /// The locals of a function at the top level, or those outside of all functions.
@@ -124,15 +127,51 @@ class EffectWalk
         Top,
     };
 
-    /// A ref that a `let r = ref …` makes, or a `let mut` at the top level.
+    /// A type variable with the definition at the top level that numbers it; nothing for all those that share
+    /// the numbers of the top-level code.
+    using VariableOfOwner = std::pair<std::optional<syntax::NodeId>, uint32_t>;
+    using Variables = std::set<VariableOfOwner>;
+
+    /// A ref that a `let r = ref …` makes, or a `let mut` at the top level. Or something whose type has
+    /// variables, and that a function keeps: if that leaves the body, they cannot stand for all types.
     struct Cell
     {
-        EffectNode uses {};     ///< Is contained in every place that uses it. Has `state` if it is shared.
+        EffectNode uses {};     ///< Is contained in every place that uses it. Has `state` if a ref is shared.
         EffectNode home {};     ///< The body in which it is made.
         uint32_t firstNode = 0; ///< See Home.
-        CauseKind kind {};      ///< Ref or Variable.
+        CauseKind kind {};      ///< Ref, Variable or Keeps.
         std::string name;       ///< Its name.
         Level level {};         ///< Where it is defined.
+        Variables variables;    ///< Those in the type of something that is kept.
+    };
+
+    /// Something that a function keeps, or a `lazy` or `seq`.
+    struct Held
+    {
+        ShapeId shape { PlainShape };          ///< Its type.
+        std::optional<CauseKind> ref;          ///< Ref if it is one, Keeps if it can hold one.
+        std::optional<typedtree::TypeId> type; ///< Its type in the file.
+        /// Goes wherever it is kept, if its type has variables. See Cell.
+        std::optional<EffectNode> values;
+        std::string name;     ///< Its name, for messages.
+        SourceRange range {}; ///< Where it stands.
+    };
+
+    /// What stands for a type variable at one use of a definition.
+    struct GivenType
+    {
+        Variables variables; ///< The variables in it, of the definition that uses the other one.
+        std::optional<EffectMismatch> mismatch; ///< The mistake if the variable has the limit.
+        std::vector<EffectNode> arrows;         ///< Those of functions in it, which then cannot use a ref.
+        std::string taker;                      ///< The other definition.
+        SourceRange range;                      ///< Where it is used.
+    };
+
+    /// The type variables that have a limit which follows from the bodies.
+    struct LimitedVariables
+    {
+        Variables found;                                         ///< The variables.
+        std::map<VariableOfOwner, std::vector<GivenType>> given; ///< What stands for all others.
     };
 
     /// A body that is being looked at, to which the refs in it belong: that of a function, `lazy` or `seq`,
@@ -142,6 +181,7 @@ class EffectWalk
         EffectNode body {};        ///< Its set.
         uint32_t firstNode = 0;    ///< The first set that belongs to something in it.
         std::vector<CellId> cells; ///< What it makes.
+        std::vector<Held> held;    ///< What it keeps of the code around it.
     };
 
     /// How a pattern takes the shape of what it matches.
@@ -255,8 +295,10 @@ class EffectWalk
                                    std::function<Value()> const& visit);
     /// @return What numbers the type variables in a definition at the top level: itself, if it has some.
     [[nodiscard]] std::optional<syntax::NodeId> ownerOf(syntax::Binding const& binding) const;
-    /// @return See EffectScheme::shown.
-    [[nodiscard]] std::vector<uint32_t> shownOf(syntax::Pattern const& pattern) const;
+    /// @param limited `_shown` or `_kept`.
+    /// @return See EffectScheme::shown and EffectScheme::kept.
+    [[nodiscard]] std::vector<uint32_t> limitedOf(syntax::Pattern const& pattern,
+                                                  LimitedVariables const& limited) const;
     /// @return A definition at the top level whose shape is finished. The graph has to be solved.
     [[nodiscard]] KnownName knownName(syntax::Pattern const& pattern,
                                       ShapeId shape,
@@ -364,6 +406,8 @@ class EffectWalk
     [[nodiscard]] Value useImport(syntax::NodeId node, ImportRef const& import, SourceRange range);
     [[nodiscard]] Value useLanguageFunction(syntax::NodeId node, typedtree::EffectSet effects);
     [[nodiscard]] Value useCase(syntax::NodeId node, CaseRef const& target);
+    /// Counts that a record is built, if its type is marked with `gc`.
+    void countCollected(syntax::Expr const& record);
     [[nodiscard]] Value useConversion(syntax::NodeId node, TypeRef const& type, ShapeKind result);
     [[nodiscard]] KnownName const* importedName(ImportRef const& import);
     [[nodiscard]] ModuleValue const* valueOf(ImportRef const& import) const;
@@ -373,7 +417,7 @@ class EffectWalk
                                syntax::Field const& node,
                                std::optional<typedtree::TypeId> type,
                                ShapeId base);
-    [[nodiscard]] Value memberFunction(syntax::Expr const& expr, MemberUse const& use, ShapeId base);
+    [[nodiscard]] Value memberFunction(syntax::Expr const& expr, MemberUse const& use, Held const& base);
     [[nodiscard]] Value compose(syntax::Binary const& node);
     [[nodiscard]] Value assign(syntax::Expr const& expr, syntax::Binary const& node);
     void walkFields(std::span<syntax::FieldInit const> fields,
@@ -461,12 +505,29 @@ class EffectWalk
     [[nodiscard]] bool holdsRef(typedtree::TypeId type) { return _refHolders.canHold(type); }
 
     void useVariable(std::string name, SourceRange range, typedtree::BindingId binding);
+    /// Each body between a name and its definition keeps it.
+    /// @param value What the name stands for.
+    void hold(syntax::NodeId node, Target const& target, Value value, SourceRange range);
+    /// A set gets the effects of what it keeps.
+    void keep(EffectNode keeper, Held const& held);
+    /// @return An argument, as something that a function keeps.
+    [[nodiscard]] Held heldArgument(syntax::Expr const& argument, ShapeId shape);
+    /// @return See Held::ref.
+    [[nodiscard]] std::optional<CauseKind> refIn(std::optional<typedtree::TypeId> type);
+    /// @return What a call gives. If that is a function, it can keep the arguments.
+    [[nodiscard]] Value withKept(Value result, std::span<Held const> arguments);
     /// A name is used. If it is that of a ref, and not in one of the two places of useRef(), others can have
     /// the ref from now on.
     void mention(syntax::NodeId node, Target const& target);
     [[nodiscard]] bool isVariable(Target const& target) const;
 
-    /// Every use of a ref or variable has the effect `state`.
+    /// @param type The type of something that is kept.
+    /// @param home The number of bodies around its definition.
+    /// @return See Held::values.
+    [[nodiscard]] std::optional<EffectNode> valuesOf(std::optional<typedtree::TypeId> type, std::size_t home);
+
+    /// Every use of a ref or variable has the effect `state`. The variables in the type of something that is
+    /// kept cannot stand for all types.
     void share(CellId cell);
     /// Follows a ref to all places that use it, and notes each `lazy` and `seq` among them.
     /// @param outside Sets that are not inside of its home.
@@ -483,30 +544,30 @@ class EffectWalk
     // }}}
     // {{{ Texts (EffectWalkText.cpp)
 
-    /// A type variable with the definition at the top level that numbers it; nothing for all those that share
-    /// the numbers of the top-level code.
-    using VariableOfOwner = std::pair<std::optional<syntax::NodeId>, uint32_t>;
-    using Shown = std::set<VariableOfOwner>;
-
-    /// What stands for a type variable at one use of a definition.
-    struct GivenType
-    {
-        Shown variables; ///< The variables in it, of the definition that uses the other one.
-        std::optional<EffectMismatch> mismatch; ///< The mistake if a text is made of it, which holds a ref.
-    };
-
     /// @return The type variables whose values the text of a value shows.
-    [[nodiscard]] Shown shownIn(typedtree::TypeId type) const;
-    /// A text is made of the values of some type variables, and so of all that was given for them.
-    void show(Shown const& variables);
-    /// Something is given for a type variable of which maybe later a text is made.
-    void giveFor(VariableOfOwner const& variable, GivenType given);
+    [[nodiscard]] Variables shownIn(typedtree::TypeId type) const;
+    /// @return The type variables of whose values a value has some, now or later.
+    [[nodiscard]] Variables keptIn(typedtree::TypeId type) const;
+    /// Some type variables have a limit, and so has all that was given for them.
+    void limit(LimitedVariables& limited, Variables const& variables);
+    /// Something is given for a type variable that has a limit.
+    void check(GivenType const& given);
+    /// Something is given for a type variable that maybe later gets a limit.
+    static bool isFree(GivenType const& given);
+    void giveFor(LimitedVariables& limited, VariableOfOwner const& variable, GivenType given);
     /// @param node The use of the other definition.
     /// @param name Its name.
     [[nodiscard]] GivenType givenType(syntax::NodeId node,
                                       typedtree::TypeId type,
                                       std::string const& name,
                                       SourceRange range);
+    /// The same if the other definition keeps the value.
+    /// @param shape The type.
+    [[nodiscard]] GivenType givenToKeep(syntax::NodeId node,
+                                        typedtree::TypeId type,
+                                        ShapeId shape,
+                                        std::string const& name,
+                                        SourceRange range);
     /// A text is made of a value whose type is known here, maybe but for some variables.
     void showText(typedtree::TypeId type, syntax::Expr const& value);
     /// Notes which argument of a call holds a ref, for messages.
@@ -543,18 +604,21 @@ class EffectWalk
     EffectGraph _graph;
     EffectShapes _shapes;
     std::map<std::string_view, ModuleInterface const*> _modules; ///< The imported ones, by their own names.
+    std::set<TypeName> _collected;                               ///< The types that are marked with `gc`.
 
     EffectNode _here { NoEffects }; ///< What the code that is being looked at does.
     Locals _locals;
     std::vector<std::optional<KnownName>> _topLevel;             ///< By BindingId.
     std::unordered_map<typedtree::BindingId, SharedName> _group; ///< The functions of the group at hand.
     std::vector<Cell> _cells;
+    std::size_t _bodiesAhead = 0;      ///< 1 while the parameters of a body are defined, before it begins.
+    EffectNode _refHeld { NoEffects }; ///< Has the effect `state`: what holds a ref has it from here.
     std::unordered_map<typedtree::BindingId, CellId> _topLevelCells;
     HeldTypes _refHolders; ///< Tells which types hold a ref.
     std::optional<syntax::NodeId>
-        _owner;   ///< The definition at the top level that numbers the type variables.
-    Shown _shown; ///< The variables of which a text is made.
-    std::map<VariableOfOwner, std::vector<GivenType>> _givenFor; ///< What stands for variables not in there.
+        _owner;              ///< The definition at the top level that numbers the type variables.
+    LimitedVariables _shown; ///< Those of whose values a text is made.
+    LimitedVariables _kept;  ///< Those whose values are kept, see EffectScheme::kept.
     std::vector<EffectMismatch> _textMismatches;
     std::unordered_map<syntax::NodeId, syntax::Expr const*>
         _refArguments;                         ///< By the function that gets them.

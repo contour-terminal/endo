@@ -40,11 +40,12 @@ println $"no.txt: {(countLines "no.txt").isError}"
 | `clock`, `random` | the time and random numbers | `DateTime.now`, `rand` |
 | `state` | what several parts of a program share and change | a `let mut` of the script that a function uses, `& cd`, `let export` |
 | `diverge` | may never end | `while true do …` |
+| `gc` | builds a value that can [reach itself](memory-model.md#values-that-reach-themselves) | a record of a `gc type` |
 
 `uses none` says that there are none. It is a promise: nothing takes it back but a person.
 
-**`process` includes all others except `state`**, since a program from outside can do anything. It cannot reach the
-variables of yours, though. And it is no excuse for a loop of your own that may never end: that needs `diverge`.
+**`process` includes all others except `state` and `gc`**, since a program from outside can do anything. It cannot reach
+the variables and values of yours, though. And it is no excuse for a loop of your own that may never end: that needs `diverge`.
 
 ## Who Has to Say Something
 
@@ -72,10 +73,10 @@ let twice (f: i64 -> unit): unit =
     f 1
     f 2
 
-let quiet (f: i64 -> i64 uses none): i64 = f 1
+let quiet (f: i64 -> i64 uses none): i64 = f 10
 
 twice println
-println (quiet (fun n -> n + 10))
+println (quiet (fun n -> n / 2))
 ```
 
 - `twice` says nothing about `f`. So the effects of what it gets count for whoever calls `twice`: here the script prints.
@@ -87,9 +88,32 @@ println (quiet (fun n -> n + 10))
 A `ref` that stays inside of a function is nobody else's business. As soon as anything else can reach it, making and using
 it has the effect `state`, and so has a `let mut` at the top level that a function uses.
 
+Keeping a `ref` counts like using it. A function has `state` as soon as it mentions a value from outside of it that
+holds a `ref`, even if it only reads another field, and so has a function that still lacks an argument but has got such
+a value already. A `lazy` or `seq` cannot keep one at all, so take out before what it needs:
+
+```endo
+uses console, state
+
+type Account = { owner: str; balance: ref<i64> }
+
+let greeting (account: Account): lazy<str> =
+    let owner = account.owner
+    lazy ("Hello " + owner)
+
+println (force (greeting { owner = "Ada"; balance = ref 0 }))
+```
+
+Only `state` counts in this way. A function that keeps `println` without calling it prints nothing.
+
 A function that makes a text of a value of any type `'a` cannot get one that holds a `ref`: the text would read it, and the
 type of the function could not say so. `show r` is an error, `show r.value` is not. In a signature that
 `endo check --signatures` writes, this is `'a: refFree`.
+
+A function that keeps a value of any type `'a` for later cannot get a `ref` either, nor a function with the effect `state`:
+nothing in its type would say that the `ref` is still there. So `later r` is an error for
+`let later x = fun () -> x`. In a signature, this is `'a: crosses`. A function that only passes the value on, for example
+to `map`, takes every type.
 
 ## What Ends
 

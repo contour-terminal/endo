@@ -554,6 +554,7 @@ TEST_CASE("Mistakes in modules, properties and other declarations", "[frontend][
         { "f x\nuses net\ng", 2, 1, "the 'uses' line of a script stands before its first statement", "" },
         { "f x\nrequires proof", 2, 1, "'requires proof' stands before the first statement", "" },
         { "requires proof\nuses net\nf", 2, 1, "'uses' line of a script stands before", "" },
+        { "without proof x\nf", 1, 15, "expected the end of the statement", "" },
         { "requires proof x\nf", 1, 16, "expected the end of the statement", "" },
         { "requires proof > 0\nf", 1, 16, "expected the end of the statement", "" },
         { "requires x > 0\nf", 1, 1, "'requires' stands between", "" },

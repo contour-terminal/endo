@@ -85,9 +85,9 @@ for (name, age) in [("Ann", 30); ("Bob", 12)] do println $"{name} is {age}"
 ```endo
 uses console
 
-let steps (start: bigint): i64 =
+let steps (start: bigint): bigint =
     let mut n = start
-    let mut count = 0
+    let mut count: bigint = 0
     while n != 1 do
         n <- if n % 2 == 0 then n / 2 else 3 * n + 1
         count <- count + 1

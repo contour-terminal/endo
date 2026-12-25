@@ -113,12 +113,17 @@ has to show that it gives a positive number.
 - If the `requires` of a function contradict each other, nobody can call it, and that is an error.
 - **A proof can be missing although the program is right.** Then say more: an `invariant`, an `ensures`, or an `assert`
   on the way.
-- Loops and recursion have to [end](effects.md#what-ends) too, unless the function says `uses diverge`. If the measure
-  is not a part of a list or union, write a `decreases` with a number, or with several as `(a, b)`.
+- Loops and recursion have to [end](effects.md#what-ends) too, unless the function says `uses diverge`. The proof finds
+  simple reasons by itself: a parameter that gets smaller, two that come closer, or the two sides of the condition of a
+  `while`. For all others, write a `decreases` with a number, or with several as `(a, b)`.
+- Floating point numbers are proven with their rounding and with `inf`, as the program computes them. So `x + y` needs to
+  know that not both can be infinite, for example with `requires x < 1e300 && x > -1e300`. Of `sum`, `**` and `%`, only
+  whether the result is a number can be shown, not what it is; of `sum` not even that.
 - It says nothing about what files, programs and the network do, nor about memory: a program can still run out of it.
 
-A file with the line [`requires proof`](contracts.md#running-only-what-is-proven) is proven without the option, and then an
-`assume` without a proof is an error too. Such a file does not run without its proof.
+`endo FILE` needs [the same proof](contracts.md#running-only-what-is-proven), unless the file says `without proof`. So
+`--prove` tells beforehand whether a file will start. A file with the line `requires proof` is proven without the
+option, and then an `assume` without a proof is an error too.
 
 ## Correcting Files
 
@@ -178,7 +183,8 @@ val average : (xs: list<i64>) -> option<i64>
   value that holds a function, whose type has no names, they count at each arrow.
 - Behind the name are the limits of type variables. `ordered` and `comparable` mean that values are compared,
   `functionFree` that the type holds no function, and `refFree` that it holds no `ref`, since the function makes a text
-  of the value. Two limits stand in parentheses: `'a: (functionFree, refFree)`.
+  of the value. `crosses` means that the function keeps the value for later, so the type can neither hold a `ref` nor be
+  a function that uses one. Two limits stand in parentheses: `'a: (functionFree, refFree)`.
 - A line `#   …` belongs to the entry above it and says what its type cannot:
 
     | Line | Meaning |

@@ -12,32 +12,32 @@ description: Definitions, parameters, functions as values, placeholders, recursi
 ```endo
 uses console
 
-let area (width: f64) (height: f64): f64 = width * height
+let area (width: i32) (height: i32): i64 = i64 width * i64 height
 
-println (area 2.0 3.5)
-# => 7.0
+println (area 2 3)
+# => 6
 
 let greeting () = "hello"
 
 println (greeting ())
 # => hello
 
-let hypotenuseSquared a b =
-    let square x = x * x
-    square a + square b
+let isLonger a b =
+    let square (x: i16) = i64 x * i64 x
+    square a > square b
 
-println (hypotenuseSquared 3 4)
-# => 25
+println (isLonger 3 4)
+# => false
 ```
 
-- The parameters stand behind the name, separated by spaces. So do the arguments of a call: `area 2.0 3.5`. An
-  argument that is itself a call needs parentheses: `println (area 2.0 3.5)`.
+- The parameters stand behind the name, separated by spaces. So do the arguments of a call: `area 2 3`. An
+  argument that is itself a call needs parentheses: `println (area 2 3)`.
 - The last expression is the result. There is no `return`.
 - `let f () = …` defines a function without parameters, and `f ()` calls it. In a file, `f` alone is an error, or
   the function itself where a value is expected.
 - Types can be left out where the body tells them, except for the [exported functions of a
-  module](modules-and-imports.md#modules). An operator whose operands stay open uses `i64`, so `hypotenuseSquared`
-  works on `i64`.
+  module](modules-and-imports.md#modules). An operator whose operands stay open uses `i64`, so
+  `let next n = n + 1` works on `i64`.
 - A parameter can be a pattern that always fits, as in `let sum (a, b) = a + b`, or `_` if it is not needed.
 - There are no default values for parameters.
 - A function can be defined inside of another one, and uses the names around it. A `let mut` around it is the
@@ -136,13 +136,13 @@ println (square 3.0)
 ```endo
 uses console
 
-let rec sumTo (n: i64): i64 = if n <= 0 then 0 else n + sumTo (n - 1)
+let rec sumTo (n: bigint): bigint = if n <= 0 then 0 else n + sumTo (n - 1)
 
 println (sumTo 10)
 # => 55
 
-let rec isEven (n: i64): bool = if n == 0 then true else isOdd (n - 1)
-and isOdd (n: i64): bool = if n == 0 then false else isEven (n - 1)
+let rec isEven (n: u8): bool = if n == 0 then true else isOdd (n - 1)
+and isOdd (n: u8): bool = if n == 0 then false else isEven (n - 1)
 
 println (isEven 10)
 # => true
@@ -162,7 +162,7 @@ with a `?` behind it is not the last thing. For a sum, pass the total on as a pa
 ```endo
 uses console
 
-let rec sumTo (total: i64) (n: i64): i64 = if n <= 0 then total else sumTo (total + n) (n - 1)
+let rec sumTo (total: bigint) (n: bigint): bigint = if n <= 0 then total else sumTo (total + n) (n - 1)
 
 println (sumTo 0 100000)
 # => 5000050000
@@ -201,12 +201,12 @@ println $"[{joined ", "}]"
 ```endo
 uses console
 
-let double (x: i64): i64 = x * 2
+let shout (text: str): str = text + "!"
 
-let width = 21
+let word = "hey"
 
-println (width.double, " a ".trim, [1; 2; 3].length)
-# => (42, "a", 3)
+println (word.shout, " a ".trim, [1; 2; 3].length)
+# => ("hey!", "a", 3)
 ```
 
 `x.f` is `f x`, if the type of `x` is known and has no field of that name. It works for functions of the file and

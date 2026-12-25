@@ -59,7 +59,7 @@
             (yield 0 @32:1-32:9
               (local 4 4 @33:1-33:9))
             (yield 0 @34:1-34:9
-              (arith add 4 @35:1-35:9
+              (arith add 4 @35:1-35:9 (marks (0 notANumber))
                 (local 4 4 @36:1-36:9)
                 (local 4 4 @37:1-37:9))))))
       (callIndirect 0 @38:1-38:9

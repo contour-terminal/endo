@@ -61,6 +61,28 @@ TEST_CASE("EffectGraph: all sets of a circle are equal", "[frontend][effects]")
     }
 }
 
+TEST_CASE("EffectGraph: what is only kept brings state and what is not known", "[frontend][effects]")
+{
+    auto graph = EffectGraph {};
+    auto const nodes = nodesIn(graph, 4);
+    // A chain, whose last two are a circle.
+    graph.connect({ .from = nodes[0], .to = nodes[1], .kind = EffectEdgeKind::Hold });
+    graph.connect({ .from = nodes[1], .to = nodes[2] });
+    graph.connect({ .from = nodes[2], .to = nodes[3], .kind = EffectEdgeKind::Hold });
+    graph.connect({ .from = nodes[3], .to = nodes[2], .kind = EffectEdgeKind::Hold });
+    graph.add(nodes[0], { Effect::State, Effect::Console });
+    graph.add(nodes[0], EffectUnknown { 3 });
+    graph.add(nodes[2], { Effect::Net });
+    graph.solve();
+    CHECK(graph.value(nodes[1]).declared == EffectSet { Effect::State });
+    CHECK(graph.value(nodes[1]).real == EffectSet { Effect::State });
+    CHECK(graph.value(nodes[1]).unknowns == std::vector { EffectUnknown { 3 } });
+    CHECK(graph.value(nodes[2]).declared == EffectSet { Effect::State, Effect::Net });
+    CHECK(graph.value(nodes[3]).declared == EffectSet { Effect::State });
+    CHECK(graph.value(nodes[3]).unknowns == std::vector { EffectUnknown { 3 } });
+    CHECK(graph.allOver(graph.edges().front()) == EffectSet { Effect::State });
+}
+
 TEST_CASE("EffectGraph: the shortest way tells the cause", "[frontend][effects]")
 {
     auto graph = EffectGraph {};

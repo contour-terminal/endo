@@ -790,13 +790,26 @@ A mark stands on a place that needs a proof. It has a number unique in its file 
 | `narrowing` | `convert` to an integer type or `bigint` that cannot hold every value of the source type | the value does not fit; a float is checked after its fraction is dropped, and `nan` and infinities fail, which is the only way a conversion to `bigint` fails |
 | `shiftAmount` | calls of built-ins that declare it, such as `shiftLeft` | the amount is below 0 or not below the type's width |
 | `negativeExponent` | `arith` `pow` on integers and `bigint`; calls of built-ins that declare it | the exponent is negative |
+| `notANumber` | `arith` on `f32` and `f64`, but for the forms below; calls of built-ins that declare it | the result is not a number |
 | `unreachable` | `unreachable` | it is reached |
 | `requires`, `ensures`, `invariant`, `assert`, `assume` | `unreachable` in the check of a clause, see below | it is reached, so the condition is false |
 
 Integer `/` has the marks `divisionByZero` and, for signed types, `overflow`; `%` has only
 `divisionByZero`. `convert` has a mark only if it narrows; converting to `f32` or `f64` never has one,
-nor does converting an integer to `bigint`. Converting `f32` or `f64` to `bigint` has `narrowing`. A call of a built-in has the marks its catalogue entry declares. Floating point arithmetic has no
-marks. A node with two marks lists them in the order of the table.
+nor does converting an integer to `bigint`. Converting `f32` or `f64` to `bigint` has `narrowing`. A call of a built-in has the marks its catalogue entry declares. A node with two marks lists them in the order of the table.
+
+**No float of a program is ever not-a-number.** Each operation that could make one has the mark `notANumber`, and what
+comes from the host never is one. Infinity and -infinity are values. The mark is missing where a literal shows that the
+result is a number, whatever the other operand is; a literal behind a `negate` counts, and each has to be finite:
+
+| `arith` | No mark if |
+|---|---|
+| `add`, `sub` | an operand is a literal |
+| `mul`, `div` | an operand is a literal other than 0 |
+| `pow` | the exponent is a literal without a fraction |
+
+`mod` always has it, and `negate` never. A literal is looked at with the value of its type, so one that `f32` rounds to 0
+is 0.
 
 Marks are numbered from 0 in the order of a depth-first walk that visits a node before its children. The
 walk takes the functions in their order, then `main`.
@@ -1042,3 +1055,6 @@ Its tree:
 A change is a pull request of its own, agreed by both sessions (the one that builds the checker and the one
 that builds the Isoline port), that raises the version number in the text form. Version 1 was agreed by both
 sessions on 2026-12-22, versions 2 and 3 on 2026-12-23. Version 4 is a proposal of 2026-12-23.
+
+A new kind of mark keeps the number, since a tree is only read by the endo that wrote it, and a reader rejects a kind
+that it does not know. `notANumber` was added like that on 2026-12-25.

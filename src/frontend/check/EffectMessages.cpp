@@ -44,6 +44,8 @@ namespace
           .behind = "' at the end of its block",
           .unnamed = "closes a value at the end of its block" },
         { .kind = CauseKind::Ref, .before = "uses the ref '", .behind = "'", .unnamed = "uses a ref" },
+        { .kind = CauseKind::Keeps, .before = "keeps '", .behind = "'", .unnamed = "keeps a ref" },
+        { .kind = CauseKind::Collected, .before = "builds a '", .behind = "'", .unnamed = "builds a value" },
         { .kind = CauseKind::Variable,
           .before = "uses the variable '",
           .behind = "'",

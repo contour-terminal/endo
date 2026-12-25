@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <format>
 #include <ranges>
 #include <set>
@@ -40,6 +42,8 @@ namespace
         {
             case Sort::Integer: return "Int";
             case Sort::Truth: return "Bool";
+            case Sort::Float32: return "(_ FloatingPoint 8 24)";
+            case Sort::Float64: return "(_ FloatingPoint 11 53)";
             case Sort::Value: break;
         }
         return "Value";
@@ -62,15 +66,19 @@ namespace
             return "true";
         if (term.operation == Operation::Number)
             return numberOf(term.text);
+        auto const isTheory = term.operation == Operation::Theory;
+        if (isTheory && term.parts.empty())
+            return term.text;
         auto const isApply = term.operation == Operation::Apply;
         if (isApply && term.parts.empty())
             return std::format("|{}|", term.text);
         auto text = std::string { "(" };
-        text += isApply
-                    ? std::format("|{}|", term.text)
-                    : std::string {
-                          std::ranges::find(OperationNames, term.operation, &OperationName::operation)->name
-                      };
+        if (isApply)
+            text += std::format("|{}|", term.text);
+        else if (isTheory)
+            text += term.text;
+        else
+            text += std::ranges::find(OperationNames, term.operation, &OperationName::operation)->name;
         for (auto const part: term.parts)
             text += " " + nameOf(part);
         return text + ")";
@@ -125,6 +133,43 @@ namespace
         if (value.starts_with("(- "))
             value = "-" + value.substr(3, value.size() - 4);
         return value;
+    }
+
+    /// @param value A float as the solver writes it: `(fp #b0 #x7f #b000…)`, or by its name, `(_ -oo 11 53)`.
+    /// @return It as Endo writes it.
+    [[nodiscard]] std::string floatIn(std::string_view value, Sort sort)
+    {
+        constexpr auto Named = std::to_array<std::pair<std::string_view, std::string_view>>({
+            { "(_ +oo", "inf" },
+            { "(_ -oo", "-inf" },
+            { "(_ +zero", "0.0" },
+            { "(_ -zero", "-0.0" },
+        });
+        for (auto const& [start, text]: Named)
+            if (value.starts_with(start))
+                return std::string { text };
+        auto bits = std::uint64_t { 0 };
+        auto step = 0U;
+        for (auto const character: value)
+        {
+            if (character == '#' || character == ' ' || character == ')')
+            {
+                step = 0;
+            }
+            else if (step == 0 && (character == 'b' || character == 'x'))
+            {
+                step = character == 'b' ? 1 : 4;
+            }
+            else if (step != 0)
+            {
+                auto const digit = character <= '9' ? character - '0' : (character | 0x20) - 'a' + 10;
+                bits = (bits << step) | static_cast<std::uint64_t>(digit);
+            }
+        }
+        auto text = sort == Sort::Float32
+                        ? std::format("{}", std::bit_cast<float>(static_cast<std::uint32_t>(bits)))
+                        : std::format("{}", std::bit_cast<double>(bits));
+        return text.find_first_of(".en") == std::string::npos ? text + ".0" : text;
     }
 } // namespace
 
@@ -188,7 +233,10 @@ std::expected<Verdict, SolverError> readAnswer(Terms const& terms,
         if (at == std::string_view::npos)
             return std::unexpected(SolverError::NotUnderstood);
         rest.remove_prefix(at + start.size());
-        verdict.example.push_back({ .name = each.name, .value = takeValue(rest) });
+        auto const value = takeValue(rest);
+        auto const sort = terms[each.term].sort;
+        auto const isFloat = sort == Sort::Float32 || sort == Sort::Float64;
+        verdict.example.push_back({ .name = each.name, .value = isFloat ? floatIn(value, sort) : value });
     }
     return verdict;
 }

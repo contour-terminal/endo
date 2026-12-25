@@ -134,17 +134,21 @@ namespace
     // ---- Arithmetic. The operands are on the stack, and the result replaces them.
 
     /// Floats: by an instruction, or by a host function where there is none.
-    void emitFloatArithmetic(Lowering& lowering, Number const& number, ArithOp op)
+    void emitFloatArithmetic(Lowering& lowering, Expr const& expr, Number const& number, ArithOp op)
     {
-        if (auto const opcode = number.info().arithmetic.at(std::to_underlying(op)))
-        {
-            lowering.code().emit(*opcode);
-            return;
-        }
         auto const value = number.info().value;
-        lowering.call(lowering.module().hostFunction(
-            std::format("{}_{}", op == ArithOp::Mod ? "mod" : "pow", number.name),
-            { .params = { value, value }, .results = { value } }));
+        if (auto const opcode = number.info().arithmetic.at(std::to_underlying(op)))
+            lowering.code().emit(*opcode);
+        else
+            lowering.call(lowering.module().hostFunction(
+                std::format("{}_{}", op == ArithOp::Mod ? "mod" : "pow", number.name),
+                { .params = { value, value }, .results = { value } }));
+        // A literal can show that the result is always a number.
+        auto const hasMark = std::ranges::any_of(expr.marks, [&](MarkId mark) {
+            return lowering.module().tree().mark(mark).kind == MarkKind::NotANumber;
+        });
+        if (hasMark)
+            emitNumberCheck(lowering, expr, number);
     }
 
     /// `add`, `sub` and `mul` of integers of at most 32 bits, checked: the exact result fits into 64 bits.
@@ -476,10 +480,25 @@ Machine emitWidePower(Lowering& lowering, Expr const& expr, Number const& number
     return wide;
 }
 
+void emitNumberCheck(Lowering& lowering, Expr const& expr, Number const& number)
+{
+    if (!lowering.openMark(expr, MarkKind::NotANumber))
+        return;
+    auto& code = lowering.code();
+    auto const result = code.temporary(number.info().value);
+    code.emit(LocalTee, result);
+    lowering.failIf(expr, MarkKind::NotANumber, [&] {
+        // Only not-a-number differs from itself.
+        code.emit(LocalGet, result);
+        code.emit(LocalGet, result);
+        emitComparison(code, number, CompareOp::Ne);
+    });
+}
+
 void emitArithmetic(Lowering& lowering, Expr const& expr, Number const& number, ArithOp op)
 {
     if (number.isFloat())
-        emitFloatArithmetic(lowering, number, op);
+        emitFloatArithmetic(lowering, expr, number, op);
     else if (op == ArithOp::Pow)
         emitWideResult(lowering, expr, MarkKind::Overflow, emitWidePower(lowering, expr, number), number);
     else if (op == ArithOp::Div || op == ArithOp::Mod)

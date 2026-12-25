@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function that keeps a value of any type for later cannot get a ref
+# expect-error: 'later' keeps this, so it cannot hold a ref
+# mode: check
+
+let later x = fun () -> x
+
+let hide (r: ref<i64>) = later r
+
+ignore hide

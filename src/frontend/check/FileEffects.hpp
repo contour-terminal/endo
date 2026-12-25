@@ -65,9 +65,11 @@ enum class CauseKind : uint8_t
     Export,    ///< A `let export`.
     Finishes,  ///< The end of a block, which finishes the value of a `let use`.
     Ref,       ///< The use of a `ref`.
+    Keeps,     ///< Keeping a value that holds a ref, or a function that uses one.
     Variable,  ///< The use of a `let mut` at the top level.
     Loop,      ///< A `while` that may not end.
     Sequence,  ///< Going through a `seq`, which may not end. The name is that of the function that does it.
+    Collected, ///< Building a value of a type that is marked with `gc`. The name is that of the type.
     Recursion, ///< A function that calls itself and may not end. The name is that of the one between, if any.
 };
 
@@ -100,6 +102,8 @@ struct BodyEffects
     /// Its own type variables that cannot stand for a type that holds a ref, see EffectScheme::shown: indices
     /// in Generics::variables, ascending.
     std::vector<uint32_t> shown;
+    /// The same for EffectScheme::kept.
+    std::vector<uint32_t> kept;
 };
 
 /// A function that is given where its effects are not allowed.
@@ -121,6 +125,9 @@ struct EffectMismatch
         /// of the argument, and `what` its name if it is a ref itself. If `taker` is only given on as a
         /// function, the place is its own.
         Text,
+        /// The same if `taker` keeps the value in a `lazy`, a `seq` or a function that it gives out. Then a
+        /// function that uses a ref is wrong as well.
+        Kept,
     };
 
     /// Why it does not fit.
@@ -128,6 +135,8 @@ struct EffectMismatch
     {
         Effects,   ///< It has too many.
         Parameter, ///< The effects of a parameter are not known.
+        Kept,      ///< It keeps a parameter whose effects are not known.
+        Holder,    ///< It keeps a value that holds a ref.
         Ref,       ///< It uses a local ref, or holds a ref.
         TooLarge,  ///< Its type is too large to look through, so it may hold a ref.
     };
