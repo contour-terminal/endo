@@ -110,6 +110,8 @@ add_library(endo-frontend-objects OBJECT
     check/InferrerTypeDecl.cpp
     check/InferrerUnion.cpp
     check/KeptValues.hpp
+    check/LendingPaths.hpp
+    check/LendingPaths.cpp
     check/Library.hpp
     check/Library.cpp
     check/LocalNames.hpp
@@ -388,6 +390,7 @@ if(ENDO_TESTING)
         check/InferenceRecord_test.cpp
         check/InferenceSequence_test.cpp
         check/InferenceUnion_test.cpp
+        check/LendingPaths_test.cpp
         check/Library_test.cpp
         check/LoweringCommand_test.cpp
         check/LoweringData_test.cpp
