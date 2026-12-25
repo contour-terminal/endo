@@ -67,19 +67,21 @@ let getDup (): 'a -> ('a, 'a) = dup0
 let same (x: 'a): 'a = x
 let steal (x: mut 'a): 'a = x
 let keep (x: own 'a) (n: i64): option<'a> = Some x
+let keepT (x: own T) (n: i64): option<T> = Some x
 let ap (g: 'a -> 'b) (x: 'a): 'b = g x
 let run (f: unit -> i64): i64 = f ()
 
-type Taker = own T -> unit where 1 == 1
+type Taker = (own T -> unit uses console) where 1 == 1
 
 let give (f: Taker) (t: own T): unit = f t
-let lookTwice (f: T -> i64) (t: T): i64 = f t + f t
+let lookTwice (f: T -> i64 uses console) (t: T): i64 = f t + f t
 
 let half (n: i64): option<i64> =
     if n % 2 == 0 then Some n
     else None
 
 let mut top = make 900
+let fixed = make 800
 """
 
 # What `Pair.close` does. Only the first one is right.
@@ -92,11 +94,14 @@ CLOSING = (
 
 
 class Writer:
-    """Writes the body of one function."""
+    """Writes the body of one function. It knows roughly what is allowed, and breaks a rule now and then."""
 
-    def __init__(self, source: random.Random):
+    def __init__(self, source: random.Random, boldness: float):
         self.random = source
+        self.boldness = boldness  # How often it breaks a rule, from 0 to 1.
         self.names: list[tuple[str, bool]] = []  # Each with whether it is a `let mut`.
+        self.gone: set[str] = set()  # The names whose values were handed over.
+        self.lent: set[str] = set()  # The names whose values cannot be handed over.
         self.functions: list[str] = []
         self.buffers: list[str] = []
         self.helpers = 0  # How many functions `h0`, `h1`, … stand in front of this one.
@@ -107,34 +112,71 @@ class Writer:
         self.count += 1
         return self.count
 
-    def name(self) -> str:
-        return self.random.choice(self.names)[0]
+    def is_bold(self) -> bool:
+        return self.random.random() < self.boldness
 
-    def variable(self) -> str:
-        variables = [name for name, changes in self.names if changes]
-        # Now and then one that cannot change.
-        return self.random.choice(variables) if variables and self.random.random() < 0.95 else self.name()
+    def make(self) -> str:
+        return f"(make {self.number()})"
+
+    def name(self, but: str = "") -> str:
+        """A value to look at."""
+        if self.names and self.is_bold():
+            return self.random.choice(self.names)[0]
+        alive = [name for name, _ in self.names if name not in self.gone and name != but]
+        return self.random.choice(alive) if alive else "fixed"
+
+    def constant(self) -> str:
+        """One that a function inside of the block can use."""
+        if self.names and self.is_bold():
+            return self.random.choice(self.names)[0]
+        alive = [name for name, changes in self.names if not changes and name not in self.gone]
+        if not alive:
+            return "fixed"
+        name = self.random.choice(alive)
+        self.lent.add(name)
+        return name
+
+    def variables(self) -> list[str]:
+        return [name for name, changes in self.names if changes and name not in self.gone]
+
+    def variable(self, but: str = "") -> str:
+        """Something that can be changed. The caller makes sure that there is one."""
+        if self.is_bold():
+            return self.random.choice(self.names)[0]
+        found = self.variables()
+        return self.random.choice([name for name in found if name != but] or found)
+
+    def owned(self) -> str:
+        """The name of a value that can be handed over, which it is then; or a new one."""
+        if self.names and self.is_bold():
+            return self.random.choice(self.names)[0]
+        alive = [name for name, _ in self.names if name not in self.gone and name not in self.lent]
+        if not alive:
+            return self.make()
+        name = self.random.choice(alive)
+        self.gone.add(name)
+        return name
 
     def owner(self, depth: int = 0) -> str:
         """An expression with a new value."""
         choice = self.random.randrange(12)
-        if choice < 5 or not self.names or depth > 2:
-            return f"(make {self.number()})"
-        if choice == 11:
-            return f"(steal (mut {self.variable()}))" if self.random.random() < 0.2 else self.name()
-        if choice == 10:
-            name = f"v{self.number()}"
-            return (
-                f"(match keep {self.owner(depth + 1)} 1 with "
-                f"| Some {name} -> {name} | None -> make {self.number()})"
-            )
+        if choice < 4 or depth > 2:
+            return self.make()
+        if choice == 4 and self.names and self.is_bold():
+            return self.random.choice([f"(steal (mut {self.name()}))", f"(same {self.name()})"])
         if choice == 5:
             return f"(pass {self.owner(depth + 1)})"
-        if choice == 7 and self.random.random() < 0.3:
-            return f"(same {self.name()})"
         if choice == 6:
-            return f"(if {self.condition()} then {self.owner(depth + 1)} else {self.owner(depth + 1)})"
-        return self.name()
+            condition = self.condition()
+            return f"(if {condition} then {self.owner(depth + 1)} else {self.owner(depth + 1)})"
+        if choice == 7:
+            name = f"v{self.number()}"
+            keep = "keep" if self.is_bold() else "keepT"
+            return (
+                f"(match {keep} {self.owner(depth + 1)} 1 with "
+                f"| Some {name} -> {name} | None -> make {self.number()})"
+            )
+        return self.owned()
 
     def looked(self) -> str:
         choice = self.random.randrange(7)
@@ -145,11 +187,11 @@ class Writer:
         if choice == 2 and self.functions:
             return f"{self.random.choice(self.functions)} ()"
         if choice == 3:
-            return f"run (fun () -> look {self.name()})"
+            return f"run (fun () -> look {self.constant()})"
         return f"look {self.name()}"
 
     def condition(self) -> str:
-        return self.random.choice([f"{self.looked()} > 2", "1 == 2", "1 < 2"])
+        return self.random.choice([f"look {self.name()} > 2", "1 == 2", "1 < 2"])
 
     def block(self, indent: int, size: int) -> list[str]:
         """Some statements, with names that end with them."""
@@ -159,71 +201,98 @@ class Writer:
             if self.left > 0:
                 self.left -= 1
                 lines += self.statement(indent)
-        self.names, self.functions, self.buffers = names, functions, buffers
+        self.names, self.functions = names, functions
+        self.buffers = [name for name in buffers if name in self.buffers]
         # A block cannot end with a definition.
         return [*lines, " " * indent + "()"]
+
+    def repeated(self, indent: int, size: int) -> list[str]:
+        """A block that can run more than once, or late: what is outside stays there."""
+        lent, buffers = set(self.lent), list(self.buffers)
+        self.lent |= {name for name, _ in self.names}
+        self.buffers = []
+        lines = self.block(indent, size)
+        self.lent, self.buffers = lent, buffers
+        return lines
 
     def statement(self, indent: int) -> list[str]:
         space = " " * indent
         choice = self.random.randrange(26)
-        if choice < 3 or not self.names:
-            changes = self.random.random() < 0.6
-            name, value = f"v{self.number()}", self.owner()
+        if choice < 3 or not self.variables():
+            changes = choice != 0
+            value, name = self.owner(), f"v{self.number()}"
             self.names.append((name, changes))
             return [f"{space}let {'mut ' if changes else ''}{name} = {value}"]
-        if choice < 5:
+        if choice == 3:
             return [f"{space}ignore ({self.looked()})"]
-        if choice < 7:
+        if choice in (4, 5):
             value = self.owner()
             return [f"{space}{value} |> take" if self.random.random() < 0.4 else f"{space}take {value}"]
-        if choice == 7:
-            return [f"{space}{self.variable()} <- {self.owner()}"]
+        if choice in (6, 7):  # Also for one that was handed over
+            value = self.owner()
+            names = [name for name, changes in self.names if changes]
+            name = self.random.choice(names)
+            self.gone.discard(name)
+            return [f"{space}{name} <- {value}"]
         if choice == 8:
-            return [f"{space}renew (mut {self.variable()}) ({self.looked()})"]
+            name = self.variable()
+            return [f"{space}renew (mut {name}) (look {self.name(but=name)})"]
         if choice == 9:
-            return [f"{space}swap (mut {self.variable()}) (mut {self.variable()})"]
+            first = self.variable()
+            second = self.variable(but=first)
+            if first == second and not self.is_bold():
+                return [f"{space}renew (mut {first}) 1"]
+            return [f"{space}swap (mut {first}) (mut {second})"]
         if choice == 10:
             name = f"f{self.number()}"
-            body = self.random.choice([self.looked(), f"(let _ = {self.variable()} <- {self.owner()} in 1)"])
+            body = f"look {self.constant()}"
+            if self.is_bold():
+                body = f"(let _ = {self.variable()} <- {self.make()} in 1)"
             self.functions.append(name)
             return [f"{space}let {name} (): i64 = {body}"]
         if choice == 17:  # A check that fails in the middle, or not
             stop = self.random.choice([0, 0, 0, 9])
-            changes = f"renewOrStop (mut {self.variable()}) {stop}"
-            return [space + self.random.choice([changes, f"takeThen {self.owner()} (at [0] {stop})"])]
-        if choice == 18:  # One value for two owners
+            if self.random.random() < 0.5:
+                return [f"{space}renewOrStop (mut {self.variable()}) {stop}"]
+            return [f"{space}takeThen {self.owner()} (at [0] {stop})"]
+        if choice == 18 and self.is_bold():  # One value for two owners
             first, second = f"v{self.number()}", f"v{self.number()}"
             call = self.random.choice(["(getDup ())", "(dup 1)", "ap dup0", "ap (getDup ())"])
             line = f"{space}let ({first}, {second}) = {call} {self.name()}"
-            if self.random.random() < 0.3:
-                self.names += [(first, False), (second, False)]
-                return [line]
-            choice = 19
-        if choice == 19:  # Function types with a name, and pipes into them
-            ways = [
-                f"give (Taker take) {self.owner()}",
-                f"{self.owner()} |> give (Taker take)",
-                f"{self.owner()} |> (take)",
-                f"ignore (lookTwice look {self.name()})",
-            ]
-            return [space + self.random.choice(ways)]
+            self.names += [(first, False), (second, False)]
+            return [line]
+        if choice in (18, 19):  # Function types with a name, and pipes into them
+            way = self.random.randrange(4)
+            if way == 0:
+                return [f"{space}give (Taker take) {self.owner()}"]
+            if way == 1:
+                return [f"{space}{self.owner()} |> give (Taker take)"]
+            if way == 2:
+                return [f"{space}{self.owner()} |> (take)"]
+            return [f"{space}ignore (lookTwice look {self.name()})"]
         if choice == 20:  # A function that waits for an argument
-            name, value = f"g{self.number()}", self.owner()
-            if self.random.random() < 0.3:
+            if self.is_bold():
+                name, value = f"g{self.number()}", self.owner()
                 return [f"{space}let {name} = takeThen {value}", f"{space}{name} 1", f"{space}{name} 2"]
             return [f"{space}ignore ({self.looked()})"]
         if choice == 21:  # A name for the whole, while that changes
             name, whole = f"v{self.number()}", self.variable()
-            ways = [f"{whole} <- {self.owner()}", f"renew (mut {whole}) 1", f"take {whole}", f"ignore (look {whole})"]
+            change = f"ignore (look {whole})"
+            if self.is_bold():
+                ways = [f"{whole} <- {self.make()}", f"renew (mut {whole}) 1", f"take {whole}"]
+                change = self.random.choice(ways)
             return [
                 f"{space}match {whole} with",
                 f"{space}| {name} ->",
-                f"{space}    {self.random.choice(ways)}",
+                f"{space}    {change}",
                 f"{space}    ignore (look {name})",
             ]
         if choice in (22, 23) and self.helpers > 0:
             helper = f"h{self.random.randrange(self.helpers)}"
-            return [f"{space}ignore ({helper} {self.owner()} (mut {self.variable()}) {self.name()})"]
+            value, changed = self.owner(), self.variable(but="top")
+            if changed != "top" or self.is_bold():
+                return [f"{space}ignore ({helper} {value} (mut {changed}) {self.name(but=changed)})"]
+            return [f"{space}take {value}"]
         if choice == 24 or (choice == 25 and not self.buffers):
             return self.buffer(space)
         if choice == 25:
@@ -234,17 +303,24 @@ class Writer:
                 f'{space}println $"same {seen} {{Buffer.length {seen}}}"',
             ]
         inner = indent + 4
-        if self.random.random() < 0.5 and indent > 4:
+        if indent > 8 or (indent > 4 and self.random.random() < 0.5):
             return [f"{space}ignore ({self.looked()})"]
         size = self.random.randint(1, 3)
         if choice == 11:
-            then, otherwise = self.block(inner, size), self.block(inner, size)
-            return [f"{space}if {self.condition()} then", *then, f"{space}else", *otherwise]
+            condition = self.condition()
+            before, buffers = set(self.gone), list(self.buffers)
+            then = self.block(inner, size)
+            behind, left = self.gone, self.buffers
+            self.gone, self.buffers = before, buffers
+            otherwise = self.block(inner, size)
+            self.gone |= behind
+            self.buffers = [name for name in self.buffers if name in left]
+            return [f"{space}if {condition} then", *then, f"{space}else", *otherwise]
         if choice == 12:
             leave = [" " * inner + "break"] if self.random.random() < 0.4 else []
-            return [f"{space}for i{self.number()} in [1..3] do", *self.block(inner, size), *leave]
+            return [f"{space}for i{self.number()} in [1..3] do", *self.repeated(inner, size), *leave]
         if choice == 13:
-            return [f"{space}try", *self.block(inner, size), f"{space}finally", *self.block(inner, 1)]
+            return [f"{space}try", *self.block(inner, size), f"{space}finally", *self.repeated(inner, 1)]
         if choice == 14:
             name = f"v{self.number()}"
             lines = [f"{space}match some {self.owner()} with", f"{space}| Some {name} ->"]
@@ -253,21 +329,25 @@ class Writer:
             self.names.pop()
             return [*lines, f"{space}| None -> ()"]
         if choice == 15:
+            value = f"({self.owner()}, {self.owner()})"
+            if self.is_bold():
+                value = f"dup 1 {self.owner()}"
             first, second = f"v{self.number()}", f"v{self.number()}"
-            value = self.random.choice([f"({self.owner()}, {self.owner()})", f"dup 1 {self.owner()}"])
             self.names += [(first, False), (second, False)]
             return [f"{space}let ({first}, {second}) = {value}"]
-        name = f"p{self.number()}"
-        value = f"{{ first = {self.owner()}; second = {self.owner()} }}"
+        value, name = f"{{ first = {self.owner()}; second = {self.owner()} }}", f"p{self.number()}"
         return [f"{space}let {name} = {value}", f"{space}ignore (look {name}.first)"]
 
     def buffer(self, space: str) -> list[str]:
         """A `Buffer`. It has no end that prints, so it says how long it is."""
-        name = f"b{self.number()}"
         value = "Buffer.ofList [1]"
-        if self.buffers and self.random.random() < 0.3:
-            old = self.random.choice(self.buffers)
-            value = self.random.choice([old, f"(same {old})", f"(steal (mut {old}))", f"(getDup () {old}).fst"])
+        if self.buffers and self.random.random() < 0.4:
+            old = value = self.random.choice(self.buffers)
+            if self.is_bold():
+                value = self.random.choice([f"(same {old})", f"(steal (mut {old}))", f"(getDup () {old}).fst"])
+            elif not self.is_bold():
+                self.buffers.remove(old)
+        name = f"b{self.number()}"
         self.buffers.append(name)
         return [f"{space}let mut {name} = {value}", f'{space}println $"size {name} {{Buffer.length {name}}}"']
 
@@ -275,19 +355,22 @@ class Writer:
 def program(seed: int) -> str:
     """Up to two functions with owners as parameters, and one that can use them. One in four can leave that early."""
     source = random.Random(seed)
-    closing = CLOSING[0] if source.random() < 0.9 else source.choice(CLOSING)
+    boldness = source.choice([0, 0, 0.02, 0.05, 0.2])
+    closing = CLOSING[0] if source.random() >= boldness / 2 else source.choice(CLOSING)
     text = [HEAD.replace("CLOSING", closing)]
     count = helpers = 0
     for index in range(source.choice([0, 1, 1, 2])):
-        writer = Writer(source)
+        writer = Writer(source, boldness)
         writer.count, writer.helpers, writer.left = count, index, source.randint(1, 4)
         writer.names = [("a", False), ("b", True), ("c", False), ("top", True)]
+        writer.lent = {"b", "c", "top"}
         lines = writer.block(4, writer.left)[:-1]
         text += [f"let h{index} (a: own T) (b: mut T) (c: T): i64 =", *lines, "    1", ""]
         count, helpers = writer.count, index + 1
 
-    writer = Writer(source)
+    writer = Writer(source, boldness)
     writer.count, writer.helpers = count, helpers
+    writer.names, writer.lent = [("top", True)], {"top"}
     lines = writer.block(4, source.randint(3, 9))
     if source.random() < 0.25:
         # Only between statements of the function itself, and not in front of an arm or an `else`.
