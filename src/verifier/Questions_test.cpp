@@ -953,6 +953,26 @@ TEST_CASE("verifier.types_with_a_condition")
           "overflow, divisionByZero!" },
         { "type S = | A of (i64 where self > 0) | B of i64\nlet f () = [A 1; B 0]\n", "where" },
         { "type S = | A of (i64 where self > 0) | B of i64\nlet f () = [A 0; B 1]\n", "where!" },
+        // Also in a generic type
+        { "type G<'a> = { width: i64 where self > 0; cells: list<'a> }\n"
+          "let f (g: G<str>): i64 = length g.cells / g.width\n",
+          "overflow, divisionByZero" },
+        { "type G<'a> = { width: i64 where self >= 0; cells: list<'a> }\n"
+          "let f (g: G<str>): i64 = length g.cells / g.width\n",
+          "overflow, divisionByZero!" },
+        { "type G<'a> = { width: i64 where self > 0; cells: list<'a> }\n"
+          "let f () = { width = 1; cells = [\"x\"] }\n",
+          "where" },
+        { "type G<'a> = { width: i64 where self > 0; cells: list<'a> }\n"
+          "let f () = { width = 0; cells = [\"x\"] }\n",
+          "where!" },
+        { "type G<'a> = { width: i64 where self > 0; cells: list<'a> }\n"
+          "let f (g: G<'a>): i64 = 100 / g.width\n",
+          "overflow, divisionByZero" },
+        { "type S<'a> = | A of (i64 where self > 0) | B of 'a\nlet f (s: S<i64>) =\n    match s with\n"
+          "    | A n -> 100 / n\n    | B n -> 100 / n\n",
+          "overflow, divisionByZero, overflow, divisionByZero!" },
+        { "type S<'a> = | A of (i64 where self > 0) | B of 'a\nlet f () = [A 0; B 1]\n", "where!" },
         // Not in front of the type, since its condition can call that.
         { "let isGood (r: R): bool = 100 / r.d != 7\ntype R = { d: i64 } where isGood self && self.d != 0\n",
           "overflow, divisionByZero!" },

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Nobody can make a generic record whose field breaks its condition
+# expect-exit: 1
+# mode: check
+
+uses console
+without proof
+
+type Grid<'a> = { width: i64 where self > 0; cells: list<'a> }
+
+let gridOf (width: i64): Grid<str> = { width = width; cells = ["a"] }
+
+println (gridOf 0).width
