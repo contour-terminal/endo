@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a value is closed exactly once, by whoever has it at the end
+# expect: open oven
+# expect: open lamp
+# expect: lamp was used
+# expect: oven goes to the kitchen
+# expect: close oven
+# expect: close lamp
+# mode: check
+
+uses console
+
+/// Something that has to be switched off again.
+own type Device closed by Device.close = { name: str }
+
+module Device =
+    let open (name: str): Device =
+        println $"open {name}"
+        { name = name }
+
+    let close (device: own Device): unit = println $"close {device.name}"
+
+/// Only looks: the caller still has the device.
+let useOnce (device: Device): unit = println $"{device.name} was used"
+
+/// Takes it over, so it ends here.
+let give (device: own Device): unit = println $"{device.name} goes to the kitchen"
+
+let evening (): unit =
+    let oven = Device.open "oven"
+    let lamp = Device.open "lamp"
+    useOnce lamp
+    give oven
+
+evening ()

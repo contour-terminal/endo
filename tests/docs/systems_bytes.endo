@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a file is copied in pieces, whatever is in it
+# expect: Ok 150000
+# expect: Ok 150000
+# mode: check
+
+uses console, env, fs.read, fs.write, diverge
+
+/// Copies a file in pieces of 64 KB, and tells how many bytes there were. Both files are closed on every way out.
+let copy (source: str) (target: str): result<i64, str>
+    uses fs.read, fs.write, diverge
+  =
+    let use from = (File.open source "r")?
+    let use into = (File.open target "w")?
+    let mut going = true
+    while going do
+        let mut piece: Buffer<u8> = Buffer.make 0 0
+        let count = (File.read from (mut piece) 65536)?
+        (File.write into piece)?
+        going <- count == 65536
+    File.size target
+
+let directory = Path.temporary_directory ()
+let source = Path.join directory "endo-copy-source.txt"
+let target = Path.join directory "endo-copy-target.txt"
+
+let run (): result<i64, str> =
+    (File.writeAll source (repeat 150000 "x"))?
+    println (copy source target)
+    let size = File.size target
+    (File.delete source)?
+    (File.delete target)?
+    size
+
+println (run ())

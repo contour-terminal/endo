@@ -108,6 +108,8 @@ This is a borrow checker without lifetimes to write. See [Ownership](language/ow
 
 ## Threads
 
+[Systems Programming](examples/systems.md) shows all of this in programs that you can run.
+
 A program can use [several threads](language/threads.md), and two mistakes that are hard to find elsewhere cannot be
 written: a data race, since what a thread gets is a copy and nobody shares a variable, and a circle of locks whose levels
 the source shows, since they are only taken in one order.

@@ -54,6 +54,7 @@ namespace
     constexpr char BytesOfText[] = "length.bytes";
     constexpr char CodepointsOfText[] = "length.codepoints";
     constexpr char GraphemesOfText[] = "length.graphemes";
+    constexpr char LengthOfBuffer[] = "length.buffer";
 
     /// No list and no text is longer: each element takes a byte or more, and no process on a machine that
     /// endo runs on has so much memory.
@@ -2620,7 +2621,7 @@ namespace
             return ofMemory(withLimits(expr.type, lengthOf(arguments[0])));
         }
 
-        /// The length of a text, in bytes or larger units.
+        /// The length of a text, in bytes or larger units, or of a buffer.
         template <auto& Name>
         std::optional<TermId> callTextLength(Expr const& expr, std::span<TermId const> arguments)
         {
@@ -2725,6 +2726,8 @@ namespace
                 { .name = "forall", .meaning = &Walk::callForall },
                 { .name = "isEmpty", .meaning = &Walk::callIsEmpty },
                 { .name = "length", .meaning = &Walk::callLength },
+                // A change gives the variable a new value, whose length is another one.
+                { .name = "Buffer.length", .meaning = &Walk::callTextLength<LengthOfBuffer> },
                 { .name = "byte_length", .meaning = &Walk::callTextLength<BytesOfText> },
                 { .name = "codepoint_length", .meaning = &Walk::callTextLength<CodepointsOfText> },
                 { .name = "grapheme_length", .meaning = &Walk::callTextLength<GraphemesOfText> },

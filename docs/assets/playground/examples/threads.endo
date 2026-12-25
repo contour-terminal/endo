@@ -1,0 +1,18 @@
+# description: Threads
+# expect: [250000; 250000; 250000; 250000]
+uses console, threads
+
+/// How many ones there are in a quarter of the numbers.
+let countIn (numbers: Buffer<u8>) (quarter: i64): i64
+    requires quarter >= 0 && quarter < 4
+  =
+    let mut found = 0
+    for i in quarter * 250000..quarter * 250000 + 249999 do
+        invariant found >= 0 && found <= i - quarter * 250000
+        if Buffer.get numbers i == Some 1 then found <- found + 1
+    found
+
+let numbers: Buffer<u8> = Buffer.make 1000000 1
+println ([0; 1; 2; 3] |> Thread.map (fun quarter -> countIn numbers quarter))
+
+// Nobody can change the buffer while the threads look at it. The playground has one thread, so it does them in turn.

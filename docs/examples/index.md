@@ -15,6 +15,19 @@ What sets Endo apart: a script is [proven](../safety.md) before it starts. **Sta
 | [Owned job](safety.md#a-job-that-is-finished-exactly-once) | each job is finished exactly once |
 | [Effects](safety.md#a-script-that-says-what-it-does) | a script does nothing that it does not say |
 
+## Systems and Threads
+
+Memory and threads without the usual mistakes. **All of these are on one page, [Systems Programming](systems.md)**, and most
+of them run in the browser.
+
+| Example | What it shows |
+|---------|---------------|
+| [Device](systems.md#a-device-that-is-always-switched-off) | a value with one owner, closed exactly once |
+| [Pixels](systems.md#pixels-in-place) | a buffer that changes in place |
+| [Four threads](systems.md#one-buffer-four-threads) | threads share a buffer without a copy |
+| [Lock](systems.md#one-value-many-threads) and [Atomic](systems.md#counting-without-a-lock) | threads change something together |
+| [Copy](systems.md#copying-a-file) | the bytes of a file |
+
 ## Beginner
 
 Get started with the basics of Endo's syntax and features.
