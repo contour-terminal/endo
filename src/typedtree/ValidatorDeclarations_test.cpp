@@ -207,7 +207,9 @@ TEST_CASE("Validator.closing_functions")
     }
     SECTION("with a generic")
     {
-        expect(t.fun({ type }, t.unit), { {} }, { "the closing function of 'File' has generics" });
+        expect(t.fun({ type }, t.unit),
+               { {} },
+               { "the closing function of 'File' has other generics than the type" });
     }
     SECTION("not listed")
     {
@@ -235,7 +237,7 @@ TEST_CASE("Validator.closing_functions")
         });
         CHECK(t.messages() == Messages { "unknown binding 7" });
     }
-    SECTION("of a type with parameters")
+    SECTION("of a type with parameters, for one kind of content only")
     {
         auto const close = t.builtin("close", t.fun({ t.named("", "File", { t.i64 }) }, t.unit), 1);
         t.tree.addTypeDecl({
@@ -245,7 +247,7 @@ TEST_CASE("Validator.closing_functions")
             .closedBy = close,
             .definition = OpaqueDecl {},
         });
-        CHECK(t.messages() == Messages { "the disposable type 'File' has type parameters" });
+        CHECK(t.messages() == Messages { "the closing function of 'File' has other generics than the type" });
     }
     SECTION("of the file, for a type of another module")
     {

@@ -260,17 +260,14 @@ namespace
 
         void checkClosing(TypeDecl const& decl, Target const& close)
         {
-            if (decl.parameters != 0)
-            {
-                report(std::format("the disposable type {} has type parameters", quoted(decl)));
-                return;
-            }
             auto const definition = _facts.resolve(close, std::nullopt);
             if (!definition)
                 return;
-            if (!definition->generics.empty())
+            // Whoever closes a value calls it with the arguments of the type.
+            if (definition->generics.size() != decl.parameters)
             {
-                report(std::format("the closing function of {} has generics", quoted(decl)));
+                report(
+                    std::format("the closing function of {} has other generics than the type", quoted(decl)));
                 return;
             }
             // Cleanup is no `callDirect`, the only place where a built-in with marks can occur.

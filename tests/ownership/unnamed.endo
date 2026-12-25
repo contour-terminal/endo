@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a value without a name ends behind the call that looks at it
+# expect: make 1
+# expect: make 2
+# expect: both 1 2
+# expect: end 2
+# expect: end 1
+# expect: make 3
+# expect: show 3
+# expect: end 3
+# expect: make 4
+# expect: make 5
+# expect: taken 4 5
+# expect: end 4
+# expect: end 5
+# expect: 6
+# expect: make 7
+# expect: end 7
+# expect: 7
+# mode: check
+
+uses console
+
+own type T closed by T.close = { n: i64 }
+
+module T =
+    let close (t: own T): unit = println $"end {t.n}"
+
+let make (n: i64): T =
+    println $"make {n}"
+    { n = n }
+
+let both (a: T) (b: T): unit = println $"both {a.n} {b.n}"
+let show (t: T): unit = println $"show {t.n}"
+let taken (a: own T) (b: T): unit = println $"taken {a.n} {b.n}"
+
+both (make 1) (make 2)
+make 3 |> show
+taken (make 4) (make 5)
+
+# The numbers are computed from left to right.
+let pair (a: i64) (t: T): i64 = t.n
+
+let say (n: i64): i64 =
+    println n
+    n
+
+let seven = pair (say 6) (make 7)
+println seven

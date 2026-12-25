@@ -29,6 +29,7 @@ namespace
     /// The built-ins, by name.
     constexpr auto Builtins = std::to_array<Builtin>({
         { .name = "Buffer.append", .home = RuntimeModule, .import = "buffer_append", .marks = {} },
+        { .name = "Buffer.free", .home = RuntimeModule, .import = "buffer_free", .marks = {} },
         { .name = "Buffer.get",
           .home = Library,
           .import = "Buffer.get",

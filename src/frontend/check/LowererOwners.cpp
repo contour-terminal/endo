@@ -107,7 +107,9 @@ ExprId Lowerer::replacing(syntax::Expr const& expr,
     if (flag != _flags.end())
         statements.push_back(setFlag(flag->second, true, range));
     auto const end =
-        add(typedtree::CallDirectExpr { .target = *close, .typeArguments = {}, .position = Position::Inner },
+        add(typedtree::CallDirectExpr { .target = *close,
+                                        .typeArguments = typeAs<typedtree::NamedType>(type)->arguments,
+                                        .position = Position::Inner },
             _unit,
             range,
             { localAt(old, range) });
@@ -156,7 +158,11 @@ void Lowerer::protect(std::span<ExprId*> values, Protected& result)
         if (isPending)
             flags.push_back(_pending.at(*values[index]));
     }
-    if (flags.empty() && std::ranges::none_of(endings, [](auto const& each) { return each.has_value(); }))
+    auto const isUnnamed = [&](ExprId const* value) {
+        return _unnamed.contains(*value);
+    };
+    if (flags.empty() && std::ranges::none_of(endings, [](auto const& each) { return each.has_value(); })
+        && std::ranges::none_of(values, isUnnamed))
         return;
 
     auto const truth = primitive(typedtree::Primitive::Bool);
@@ -164,6 +170,17 @@ void Lowerer::protect(std::span<ExprId*> values, Protected& result)
     {
         _pending.erase(*value);
         auto const range = _tree.expr(*value).range;
+        if (_unnamed.erase(*value) > 0)
+        {
+            // Nobody takes it over, so it always ends here.
+            auto const type = _tree.expr(*value).type;
+            auto const local = newLocal(type);
+            result.before.push_back(
+                add(typedtree::LetExpr { .local = local, .name = {} }, _unit, range, { *value }));
+            result.cleanup.push_back({ .local = local, .close = _uses.closingFunctionOf(type).value() });
+            *value = localAt(local, range);
+            continue;
+        }
         if (!close)
         {
             computeBefore(*value, result.before);

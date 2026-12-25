@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <frontend/catalogue/OwnedKinds.hpp>
@@ -59,6 +60,8 @@ struct OwnerEnds
     std::unordered_map<syntax::NodeId, syntax::NodeId> handedOver;
     /// The assignments that put another value into such a name, with its pattern. The old value ends there.
     std::unordered_map<syntax::NodeId, syntax::NodeId> replaced;
+    /// The arguments that make a value which the function only looks at. It ends behind the call.
+    std::unordered_set<syntax::NodeId> unnamed;
 };
 
 /// Who finishes the values that have to be finished.

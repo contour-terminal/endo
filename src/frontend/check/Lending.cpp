@@ -481,7 +481,8 @@ namespace
                       "write the function in front of its arguments");
         }
 
-        /// Reports a value that is made only to be looked at, so that nobody closes it.
+        /// Looks at a value that is made only to be looked at. Behind a call, its argument ends. Everywhere
+        /// else, nobody closes it, which is reported.
         void checkTemporary(syntax::Expr const& expr)
         {
             auto const isMade = _file.members.contains(expr.id)
@@ -492,7 +493,12 @@ namespace
                                 || std::holds_alternative<syntax::Tuple>(expr.node)
                                 || std::holds_alternative<syntax::List>(expr.node)
                                 || std::holds_alternative<syntax::Comprehension>(expr.node);
-            if (isMade && holdsClosing(expr.id))
+            if (!isMade || !holdsClosing(expr.id))
+                return;
+            auto const* const kind = kindOf(expr.id);
+            if (_looksAt == expr.id && kind != nullptr && kind->rules == FinishingRules::Ownership)
+                _ends.unnamed.insert(expr.id);
+            else
                 error(expr.range,
                       "nobody closes this value",
                       "give it a name with 'let': then it is closed at the end of that");
@@ -1088,9 +1094,15 @@ namespace
                     checkLoan(*argument, !isGeneric || onlyLooks(sources, index));
                 auto const stays = !isWaiting && staysInCall(sources, index, whole);
                 if (mode == Passing::Change)
+                {
                     lent.push_back(argument);
+                }
                 else if (!giveFunction(*argument, stays))
+                {
+                    if (mode == Passing::Look && !isWaiting)
+                        _looksAt = withoutParens(*argument).id;
                     give(*argument, mode);
+                }
                 if (application.isPiped && index == application.order.front())
                     lookAtCallee();
             }
@@ -1975,6 +1987,8 @@ namespace
         bool _takesOpen =
             false; ///< Whether a function around has a parameter with `own` whose type is a variable.
         OwnerEnds _ends;
+        std::optional<syntax::NodeId>
+            _looksAt; ///< The argument at hand, if a complete call only looks at it.
         /// In how many functions the parameter of a function behind a `closed by` is. It does not close it
         /// once more.
         std::optional<std::size_t> _closingDepth;
