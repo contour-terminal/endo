@@ -88,6 +88,8 @@ enum class PrivateFunctions : uint8_t
     ForLibrary, ///< The files of the library itself, while they are checked.
 };
 
+struct EmbeddedCatalogue;
+
 /// The built-in functions and types. The type checker takes them from here, and the code generator
 /// implements them under the same names.
 class Catalogue
@@ -113,6 +115,12 @@ class Catalogue
 
     /// @return Who can name the private functions.
     [[nodiscard]] PrivateFunctions privateFunctions() const noexcept { return _privates; }
+
+    /// Makes a catalogue of the tables that endo-write-catalogue has written, without reading a library file.
+    /// @param embedded The tables.
+    /// @return The same catalogue that load() gave to that tool; or errors in the declarations of the types.
+    [[nodiscard]] static std::expected<Catalogue, std::vector<Diagnostic>> restore(
+        EmbeddedCatalogue const& embedded);
 
     /// @return The catalogue of the files in src/runtime/library, which are part of the program.
     [[nodiscard]] static Catalogue const& builtIn();

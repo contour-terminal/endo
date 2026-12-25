@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// endo-write-limits: the build tool that checks the library written in Endo, and writes what its functions
-// need of their type variables as a C++ source.
+// endo-write-catalogue: the build tool that checks the library written in Endo, and writes the catalogue of
+// the whole library as a C++ source.
 //
-//     endo-write-limits <output.cpp>
+//     endo-write-catalogue <output.cpp>
 //
-// The output defines endo::frontend::embeddedLimits() (EmbeddedLimits.hpp). A mistake in the library, or a
-// function whose limits are not known or whose `uses` is wrong, fails the build.
+// The output defines endo::frontend::embeddedCatalogue() (EmbeddedCatalogue.hpp). A mistake in the library,
+// or a function whose limits are not known or whose `uses` is wrong, fails the build.
 
 #include <cstddef>
 #include <cstdlib>
@@ -17,17 +17,18 @@
 #include <ios>
 #include <iostream>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
-#include <frontend/catalogue/EmbeddedLimits.hpp>
+#include <frontend/catalogue/EmbeddedCatalogue.hpp>
 #include <frontend/catalogue/LibraryFile.hpp>
 #include <frontend/catalogue/ShellProperties.hpp>
 #include <frontend/check/Library.hpp>
 
 // The tool cannot have what it is about to write.
-endo::frontend::EmbeddedLimits endo::frontend::embeddedLimits() noexcept
+endo::frontend::EmbeddedCatalogue endo::frontend::embeddedCatalogue() noexcept
 {
     return {};
 }
@@ -55,7 +56,7 @@ int main(int argc, char const* argv[])
         auto const arguments = std::span { argv, static_cast<std::size_t>(argc) };
         if (arguments.size() != 2)
         {
-            std::cerr << "usage: endo-write-limits <output.cpp>\n";
+            std::cerr << "usage: endo-write-catalogue <output.cpp>\n";
             return EXIT_FAILURE;
         }
         auto const files = embeddedLibraryFiles();
@@ -64,15 +65,18 @@ int main(int argc, char const* argv[])
             return refuse(library.error());
         if (auto const wrong = checkLibraryEffects(*library); !wrong.empty())
             return refuse(wrong);
-        // As endo does at its start, where it would be too late to find that a function is missing.
-        if (auto const loaded =
-                Catalogue::load(files, library->limits, ShellProperties, MissingLimits::Refused);
-            !loaded)
-            return refuse(loaded.error());
+        // At the start of endo, it would be too late to find that the limits of a function are missing.
+        auto const catalogue =
+            Catalogue::load(files, library->limits, ShellProperties, MissingLimits::Refused);
+        if (!catalogue)
+            return refuse(catalogue.error());
+        auto const source = sourceOf(*catalogue, files);
+        if (!source)
+            throw std::runtime_error { source.error() };
 
         auto const path = std::filesystem::path { arguments[1] };
         auto file = std::ofstream { path, std::ios::binary };
-        file << sourceOf(library->limits);
+        file << *source;
         file.close();
         if (!file)
         {
@@ -83,7 +87,7 @@ int main(int argc, char const* argv[])
     }
     catch (std::exception const& error)
     {
-        std::cerr << "endo-write-limits: error: " << error.what() << '\n';
+        std::cerr << "endo-write-catalogue: error: " << error.what() << '\n';
         return EXIT_FAILURE;
     }
 }
