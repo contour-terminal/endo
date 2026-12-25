@@ -115,6 +115,9 @@ has to show that it gives a positive number.
   on the way.
 - Loops and recursion have to [end](effects.md#what-ends) too, unless the function says `uses diverge`. If the measure
   is not a part of a list or union, write a `decreases` with a number, or with several as `(a, b)`.
+- Floating point numbers are proven with their rounding and with `inf`, as the program computes them. So `x + y` needs to
+  know that not both can be infinite, for example with `requires x < 1e300 && x > -1e300`. Of `sum`, `**` and `%`, only
+  whether the result is a number can be shown, not what it is; of `sum` not even that.
 - It says nothing about what files, programs and the network do, nor about memory: a program can still run out of it.
 
 A file with the line [`requires proof`](contracts.md#running-only-what-is-proven) is proven without the option, and then an

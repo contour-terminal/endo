@@ -3,6 +3,7 @@
 #include <array>
 #include <cassert>
 #include <charconv>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <format>
@@ -251,8 +252,126 @@ namespace
             if (isWhole(type))
                 return Sort::Integer;
             auto const* const info = primitiveOf(type);
+            if (info != nullptr && info->numberClass == NumberClass::Float)
+                return info->primitive == Primitive::F32 ? Sort::Float32 : Sort::Float64;
             return info != nullptr && info->primitive == Primitive::Bool ? Sort::Truth : Sort::Value;
         }
+
+        // }}}
+        // {{{ Floats
+        //
+        // A program never has one that is not-a-number: an operation that would give it stops. So each
+        // unknown one is a number, and whether a result is one is asked from the operands, which is much
+        // easier for a solver than to compute the result.
+
+        [[nodiscard]] bool isFloat(TypeId type) const
+        {
+            auto const* const info = primitiveOf(type);
+            return info != nullptr && info->numberClass == NumberClass::Float;
+        }
+
+        /// @return What a test of the theory of floats, such as `fp.isZero`, says.
+        [[nodiscard]] TermId test(std::string_view name, std::vector<TermId> values)
+        {
+            return terms().theory(std::string { name }, Sort::Truth, std::move(values));
+        }
+
+        [[nodiscard]] TermId isNumber(TermId value) { return terms().negation(test("fp.isNaN", { value })); }
+
+        [[nodiscard]] TermId isZero(TermId value) { return test("fp.isZero", { value }); }
+
+        [[nodiscard]] TermId isInfinite(TermId value) { return test("fp.isInfinite", { value }); }
+
+        [[nodiscard]] TermId floating(TypeId type, double value)
+        {
+            return terms().floating(sortOf(type), value);
+        }
+
+        /// @return Whether computing with two numbers gives one.
+        [[nodiscard]] TermId givesNumber(ArithOp op, TypeId type, TermId left, TermId right)
+        {
+            auto& all = terms();
+            auto const never = [&](TermId one, TermId other) {
+                return all.negation(all.both(one, other));
+            };
+            auto const haveSameSign =
+                all.equal(test("fp.isNegative", { left }), test("fp.isNegative", { right }));
+            auto const areInfinite = all.both(isInfinite(left), isInfinite(right));
+            switch (op)
+            {
+                case ArithOp::Add: return never(areInfinite, all.negation(haveSameSign));
+                case ArithOp::Sub: return never(areInfinite, haveSameSign);
+                case ArithOp::Mul:
+                    return all.both(never(isZero(left), isInfinite(right)),
+                                    never(isInfinite(left), isZero(right)));
+                case ArithOp::Div:
+                    return all.both(never(isZero(left), isZero(right)), all.negation(areInfinite));
+                case ArithOp::Mod:
+                    return all.both(all.negation(isInfinite(left)), all.negation(isZero(right)));
+                case ArithOp::Pow: break;
+            }
+            // Only a negative number can lack a power. For which exponents it has one is not told.
+            return test("fp.leq", { floating(type, 0.0), left });
+        }
+
+        /// @return The result as IEEE 754 defines it; that of `%` and `**` is unknown.
+        [[nodiscard]] TermId computed(ArithOp op, TypeId type, TermId left, TermId right)
+        {
+            constexpr auto Names = std::to_array<std::pair<ArithOp, std::string_view>>({
+                { ArithOp::Add, "fp.add RNE" },
+                { ArithOp::Sub, "fp.sub RNE" },
+                { ArithOp::Mul, "fp.mul RNE" },
+                { ArithOp::Div, "fp.div RNE" },
+            });
+            auto const name = std::ranges::find(Names, op, &std::pair<ArithOp, std::string_view>::first);
+            return name == Names.end()
+                       ? unknown(type)
+                       : terms().theory(std::string { name->second }, sortOf(type), { left, right });
+        }
+
+        /// @param value A float.
+        /// @param from Its type.
+        /// @param limits Those of a whole number type.
+        /// @return Whether it fits once its fraction is dropped.
+        [[nodiscard]] TermId fits(TermId value, TypeId from, Limits const& limits)
+        {
+            auto const isSingle = sortOf(from) == Sort::Float32;
+            auto const& info = primitiveInfo(limits.type);
+            auto const isSigned = info.numberClass == NumberClass::Signed;
+            // One more than the largest is a power of two.
+            auto const end = std::exp2(info.bits - (isSigned ? 1 : 0));
+            auto const least = isSigned ? -end : 0.0;
+            // One less than the smallest is a float if it is small enough. If not, nothing is between them.
+            auto const before = least - 1;
+            auto const isExact =
+                isSingle ? static_cast<double>(static_cast<float>(before)) == before && before != least
+                         : before != least;
+            auto const isAbove = isExact ? test("fp.lt", { floating(from, before), value })
+                                         : test("fp.leq", { floating(from, least), value });
+            return terms().both(isAbove, test("fp.lt", { value, floating(from, end) }));
+        }
+
+        /// @param value A whole number.
+        /// @return It as a float. Of a rounded one, only its sign and that it is finite are known.
+        [[nodiscard]] TermId toFloat(TermId value, TypeId from, TypeId type)
+        {
+            auto const sort = sortOf(type);
+            auto const result = withLimits(
+                type, terms().apply(std::format("float:{}", std::to_underlying(sort)), sort, { value }));
+            auto& all = terms();
+            auto const zero = all.number(0);
+            auto const least = floating(type, 0.0);
+            all.always(result, all.either(all.less(value, zero), test("fp.leq", { least, result })));
+            all.always(result, all.either(all.less(zero, value), test("fp.leq", { result, least })));
+            all.always(result, all.either(all.equal(value, zero), all.negation(isZero(result))));
+            // A `bigint` can be larger than any float.
+            if (limitsOf(from) != nullptr)
+                all.always(result, all.negation(isInfinite(result)));
+            return result;
+        }
+
+        // }}}
+        // {{{ Values
 
         /// @return Whether two values of a type are equal exactly if they are the same value. Not so for
         /// floats,
@@ -279,6 +398,8 @@ namespace
         {
             if (auto const* const limits = limitsOf(type))
                 terms().always(value, isWithin(*limits, value));
+            if (isFloat(type))
+                terms().always(value, isNumber(value));
             return value;
         }
 
@@ -332,8 +453,13 @@ namespace
         {
             auto result = terms().truth(true);
             for (auto const& [part, value]: std::views::zip(parts, values))
-                if (auto const* const limits = limitsOf(tree().expr(part).type))
+            {
+                auto const type = tree().expr(part).type;
+                if (auto const* const limits = limitsOf(type))
                     result = terms().both(result, isWithin(*limits, value));
+                if (isFloat(type))
+                    result = terms().both(result, isNumber(value));
+            }
             return result;
         }
 
@@ -951,6 +1077,8 @@ namespace
             return isWhole(expr.type) ? terms().number(kind.value) : unknown(expr.type);
         }
 
+        TermId evaluate(FloatExpr const& kind, Expr const& expr) { return floating(expr.type, kind.value); }
+
         TermId evaluate(BoolExpr const& kind, Expr const&) { return terms().truth(kind.value); }
 
         [[nodiscard]] TermId textOf(std::string const& text)
@@ -1088,12 +1216,15 @@ namespace
         {
             auto const left = evaluate(expr.children.at(0));
             auto const right = evaluate(expr.children.at(1));
+            if (isFloat(expr.type))
+            {
+                ask(expr, MarkKind::NotANumber, givesNumber(kind.op, expr.type, left, right));
+                return computed(kind.op, expr.type, left, right);
+            }
             if (!isWhole(expr.type))
             {
-                for (auto const mark: { MarkKind::DivisionByZero,
-                                        MarkKind::NegativeExponent,
-                                        MarkKind::Overflow,
-                                        MarkKind::NotANumber })
+                for (auto const mark:
+                     { MarkKind::DivisionByZero, MarkKind::NegativeExponent, MarkKind::Overflow })
                     ask(expr, mark, std::nullopt);
                 return unknown(expr.type);
             }
@@ -1139,6 +1270,8 @@ namespace
         TermId evaluate(NegateExpr const&, Expr const& expr)
         {
             auto const value = evaluate(expr.children.front());
+            if (isFloat(expr.type))
+                return terms().theory("fp.neg", sortOf(expr.type), { value });
             if (!isWhole(expr.type))
                 return unknown(expr.type);
             auto const negated = terms().subtract(terms().number(0), value);
@@ -1166,9 +1299,19 @@ namespace
                         return terms().equal(lengthOf(left), terms().number(0));
                     if (isEmptyList(expr.children.at(0)))
                         return terms().equal(lengthOf(right), terms().number(0));
+                    // 0.0 and -0.0 are two values, but equal.
+                    if (isFloat(type))
+                        return test("fp.eq", { left, right });
                     return isEqualIfSame(type) ? terms().equal(left, right) : terms().unknown(Sort::Truth);
                 }();
                 return kind.op == CompareOp::Eq ? areEqual : terms().negation(areEqual);
+            }
+            if (isFloat(type))
+            {
+                auto const isTurned = kind.op == CompareOp::Gt || kind.op == CompareOp::Ge;
+                auto const isStrict = kind.op == CompareOp::Lt || kind.op == CompareOp::Gt;
+                return test(isStrict ? "fp.lt" : "fp.leq",
+                            isTurned ? std::vector { right, left } : std::vector { left, right });
             }
             if (!isWhole(type))
                 return terms().unknown(Sort::Truth);
@@ -1205,7 +1348,25 @@ namespace
         TermId evaluate(ConvertExpr const&, Expr const& expr)
         {
             auto const value = evaluate(expr.children.front());
-            if (!isWhole(expr.type) || !isWhole(tree().expr(expr.children.front()).type))
+            auto const from = tree().expr(expr.children.front()).type;
+            if (isFloat(from) && isWhole(expr.type))
+            {
+                auto const* const limits = limitsOf(expr.type);
+                ask(expr,
+                    MarkKind::Narrowing,
+                    limits == nullptr ? terms().negation(isInfinite(value)) : fits(value, from, *limits));
+                return unknown(expr.type);
+            }
+            if (isWhole(from) && isFloat(expr.type))
+                return toFloat(value, from, expr.type);
+            if (isFloat(from) && isFloat(expr.type))
+                return sortOf(from) == sortOf(expr.type)
+                           ? value
+                           : terms().theory(sortOf(expr.type) == Sort::Float32 ? "(_ to_fp 8 24) RNE"
+                                                                               : "(_ to_fp 11 53) RNE",
+                                            sortOf(expr.type),
+                                            { value });
+            if (!isWhole(expr.type) || !isWhole(from))
             {
                 ask(expr, MarkKind::Narrowing, std::nullopt);
                 return unknown(expr.type);
@@ -1830,11 +1991,11 @@ namespace
         {
             if (!isWhole(expr.type))
             {
+                if (!isFloat(expr.type))
+                    return std::nullopt;
                 // A float has no limits that it can break.
-                auto const* const info = primitiveOf(expr.type);
-                if (info != nullptr && info->numberClass == NumberClass::Float)
-                    ask(expr, MarkKind::Overflow, terms().truth(true));
-                return info == nullptr ? std::nullopt : std::optional { unknown(expr.type) };
+                ask(expr, MarkKind::Overflow, terms().truth(true));
+                return terms().theory("fp.abs", sortOf(expr.type), { arguments[0] });
             }
             auto const zero = terms().number(0);
             auto const value = terms().choose(

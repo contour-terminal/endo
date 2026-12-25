@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <format>
 #include <optional>
@@ -218,6 +219,33 @@ TermId Terms::apply(std::string function, Sort sort, std::vector<TermId> argumen
                   .parts = std::move(arguments) });
 }
 
+TermId Terms::floating(Sort sort, double value)
+{
+    // The sign, the exponent and the fraction, bit by bit, so that nothing is rounded.
+    auto const text = [&] {
+        if (sort == Sort::Float32)
+        {
+            auto const bits = std::bit_cast<std::uint32_t>(static_cast<float>(value));
+            return std::format(
+                "(fp #b{:b} #b{:08b} #b{:023b})", bits >> 31U, (bits >> 23U) & 0xFFU, bits & 0x7F'FFFFU);
+        }
+        auto const bits = std::bit_cast<std::uint64_t>(value);
+        return std::format("(fp #b{:b} #b{:011b} #b{:052b})",
+                           bits >> 63U,
+                           (bits >> 52U) & 0x7FFU,
+                           bits & 0xF'FFFF'FFFF'FFFFU);
+    }();
+    return make({ .operation = Operation::Theory, .sort = sort, .text = text, .parts = {} });
+}
+
+TermId Terms::theory(std::string function, Sort sort, std::vector<TermId> arguments)
+{
+    return make({ .operation = Operation::Theory,
+                  .sort = sort,
+                  .text = std::move(function),
+                  .parts = std::move(arguments) });
+}
+
 TermId Terms::withParts(TermId term, std::vector<TermId> parts)
 {
     auto const& [operation, sort, text, before] = (*this)[term];
@@ -239,6 +267,7 @@ TermId Terms::withParts(TermId term, std::vector<TermId> parts)
         case Operation::Or: return either(parts.at(0), parts.at(1));
         case Operation::Choose: return choose(parts.at(0), parts.at(1), parts.at(2));
         case Operation::Divide:
+        case Operation::Theory:
         case Operation::Apply: break;
     }
     return make({ .operation = operation, .sort = sort, .text = text, .parts = std::move(parts) });

@@ -204,9 +204,6 @@ TEST_CASE("verifier.programs")
         { "type R = { d: u8 }\nlet r = { d = 5 }\nlet x = 100 / r.d\n", "divisionByZero" },
         { "type R = { d: u8 }\nlet r = { d = 0 }\nlet x = 100 / r.d\n", "divisionByZero!" },
         { "type R = { d: ref<u8> }\nlet r = { d = ref 5 }\nlet x = 100 / r.d.value\n", "divisionByZero!" },
-        // Floats never are proven to be something.
-        { "let f (x: f64) = i64 x\n", "narrowing!" },
-        { "let f (x: f64) = if x == x then 1 else unreachable\n", "unreachable!" },
         // Built-in functions
         { "let f (n: i64) = if n > -5 then abs n else 0\n", "overflow" },
         { "let f (n: i64) = abs n\n", "overflow!" },
@@ -221,6 +218,65 @@ TEST_CASE("verifier.programs")
         { "let x = 2 ** 63\n", "overflow!, negativeExponent" },
         { "let f (x: f64) = abs x\n", "overflow" },
         { "let f (n: i64) (e: i64) = n ** e\n", "overflow!, negativeExponent!" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.floats")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        // Two infinities can cancel out.
+        { "let f (x: f64) (y: f64) = x + y\n", "notANumber!" },
+        { "let f (x: f64) (y: f64) = if x < 1e300 && x > -1e300 then x + y else 0.0\n", "notANumber" },
+        { "let f (x: f64) (y: f64) = if x >= 0.0 && y >= 0.0 then x + y else 0.0\n", "notANumber" },
+        { "let f (x: f64) (y: f64) = if x >= 0.0 && y >= 0.0 then x - y else 0.0\n", "notANumber!" },
+        { "let f (x: f64) (y: f64) = if x >= 0.0 && y <= 0.0 then x - y else 0.0\n", "notANumber" },
+        // 0 / 0, and 0 times infinity.
+        { "let f (x: f64) (y: f64) = x / y\n", "notANumber!" },
+        { "let f (x: f64) (y: f64) = if y != 0.0 then x / y else 0.0\n", "notANumber!" },
+        { "let f (x: f64) (y: f64) = if y > 1.0 && y < 9.0 then x / y else 0.0\n", "notANumber" },
+        { "let f (x: f32) (y: f32) = if y > 1.0 && y < 9.0 then x * y else 0.0\n", "notANumber" },
+        { "let f (x: f64) = if x < 9.0 then x % 2.0 else 0.0\n", "notANumber!" },
+        { "let f (x: f64) = if x < 9.0 && x > -9.0 then x % 2.0 else 0.0\n", "notANumber" },
+        { "let f (x: f64) = if x >= 0.0 then x ** 0.5 else 0.0\n", "notANumber" },
+        { "let f (x: f64) = x ** 0.5\n", "notANumber!" },
+        // What is computed is known.
+        { "let f (n: u8) = 1.0 / f64 n + 1.0 / f64 n\n", "notANumber" },
+        { "let f (n: i64) (x: f64) = if n > 0 && x < 1.0 && x > 0.0 then x / f64 n else 0.0\n",
+          "notANumber" },
+        { "let f (n: bigint) (x: f64) = if n > bigint 0 && x > 0.0 then x / f64 n else 0.0\n",
+          "notANumber!" },
+        { "let f (x: f64) = if x > 1.0 && x + 1.0 <= 2.0 then unreachable else 0\n", "unreachable" },
+        { "let f (x: f64) = if x > 1.0 && x + 1.0 <= 2.5 then unreachable else 0\n", "unreachable!" },
+        { "let f (x: f64) = if abs x < 0.0 then unreachable else 0\n", "overflow, unreachable" },
+        // The usual surprises: rounding, and two zeros that are equal, although 1 divided by them is not.
+        { "let x = if 0.1 + 0.2 == 0.3 then unreachable else 0\n", "unreachable" },
+        { "let f (x: f64) = if x == 0.0 && 1.0 / x < 0.0 then unreachable else 0\n", "unreachable!" },
+        { "let f (x: f64) = if x + 1.0 == x && x < 1e15 && x > -1e15 then unreachable else 0\n",
+          "unreachable" },
+        // Every value is a number.
+        { "let f (x: f64) = if x == x then 1 else unreachable\n", "unreachable" },
+        { "let f (x: f64) (y: f64) = if x < y || x == y || x > y then 1 else unreachable\n", "unreachable" },
+        // Conversions drop the fraction.
+        { "let f (x: f64) = i64 x\n", "narrowing!" },
+        { "let f (x: f64) = if x > -1.0 && x < 256.0 then u8 x else 0\n", "narrowing" },
+        { "let f (x: f64) = if x >= -1.0 && x < 256.0 then u8 x else 0\n", "narrowing!" },
+        { "let f (x: f64) = if x > -1.0 && x <= 256.0 then u8 x else 0\n", "narrowing!" },
+        { "let f (x: f64) = if x >= -9223372036854775808.0 && x < 9223372036854775808.0 then i64 x else 0\n",
+          "narrowing" },
+        { "let f (x: f64) = if x >= -9223372036854775808.0 && x <= 9223372036854775808.0 then i64 x else 0\n",
+          "narrowing!" },
+        { "let f (x: f32) = if x >= -2147483648.0 && x < 2147483648.0 then i32 x else 0\n", "narrowing" },
+        { "let f (x: f64) = bigint x\n", "narrowing!" },
+        { "let f (x: f64) = if x < 1e300 && x > -1e300 then bigint x else bigint 0\n", "narrowing" },
+        // In a list, a record and a contract
+        { "type P = { x: f64; y: f64 }\nlet f (p: P) = if p.y > 1.0 && p.y < 2.0 then p.x / p.y else 0.0\n",
+          "notANumber" },
+        { "let f (total: f64) (n: i64): f64\n    requires n > 0\n  = total / f64 n\n", "notANumber" },
+        { "let f (total: f64) (n: i64): f64\n    requires n >= 0\n  = total / f64 n\n", "notANumber!" },
+        { "let f (xs: list<f64>) = sum xs\n", "overflow, notANumber!" },
+        { "let f (xs: list<u8>) = sum (map i64 xs)\n", "overflow!, notANumber" },
     }));
     CAPTURE(source);
     CHECK(verdictsOn(source) == verdicts);
