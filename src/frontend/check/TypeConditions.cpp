@@ -938,7 +938,10 @@ namespace
             auto arguments = std::vector<syntax::ExprPtr> {};
             for (auto const& argument: call->arguments)
                 arguments.push_back(copyOf(*argument));
-            if (callee == nullptr || std::ranges::contains(arguments, nullptr))
+            auto const isMissing = [](syntax::ExprPtr const& argument) {
+                return argument == nullptr;
+            };
+            if (callee == nullptr || std::ranges::any_of(arguments, isMissing))
                 return nullptr;
             return make<syntax::Expr>(
                 expr.range, syntax::Call { .callee = std::move(callee), .arguments = std::move(arguments) });
