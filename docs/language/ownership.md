@@ -142,6 +142,9 @@ No index can go wrong, so a program with buffers needs no proof about them.
 
 ## Not Available Yet
 
+- Lending a variable at the top level of a module for a change, or giving it another value if that has one owner. A file
+  that uses the module could change it at the same time. Let the user of the module have the value.
+- A condition (`when`) on an arm that takes a value out of a new one. Test it in the arm, with `if`.
 - Giving a value with one owner on from a `finally`, or from the condition of an arm.
 - Handing over, at the prompt, a value that an earlier line has made. Do both in one function.
 - Properties that use a value with one owner, and types with parameters and `closed by`.

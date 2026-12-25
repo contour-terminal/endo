@@ -9,6 +9,7 @@
 #include <variant>
 
 #include <frontend/SourcePosition.hpp>
+#include <frontend/check/OwnTypes.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
 #include <frontend/syntax/LostNames.hpp>
@@ -25,7 +26,10 @@ namespace
     class CapturedVariables: public RuleWalk
     {
       public:
-        CapturedVariables(ResolvedFile const& file, Reports& reports): _file { file }, _reports { reports } {}
+        CapturedVariables(RuleInput const& input, Reports& reports):
+            _file { input.file.resolved }, _input { input }, _ownTypes { input }, _reports { reports }
+        {
+        }
 
         void found(syntax::Stmt const& /*statement*/, syntax::Let const& let)
         {
@@ -73,8 +77,9 @@ namespace
                 _reports.error(
                     expr.range,
                     std::format("a function inside of its block cannot use the variable '{}'", name.name),
-                    variable->second.isLent ? "change it in a 'for' loop, or give it to a function with 'mut'"
-                                            : "use a 'ref'");
+                    (variable->second.isLent || isOwned(variable->second.name))
+                        ? "change it in a 'for' loop, or give it to a function with 'mut'"
+                        : "use a 'ref'");
             // One `ref` solves all uses.
             _variables.erase(variable);
         }
@@ -100,6 +105,13 @@ namespace
             bool isLent = false;          ///< Whether it is a parameter with `mut`, which is no `ref`.
         };
 
+        /// @return Whether a name has a value with one owner, which no `ref` can hold.
+        [[nodiscard]] bool isOwned(syntax::NodeId name) const
+        {
+            auto const type = _input.file.typeOf.find(name);
+            return type != _input.file.typeOf.end() && _ownTypes(_input.file.types[type->second]);
+        }
+
         [[nodiscard]] LocalRef const* localOf(syntax::NodeId node) const
         {
             auto const target = _file.targets.find(node);
@@ -115,6 +127,8 @@ namespace
         }
 
         ResolvedFile const& _file;
+        RuleInput const& _input;
+        OwnTypes _ownTypes;
         Reports& _reports;
         std::unordered_map<typedtree::LocalId, Variable> _variables; ///< Those defined so far.
         /// The last condition of an element so far. For the program it is no function.
@@ -124,7 +138,7 @@ namespace
 
 void checkCapturedVariables(RuleInput const& input, Reports& reports)
 {
-    auto rule = CapturedVariables { input.file.resolved, reports };
+    auto rule = CapturedVariables { input, reports };
     rule.visitAll(input.file.resolved.file);
 }
 

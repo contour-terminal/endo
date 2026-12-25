@@ -122,6 +122,7 @@ namespace
         LendingWalk(RuleInput const& input, Reports& reports):
             _input { input },
             _file { input.file },
+            _ownTypes { input },
             _owned { input.file, input.imported, OwnTypes { input }, HeldTypes::Content::AlsoLater },
             _open { input.file,
                     input.imported,
@@ -217,6 +218,12 @@ namespace
         {
             auto const type = _file.typeOf.find(node);
             return type != _file.typeOf.end() && _owned.holds(type->second);
+        }
+
+        /// @return Whether a value can have one owner, as far as the function around it knows.
+        [[nodiscard]] bool canBeOwned(syntax::NodeId node)
+        {
+            return isOwned(node) || (_takesOpen && isOpen(node));
         }
 
         /// @return Whether a place has one owner: by its type, or since a function takes it that does not
@@ -409,7 +416,7 @@ namespace
                 checkMember(expr, member->second);
                 return;
             }
-            if (!isOwned(expr.id))
+            if (!canBeOwned(expr.id))
                 return;
             auto const isPart = std::holds_alternative<syntax::Field>(expr.node)
                                 || std::holds_alternative<syntax::Index>(expr.node);
@@ -504,7 +511,8 @@ namespace
                         if (!name)
                             return;
                         auto holder = like;
-                        holder.canBeTaken = _takesOpen && like.holding == Holding::Owns && isOpen(pattern.id);
+                        holder.canBeTaken =
+                            _takesOpen && like.holding != Holding::Looks && isOpen(pattern.id);
                         holder.isOwned =
                             isOwned(pattern.id) || holder.canBeTaken || (like.isTaken && isOpen(pattern.id));
                         // A name for a part has the region of the whole.
@@ -854,6 +862,15 @@ namespace
             _paths = after;
         }
 
+        /// @return Whether a function takes or changes a value whose type is a variable, so that it can have
+        /// one owner. What a type with one owner holds, such as the elements of a buffer, has none.
+        [[nodiscard]] bool canGetOwned(syntax::Parameter const& parameter)
+        {
+            auto const type = _file.typeOf.find(parameter.pattern->id);
+            return parameter.passing != Passing::Look && type != _file.typeOf.end()
+                   && isOpen(parameter.pattern->id) && !_ownTypes(_file.types[type->second]);
+        }
+
         /// @return How a parameter has its value.
         [[nodiscard]] static Holding holdingOf(Passing passing)
         {
@@ -881,7 +898,7 @@ namespace
             auto const aliased = std::exchange(_aliased, {});
             auto const takesOpen = _takesOpen;
             for (auto const& each: parameters)
-                _takesOpen = _takesOpen || (each.passing == Passing::Take && isOpen(each.pattern->id));
+                _takesOpen = _takesOpen || canGetOwned(each);
             for (auto const& each: parameters)
             {
                 auto const isClosing = each.passing == Passing::Take && _depth == _closingDepth;
@@ -928,10 +945,15 @@ namespace
 
         [[nodiscard]] std::optional<Application> applicationOf(syntax::Expr const& whole) const
         {
+            // A call in parentheses is made by itself, before its result gets more arguments.
+            auto const partOf = [&](syntax::Expr const& function) {
+                return std::holds_alternative<syntax::Paren>(function.node) ? std::nullopt
+                                                                            : applicationOf(function);
+            };
             auto const& expr = withoutParens(whole);
             if (auto const* const call = std::get_if<syntax::Call>(&expr.node))
             {
-                auto inner = applicationOf(*call->callee);
+                auto inner = partOf(*call->callee);
                 auto result =
                     inner ? *std::move(inner)
                           : Application { .callee = call->callee.get(), .arguments = {}, .order = {} };
@@ -945,7 +967,7 @@ namespace
             auto const* const binary = std::get_if<syntax::Binary>(&expr.node);
             if (binary == nullptr || binary->op != syntax::BinaryOp::Pipe)
                 return std::nullopt;
-            auto inner = applicationOf(*binary->right);
+            auto inner = partOf(*binary->right);
             auto result = inner ? *std::move(inner)
                                 : Application { .callee = binary->right.get(), .arguments = {}, .order = {} };
             // What stands in front of a `|>` is computed first.
@@ -1173,6 +1195,14 @@ namespace
         /// @param argument The argument that the change is for; null for an assignment.
         void checkChange(LentPlace const& place, SourceRange const& range, syntax::Expr const* argument)
         {
+            // Another file can call a function of this one while the call runs, and nothing says that it
+            // changes this.
+            if (argument != nullptr && _file.resolved.kind == typedtree::FileKind::Module
+                && std::holds_alternative<typedtree::BindingId>(place.name))
+                error(range,
+                      std::format("'{}' is at the top level of a module, so it cannot be lent for a change",
+                                  textOf(place)),
+                      "let who uses the module have the value, and take it as a parameter with 'mut'");
             if (std::ranges::any_of(_aliased, [&](LentPlace const& each) { return each.overlaps(place); }))
                 error(range,
                       std::format("'{}' cannot be changed while a pattern has names for it", textOf(place)),
@@ -1218,7 +1248,7 @@ namespace
                           "only a 'let mut', a parameter with 'mut', and their fields with 'mut' can");
                 through(expr, Want::Look);
                 // A part of something with a name: then all of that is in use.
-                if (auto const whole = placeOf(rootOf(expr)); whole && isOwned(expr.id))
+                if (auto const whole = placeOf(rootOf(expr)); whole && canBeOwned(expr.id))
                     report(_paths.lend(whole->place, LentFor::Looking, expr.range), expr);
                 return;
             }
@@ -1251,6 +1281,13 @@ namespace
             }
             lookAtIndices(*place);
             checkChange(place->place, node.left->range, nullptr);
+            if (_file.resolved.kind == typedtree::FileKind::Module && isOwned(node.left->id)
+                && std::holds_alternative<typedtree::BindingId>(place->place.name))
+                error(
+                    node.left->range,
+                    std::format("'{}' has one owner and is at the top level of a module, so it cannot change",
+                                textOf(place->place)),
+                    "let who uses the module have the value, and take it as a parameter with 'mut'");
             report(_paths.put(place->place), *node.left);
             noteUse(*place, LentFor::Changing);
             if (place->holder != nullptr && place->holder->pattern && place->place.parts.empty())
@@ -1634,6 +1671,14 @@ namespace
             return target != _file.resolved.targets.end() && _file.ownedKinds.isFinishing(target->second);
         }
 
+        /// Forgets what a function further up used, whose name had the same number.
+        void forgetCapturesOf(syntax::Let const& let)
+        {
+            for (auto const& binding: let.bindings)
+                if (auto const name = nameOf(binding.target->id))
+                    _captured.erase(*name);
+        }
+
         /// Finds out what functions that call each other use, before that is asked for. Each counts as using
         /// what any of them does.
         void findCapturesOf(syntax::Let const& let)
@@ -1692,7 +1737,20 @@ namespace
                               parts->second.definition);
         }
 
-        /// @return Whether the first thing that a function does is to take its parameter apart.
+        /// @return Whether a statement has a `?`, which can leave the function.
+        [[nodiscard]] static bool canLeave(syntax::Stmt const& statement)
+        {
+            auto isFound = false;
+            auto const look = [&](this auto const& self, auto const& part) -> void {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(part)>, syntax::Unary>)
+                    isFound = isFound || part.op == syntax::UnaryOp::Propagate;
+                syntax::forEachChild(part, [&](auto const& child) { std::visit<void>(self, child.node); });
+            };
+            std::visit<void>(look, statement.node);
+            return isFound;
+        }
+
+        /// @return Whether a function takes its parameter apart before it does anything that could lose it.
         [[nodiscard]] bool beginsWithTakingApart(syntax::Expr const& body,
                                                  syntax::Pattern const& parameter) const
         {
@@ -1713,7 +1771,14 @@ namespace
             if (auto const* const match = std::get_if<syntax::Match>(&expr.node))
                 return isIt(*match->subject);
             if (auto const* const block = std::get_if<syntax::Block>(&expr.node))
-                return !block->statements.empty() && takesApart(*block->statements.front());
+            {
+                // Before that, it can say something, but not leave.
+                auto const first = std::ranges::find_if(block->statements, [&](syntax::StmtPtr const& each) {
+                    return takesApart(*each) || !std::holds_alternative<syntax::ExprStmt>(each->node)
+                           || canLeave(*each);
+                });
+                return first != block->statements.end() && takesApart(**first);
+            }
             auto const* const letIn = std::get_if<syntax::LetIn>(&expr.node);
             return letIn != nullptr && takesApart(*letIn->definition);
         }
@@ -1727,8 +1792,6 @@ namespace
                     // A function further up can have used the same number for something else.
                     _holders.erase(*name);
                     _texts.erase(*name);
-                    if (!_isFinding)
-                        _captured.erase(*name);
                     if (auto const* const local = std::get_if<typedtree::LocalId>(&*name))
                         _functions.insert_or_assign(*local, binding.target->id);
                 }
@@ -1792,6 +1855,7 @@ namespace
             std::visit(core::Overloaded {
                            [&](syntax::ExprStmt const& node) { through(*node.expr, want); },
                            [&](syntax::Let const& node) {
+                               forgetCapturesOf(node);
                                if (node.recursion == syntax::Recursion::Recursive)
                                    findCapturesOf(node);
                                for (auto const& binding: node.bindings)
@@ -1832,6 +1896,7 @@ namespace
 
         RuleInput const& _input;
         TypedFile const& _file;
+        OwnTypes _ownTypes; ///< The types with `own type`.
         HeldTypes _owned;   ///< Finds values of an `own type`.
         HeldTypes _open;    ///< Finds values whose type is a variable.
         HeldTypes _code;    ///< Finds values that can hold a function, seen or not.

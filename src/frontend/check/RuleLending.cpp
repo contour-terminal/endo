@@ -74,6 +74,14 @@ namespace
 
         void found(syntax::Stmt const& /*whole*/, syntax::TypeDecl const& node)
         {
+            if (node.closing && (!node.owned || node.collected))
+                _reports.error(node.closing->range,
+                               "only a value with one owner can be closed at the end of its name",
+                               std::format("write: own type {} closed by …", node.name.name));
+            if (node.closing && !node.parameters.empty())
+                _reports.error(node.closing->range,
+                               "a type with parameters cannot be closed by a function yet",
+                               "declare a type for each kind of content");
             auto const* const record = std::get_if<syntax::RecordDecl>(&node.definition);
             if (record == nullptr || node.owned)
                 return;
@@ -174,14 +182,6 @@ namespace
       private:
         void checkType(syntax::TypeDecl const& type, std::string const& name)
         {
-            if (type.closing && (!type.owned || type.collected))
-                _reports.error(type.closing->range,
-                               "only a value with one owner can be closed at the end of its name",
-                               std::format("write: own type {} closed by …", type.name.name));
-            if (type.closing && !type.parameters.empty())
-                _reports.error(type.closing->range,
-                               "a type with parameters cannot be closed by a function yet",
-                               "declare a type for each kind of content");
             auto const parts = _file.declared.find(name);
             if (parts == _file.declared.end())
                 return;

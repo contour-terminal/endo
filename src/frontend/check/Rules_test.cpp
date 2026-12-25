@@ -65,6 +65,10 @@ constexpr auto Samples = std::to_array<Sample>({
                  "write 'gc type Node', or refer to others by a number or a name",
       .right = "gc type Node = { name: str; next: ref<option<Node>> }" },
     // Whatever holds a value with one owner has one owner, too.
+    { .wrong = "module J =\n    let close (j: J): unit = ()\ntype J closed by J.close = { n: i64 }",
+      .message =
+          "only a value with one owner can be closed at the end of its name -> write: own type J closed by …",
+      .right = "module J =\n    let close (j: own J): unit = ()\nown type J closed by J.close = { n: i64 }" },
     { .wrong = "own type T = { n: i64 }\ntype P = { t: T }",
       .message = "'t' of 'P' has one owner, so a 'P' has one, too -> write 'own type P'",
       .right = "own type T = { n: i64 }\nown type P = { t: T }" },
