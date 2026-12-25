@@ -5,10 +5,12 @@
 
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <platform/Process.hpp>
@@ -52,17 +54,18 @@ class Processes
     /// What the functions work with. All of it must outlive the object.
     struct Dependencies
     {
-        Environment const& environment;            ///< Finds programs.
-        core::platform::FileSystem const& files;   ///< Where they are.
-        platform::ProcessManager& manager;         ///< Starts programs.
-        platform::ProcessProvider const& provider; ///< Knows what runs.
-        ProcessControl& control;                   ///< Sends signals.
-        Pauser& pauser;                            ///< Waits for a Ctrl-C that is on its way.
-        StandardStreams streams = {};              ///< What programs read and write.
+        Environment const& environment;             ///< Finds programs.
+        core::platform::FileSystem const& files;    ///< Where they are.
+        platform::ProcessManager& manager;          ///< Starts programs.
+        platform::ProcessProvider const& provider;  ///< Knows what runs.
+        ProcessControl& control;                    ///< Sends signals.
+        Pauser& pauser;                             ///< Waits for a Ctrl-C that is on its way.
+        std::filesystem::path endoProgram = "endo"; ///< Runs WebAssembly files.
+        StandardStreams streams = {};               ///< What programs read and write.
     };
 
     /// @param dependencies What the functions work with.
-    explicit Processes(Dependencies const& dependencies) noexcept: _dependencies { dependencies } {}
+    explicit Processes(Dependencies dependencies) noexcept: _dependencies { std::move(dependencies) } {}
 
     /// Runs a program and waits for it. It shares standard input, output and error with endo.
     ///

@@ -40,6 +40,7 @@
 #include <platform/PosixCompat.hpp>
 #include <platform/ProcessEnding.hpp>
 #include <platform/Streams.hpp>
+#include <platform/WasmProgram.hpp>
 
 namespace endo::commands
 {
@@ -280,7 +281,7 @@ namespace
 
     /// Finds what runs a stage, and completes its arguments.
     std::expected<void, CommandError> findRunner(Stage const& stage,
-                                                 Placement placement,
+                                                 Pipeline const& pipeline,
                                                  PreparedStage& prepared,
                                                  core::Environment const& environment,
                                                  Services const& services)
@@ -318,7 +319,7 @@ namespace
         {
             if (auto refused = whyNotRunBy(*prepared.command, prepared.arguments))
                 return std::unexpected(CommandError { .code = WrongUsage, .message = std::move(*refused) });
-            if (prepared.command->changesProcess && placement == Placement::Background)
+            if (prepared.command->changesProcess && pipeline.placement == Placement::Background)
                 return std::unexpected(
                     CommandError { .code = NotStarted,
                                    .message = std::format("'{}' cannot run in the background", stage.name) });
@@ -341,6 +342,13 @@ namespace
         if (auto const text = core::pathToUtf8(prepared.program); platform::isEndoScript(text))
         {
             prepared.arguments.insert(prepared.arguments.begin(), CommandWord { .text = text });
+            prepared.program = services.endoProgram;
+        }
+        else if (platform::isWebAssembly(services.files, prepared.program))
+        {
+            prepared.arguments.insert_range(
+                prepared.arguments.begin(),
+                writtenWords(platform::wasmRunnerArguments(prepared.program, pipeline.variables)));
             prepared.program = services.endoProgram;
         }
         return {};
@@ -547,8 +555,8 @@ namespace
         auto const environment = platform::OverlayEnvironment { services.environment, pipeline.variables };
         auto refusal = std::optional<CommandError> {};
         for (auto const index: std::views::iota(std::size_t { 0 }, plan.stages.size()))
-            if (auto found = findRunner(
-                    pipeline.stages[index], pipeline.placement, plan.stages[index], environment, services);
+            if (auto found =
+                    findRunner(pipeline.stages[index], pipeline, plan.stages[index], environment, services);
                 !found)
                 refusal = std::move(found.error());
         if (refusal)
@@ -739,6 +747,7 @@ namespace
                          .environment = services.environment,
                          .variables = pipeline.variables,
                          .processes = services.processes,
+                         .endoProgram = services.endoProgram,
                          .processList = services.processList,
                          .system = services.system,
                          .highlighters = services.highlighters,

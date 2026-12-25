@@ -45,11 +45,11 @@ class System
     /// What differs between those who run programs. What is referred to must outlive the system.
     struct Surroundings
     {
-        core::platform::ProcessEnvironment& variables;                  ///< The environment variables.
-        core::platform::WorkingDirectory& directory;                    ///< The working directory.
-        commands::TerminalProperties terminal;                          ///< The terminal.
-        commands::StandardHandles standard;                             ///< What commands read and write.
-        std::filesystem::path endoProgram;                              ///< Runs `.endo` files.
+        core::platform::ProcessEnvironment& variables; ///< The environment variables.
+        core::platform::WorkingDirectory& directory;   ///< The working directory.
+        commands::TerminalProperties terminal;         ///< The terminal.
+        commands::StandardHandles standard;            ///< What commands read and write.
+        std::filesystem::path endoProgram;             ///< Runs `.endo` and WebAssembly files.
         runtime::natives::Colors colors = runtime::natives::Colors::No; ///< Whether to print with colors.
         platform::ProcessManager& processes = nativeProcesses();        ///< Starts programs.
         /// In which process group it starts them.

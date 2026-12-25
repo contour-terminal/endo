@@ -60,6 +60,13 @@ POSIX behavior.
 
 ---
 
+## WebAssembly Programs
+
+On Linux and macOS, a [WebAssembly file](webassembly-programs.md) needs the permission to be executed. Windows has none,
+so there every such file is a command. Its name is always written with the ending: `tool.wasm`, not `tool`.
+
+---
+
 ## Shell Suspension (Ctrl+Z)
 
 ### POSIX

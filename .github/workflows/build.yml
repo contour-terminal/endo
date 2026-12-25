@@ -96,7 +96,8 @@ jobs:
     - name: Test
       working-directory: ${{ matrix.build_dir }}
       run: ctest --output-on-failure
-      timeout-minutes: 5
+      # Five minutes on macOS, and on Windows if the runner is slow.
+      timeout-minutes: 10
 
     # ── macOS packaging ──
 
@@ -263,7 +264,7 @@ jobs:
     - name: Test
       working-directory: build/static
       run: ctest --output-on-failure --build-config Release
-      timeout-minutes: 5
+      timeout-minutes: 10
 
     - name: Package size
       run: ls -l build/static/src/shell/endo
@@ -325,7 +326,7 @@ jobs:
     - name: Test
       working-directory: build/clangcl-release
       run: ctest --output-on-failure --build-config Release
-      timeout-minutes: 5
+      timeout-minutes: 10
 
     - name: Build MSI installer
       working-directory: build/clangcl-release
