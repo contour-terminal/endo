@@ -41,6 +41,7 @@ Lowerer::Parameters Lowerer::bindParameters(std::span<syntax::Parameter const> p
         auto const local = name == nullptr ? newLocal(type) : bindName(target);
         result.params.push_back(
             { .local = local, .name = name == nullptr ? std::string {} : name->name, .type = type });
+        addValues(parameter, local);
         // Nothing has to be taken out of `_`, `()` and the like.
         if (name != nullptr || !hasNames(target))
             continue;
@@ -233,9 +234,11 @@ ExprId Lowerer::lambda(FunctionParts const& function, TypeId type, SourceRange r
 {
     return lambda(type, range, [&] {
         leaveOut(clausesOf(function));
+        auto const outside = _body.values;
         auto bound = bindParameters(function.parameters);
         auto const exit = Exit { .target = {}, .type = resultOf(type, bound.params.size()) };
         auto const lowered = within(exit, [&] { return functionBody(bound, function, exit.type); });
+        _body.values = outside;
         return std::pair { std::move(bound.params), lowered };
     });
 }
@@ -244,19 +247,36 @@ ExprId Lowerer::lambda(FunctionParts const& function, TypeId type, SourceRange r
 
 std::optional<typedtree::Target> Lowerer::conditionOf(std::string const& module, std::string_view type)
 {
+    // One that depends on values is checked where the type is written with them.
+    auto const function = conditionFunction(module, type);
+    return function && function->arity == 1 ? std::optional { function->target } : std::nullopt;
+}
+
+std::optional<Lowerer::ConditionFunction> Lowerer::conditionFunction(std::string const& module,
+                                                                     std::string_view type)
+{
     auto const name = typedtree::conditionName(type);
     if (module.empty() || module == _declarations.ownModule())
     {
         auto const& bindings = _file.resolved.bindings;
-        auto const own = std::ranges::find(bindings, name, &ResolvedBinding::name);
-        if (own == bindings.end())
+        if (!_conditionBindings)
+        {
+            _conditionBindings.emplace();
+            for (auto const& [index, binding]: std::views::enumerate(bindings))
+                if (typedtree::isConditionName(binding.name))
+                    _conditionBindings->emplace(binding.name,
+                                                typedtree::BindingId { static_cast<uint32_t>(index) });
+        }
+        auto const own = _conditionBindings->find(name);
+        if (own == _conditionBindings->end())
             return std::nullopt;
-        auto const binding = typedtree::BindingId { static_cast<uint32_t>(own - bindings.begin()) };
+        auto const binding = own->second;
         // What stands in front of the type can be called by the condition, with a value that does not fulfil
         // it. So it must not count on it, and a condition that makes a value of its own type would never end.
         if (binding >= _tree.nextBindingId())
             return std::nullopt;
-        return TopLevelRef { binding };
+        return ConditionFunction { .target = TopLevelRef { binding },
+                                   .arity = bindings.at(std::to_underlying(binding)).arity };
     }
     auto const* const home = _declarations.findModule(module);
     if (home == nullptr || !home->values.contains(name))
@@ -264,7 +284,148 @@ std::optional<typedtree::Target> Lowerer::conditionOf(std::string const& module,
     auto target = ImportRef { .module = module, .name = name };
     if (_uses.import(target) == nullptr)
         return std::nullopt;
-    return target;
+    return ConditionFunction { .target = target, .arity = home->values.find(name)->second.arity };
+}
+
+ExprId Lowerer::holdsFor(ConditionFunction const& condition, std::vector<ExprId> values, SourceRange range)
+{
+    return add(typedtree::CallDirectExpr { .target = condition.target,
+                                           .typeArguments = {},
+                                           .position = Position::Inner },
+               primitive(typedtree::Primitive::Bool),
+               range,
+               std::move(values));
+}
+
+ExprId Lowerer::checkedCall(ConditionFunction const& needs,
+                            std::vector<ExprId> arguments,
+                            TypeId type,
+                            SourceRange range,
+                            Position position)
+{
+    auto statements = std::vector<ExprId> {};
+    auto values = std::vector<ExprId> {};
+    for (auto& argument: arguments | std::views::drop(1) | std::views::take(needs.arity))
+    {
+        auto const local = newLocal(_tree.expr(argument).type);
+        statements.push_back(add(typedtree::LetExpr { .local = local, .name = {} },
+                                 _unit,
+                                 _tree.expr(argument).range,
+                                 { argument }));
+        argument = localAt(local, range);
+        values.push_back(localAt(local, range));
+    }
+    statements.push_back(
+        checkThat(holdsFor(needs, std::move(values), range), typedtree::MarkKind::Where, range));
+    statements.push_back(add(typedtree::CallIndirectExpr { position }, type, range, std::move(arguments)));
+    return add(typedtree::BlockExpr {}, type, range, std::move(statements));
+}
+
+void Lowerer::relyOnCallee(typedtree::Target const& callee, std::span<ExprId> arguments)
+{
+    if (std::holds_alternative<typedtree::BuiltinRef>(callee))
+        return;
+    auto const* const import = std::get_if<ImportRef>(&callee);
+    auto const* const own = std::get_if<TopLevelRef>(&callee);
+    if (import == nullptr && own == nullptr)
+        return;
+    for (auto const& [index, argument]: std::views::enumerate(arguments))
+    {
+        if (typeAs<typedtree::FunctionType>(_tree.expr(argument).type) == nullptr)
+            continue;
+        auto const& name =
+            own == nullptr ? import->name : _file.resolved.bindings.at(std::to_underlying(own->binding)).name;
+        auto const condition =
+            conditionFunction(import == nullptr ? std::string {} : import->module,
+                              typedtree::conditionOfParameter(name, static_cast<std::size_t>(index)));
+        if (condition)
+            argument = relyingOn(*condition, argument);
+    }
+}
+
+std::optional<typedtree::ExprKind> Lowerer::directCallOf(typedtree::ExprKind const& function,
+                                                         uint32_t arguments) const
+{
+    auto const call = [&](typedtree::Target const& target, std::vector<TypeId> const& types) {
+        return typedtree::ExprKind { typedtree::CallDirectExpr {
+            .target = target, .typeArguments = types, .position = Position::Tail } };
+    };
+    if (auto const* const own = std::get_if<typedtree::TopLevelExpr>(&function))
+        if (_topLevel.at(std::to_underlying(own->target.binding)).arity == arguments)
+            return call(own->target, own->typeArguments);
+    if (auto const* const import = std::get_if<typedtree::ImportExpr>(&function))
+        if (_declarations.findModule(import->target.module)->values.at(import->target.name).arity
+            == arguments)
+            return call(import->target, import->typeArguments);
+    return std::nullopt;
+}
+
+ExprId Lowerer::relyingOn(ConditionFunction const& condition, ExprId argument)
+{
+    auto const type = _tree.expr(argument).type;
+    auto const range = _tree.expr(argument).range;
+    auto const kind = _tree.expr(argument).kind;
+    // Nobody knows the conditions of what comes out of an expression.
+    auto const direct = directCallOf(kind, condition.arity);
+    if (!direct && !std::holds_alternative<typedtree::LambdaExpr>(kind))
+        return argument;
+    return lambda(type, range, [&] {
+        noteUses(argument);
+        auto params = std::vector<typedtree::Param> {};
+        auto values = std::vector<ExprId> {};
+        auto rest = type;
+        for ([[maybe_unused]] auto const number: std::views::iota(uint32_t { 0 }, condition.arity))
+        {
+            auto const* const function = typeAs<typedtree::FunctionType>(rest);
+            auto const parameter = function == nullptr ? _unit : function->parameter;
+            rest = resultOf(rest, 1);
+            params.push_back({ .local = newLocal(parameter), .name = {}, .type = parameter });
+            values.push_back(localAt(params.back().local, range));
+        }
+        auto statements = std::vector { checkThat(
+            holdsFor(condition, std::move(values), range), typedtree::MarkKind::Known, range) };
+        auto call = std::vector<ExprId> {};
+        if (!direct)
+        {
+            // With a name, the prover asks at the call whether its own conditions hold.
+            auto const name = newLocal(type);
+            statements.push_back(
+                add(typedtree::LetExpr { .local = name, .name = {} }, _unit, range, { argument }));
+            call.push_back(localAt(name, range));
+        }
+        for (auto const& param: params)
+            call.push_back(localAt(param.local, range));
+        statements.push_back(
+            add(direct ? *direct : typedtree::ExprKind { typedtree::CallIndirectExpr { Position::Tail } },
+                rest,
+                range,
+                std::move(call)));
+        auto const result = add(typedtree::BlockExpr {}, rest, range, std::move(statements));
+        return std::pair { std::move(params), result };
+    });
+}
+
+void Lowerer::addValues(syntax::Parameter const& parameter, LocalId local)
+{
+    auto const* const own = std::get_if<syntax::NamePattern>(&parameter.pattern->node);
+    if (own != nullptr && own->name.starts_with("'"))
+    {
+        _body.values.insert_or_assign(own->name.substr(1),
+                                      ValueSource { .local = local, .equation = {}, .type = {} });
+        return;
+    }
+    auto const* const type = parameter.type ? std::get_if<syntax::NamedType>(&parameter.type->node) : nullptr;
+    auto const* const target = type == nullptr ? nullptr : targetOf(parameter.type->id);
+    auto const* const name = target == nullptr ? nullptr : std::get_if<TypeRef>(target);
+    if (name == nullptr || type->condition != syntax::ValueCondition::Taken)
+        return;
+    for (auto const& [index, argument]: std::views::enumerate(type->arguments))
+        if (auto const* const tick = std::get_if<syntax::TickType>(&argument->node))
+            if (auto const equation =
+                    conditionFunction(name->module, std::format("{}.'{}", name->name, index)))
+                _body.values.try_emplace(
+                    tick->name,
+                    ValueSource { .local = local, .equation = equation->target, .type = parameter.type->id });
 }
 
 ExprId Lowerer::fulfils(ExprId value,
@@ -415,7 +576,11 @@ ExprId Lowerer::behindKnown(syntax::Pattern const& pattern, ExprId value)
 
 ExprId Lowerer::withKnown(ExprId value, syntax::NodeId node)
 {
-    auto const condition = conditionAt(node);
+    return knownValue(value, conditionAt(node));
+}
+
+ExprId Lowerer::knownValue(ExprId value, std::optional<typedtree::Target> const& condition)
+{
     if (!condition)
         return value;
     auto const type = _tree.expr(value).type;

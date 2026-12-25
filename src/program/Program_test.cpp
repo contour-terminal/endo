@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <expected>
 #include <format>
 #include <functional>
@@ -65,6 +66,12 @@ class TestHost final: public runtime::Host
     files.addFile("/w/Tools/Text.endo", "import Names\nlet hello (): str = Names.name + \"!\"\n");
     files.addFile("/w/Tools/Names.endo", "let name: str = \"Ada\"\n");
     files.addFile("/w/Bad.endo", "let one: str = 1\n");
+    files.addFile("/w/Sizes.endo",
+                  "type Below<'n: i64> = i64 where self >= 0 && self < 'n\n"
+                  "type Vec<'a, 'n: i64> = list<'a> where length self == 'n\n"
+                  "let nth (xs: Vec<'a, 'n>) (i: Below<'n>): 'a = xs[i]\n"
+                  "let give (f: (i: i64 where i > 0) -> i64) (n: i64): i64 = f n\n"
+                  "let safe (o: option<(i64 where self > 0)>): bool = true\n");
     return files;
 }
 
@@ -367,6 +374,31 @@ TEST_CASE("Program.mistakes_in_modules_name_their_file")
     CHECK(kindOf("import Missing\nprintln Missing.one") == program::RejectionKind::Mistake);
 }
 
+TEST_CASE("Program.conditions_of_other_files")
+{
+    auto const samples = std::to_array<std::pair<std::string, std::string>>({
+        { "let f (b: Sizes.Below<3>): i64 = i64 b\nprintln (f (Sizes.Below 2))", "2\nexit 0" },
+        { "let f (b: Sizes.Below<3>): i64 = i64 b\nprintln (f (Sizes.Below 3))", "'requires' does not hold" },
+        { "open Sizes\nlet f (b: Below<3>): i64 = i64 b\nprintln (f (Below 3))", "'requires' does not hold" },
+        { "let f (b: list<Sizes.Below<3>>): i64 = 1\nprintln (f [Sizes.Below 3])",
+          "'requires' does not hold" },
+        { R"(println (Sizes.nth (Sizes.Vec ["a"; "b"]) (Sizes.Below 1)))", "b\nexit 0" },
+        { R"(println (Sizes.nth (Sizes.Vec ["a"; "b"]) (Sizes.Below 2)))", "'requires' does not hold" },
+        { "let f (xs: Sizes.Vec<i64, 'n>) (ys: Sizes.Vec<i64, 'n>): i64 = 1\n"
+          "println (f (Sizes.Vec [1]) (Sizes.Vec [1; 2]))",
+          "'requires' does not hold" },
+        { "println (Sizes.give (fun n -> n) 1)", "1\nexit 0" },
+        { "println (Sizes.give (fun n -> n) 0)", "the condition of the type does not hold" },
+        { "println (Sizes.safe (Some 0))", "'requires' does not hold" },
+    });
+    for (auto const& [line, expected]: samples)
+    {
+        auto const outcome = outcomeOf("import Sizes\n" + line);
+        CAPTURE(line, outcome);
+        CHECK(outcome.contains(expected));
+    }
+}
+
 TEST_CASE("Program.modules_run")
 {
     CHECK(outcomeOf("import Good\nprintln (Good.twice 1)") == "1\nexit 0");
@@ -494,6 +526,6 @@ TEST_CASE("Program.what_is_not_supported_is_no_mistake")
     CHECK(outcomeOf("type Port<'n: i64> = i64 where self > 'n\nlet p: option<Port<5>> = tryPort 1")
               .starts_with("rejected 1\n/w/t.endo:2:"));
     // Those that only the code generator refuses.
-    CHECK(kindOf("let x: option<(i64 where self > 0)> = Some 5\nprintln x")
+    CHECK(kindOf("let f (x: seq<(i64 where self > 0)>) = x\nprintln 1")
           == program::RejectionKind::NotSupported);
 }

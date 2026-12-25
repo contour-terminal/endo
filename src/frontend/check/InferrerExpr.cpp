@@ -307,6 +307,30 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::ValueParameter const& nod
     giveUp(expr, expected);
 }
 
+void Inferrer::visit(syntax::Expr const& expr, syntax::ValueFulfils const& node, TermId expected)
+{
+    check(*node.value, _unifier.variable(_level));
+    auto const* const target = targetOf(node.type);
+    auto const* const name = target == nullptr ? nullptr : std::get_if<TypeRef>(target);
+    auto const* const parameters =
+        name == nullptr ? nullptr : _declared.parametersOf({ .module = name->module, .name = name->name });
+    auto types = std::vector<TermId> {};
+    if (parameters != nullptr)
+        for (auto const& type: *parameters)
+            if (type)
+                types.push_back(_aliases.plain(*type));
+    // They are computed like in the program, and not as `bigint` like the rest of a clause.
+    auto const clauses = std::exchange(_clauses, 0);
+    // A wrong number of arguments has been reported at the type.
+    for (auto const& [index, value]: std::views::enumerate(node.values))
+        if (auto const place = static_cast<std::size_t>(index); place < types.size())
+            check(*value, types[place]);
+        else
+            check(*value, _unifier.any());
+    _clauses = clauses;
+    give(expr, expected, primitive(Primitive::Bool));
+}
+
 void Inferrer::visit(syntax::Expr const& expr, syntax::Placeholder const& /*node*/, TermId expected)
 {
     if (_placeholders.empty())

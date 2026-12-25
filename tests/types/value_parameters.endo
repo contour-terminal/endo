@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Types that depend on values, checked where they are written
+# expect: 7
+# expect: 22
+# expect: b
+# expect: 2 of 3
+# mode: check
+
+uses console
+
+type Below<'n: i64> = i64 where self >= 0 && self < 'n
+type Vec<'a, 'n: i64> = list<'a> where length self == 'n
+type Row<'n: i64> = { at: i64 where self >= 0 && self < 'n; name: str }
+
+let pick (xs: list<i64>) (at: Below<(length xs)>): i64 = xs[at]
+
+/// Both lists have the same length, so an index of one is one of the other.
+let sumAt (xs: Vec<i64, 'n>) (ys: Vec<i64, 'n>) (i: Below<'n>): i64
+    requires xs[i] >= 0 && xs[i] < 1000 && ys[i] >= 0 && ys[i] < 1000
+  = xs[i] + ys[i]
+
+let nth (xs: Vec<'a, 'n>) (i: Below<'n>): 'a = xs[i]
+
+let show (row: Row<3>): str = $"{row.at} of 3"
+
+println (pick [5; 6; 7] (Below 2))
+println (sumAt (Vec [1; 2]) (Vec [10; 20]) (Below 1))
+println (nth (Vec ["a"; "b"]) (Below 1))
+println (show { at = 2; name = "x" })

@@ -586,7 +586,7 @@ void EffectWalk::visitFunction(syntax::Binding const& binding, Head& head)
                     return shape;
             return std::nullopt;
         });
-        if (binding.purpose == syntax::BindingPurpose::Condition)
+        if (syntax::isOfType(binding.purpose))
         {
             visitCondition(*binding.body);
             return head.result;

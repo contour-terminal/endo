@@ -399,6 +399,8 @@ namespace
 
         void find(syntax::Expr const& /*expr*/, syntax::ValueParameter const& /*node*/) {}
 
+        void find(syntax::Expr const& /*expr*/, syntax::ValueFulfils const& /*node*/) {}
+
         /// Its words are looked at before, see findInCommand().
         void find(syntax::Expr const& /*expr*/, syntax::CommandExpr const& /*node*/) {}
 

@@ -47,8 +47,9 @@ println (gcd 48 18)
 - A condition is a `bool`. It can call functions, but these must be pure and must end.
 - `requires` and `ensures` see the parameters. `invariant` and `assert` see every name around them, also those of a
   `let mut`.
-- The `where` in the type of a `let mut` holds for each value that is assigned to it.
-- A `where` in the type of the elements of a list holds for each of them, see [below](#elements-of-a-list).
+- The `where` in the type of a `let mut` holds for each value that is assigned to it, at the prompt also by a later line.
+- A `where` in the type of the elements of a list holds for each of them, see [below](#elements-of-a-list). It can also
+  stand [inside of other types](#inside-of-other-types).
 - **Whole numbers in a condition have no limits.** `requires a + b <= 100` never overflows, whatever `a` and `b` are.
   A condition can also compare whole numbers of different types, such as an `i64` with a `u8`.
 
@@ -75,6 +76,71 @@ a parameter, result, single value or field, and the elements can be lists with s
   All of this also works for a `forall` with a `fun` that the program writes, as in `requires forall (_ > 0) xs` or
   `if forall (_ > 0) xs then`. It also knows the elements of `[1..n]`, and what `map`, `filter`, `sort`, `sortBy`,
   `reverse`, `take`, `drop` and `distinct` give. Of the value that `fold` hands on, only its type is known.
+
+## Inside of Other Types
+
+<!-- tests/docs/conditions_inside_of_types.endo -->
+```endo
+uses console
+
+let share (people: option<(i64 where self > 0)>): i64 =
+    match people with
+    | Some n -> 100 / n
+    | None -> 0
+
+println (share (Some 4))
+# => 25
+```
+
+A `where` can also stand inside of `option`, `result` and a tuple, and these inside of each other and of a list.
+
+## What a Function Gets
+
+<!-- tests/docs/conditions_of_functions.endo -->
+```endo
+uses console
+
+let onPositive (f: (i: i64 where i > 0) -> i64) (n: i64): i64 = if n > 0 then f n else 0
+
+let share (n: i64 where n != 0): i64 = 100 / n
+
+println (onPositive share 5)
+# => 20
+```
+
+The type of `f` says that `onPositive` only calls it with a number above 0. So `onPositive` has to make sure of that, and
+`share` can rely on it. A function that asks for more, such as `n > 1`, is not proven there.
+
+- This works for the parameters of a function at the top level of a file or module. The condition can use the
+  parameters of `f`, but not those of `onPositive`.
+- A `where` in the type of the result of `f` is not checked yet.
+
+## Types That Depend on Values
+
+<!-- tests/docs/types_with_values.endo -->
+```endo
+uses console
+
+type Vec<'a, 'n: i64> = list<'a> where length self == 'n
+type Index<'n: i64> = i64 where self >= 0 && self < 'n
+
+/// An index of one list is one of the other, since both have the same length.
+let both (xs: Vec<str, 'n>) (ys: Vec<str, 'n>) (i: Index<'n>): str = xs[i] + ys[i]
+
+println (both (Vec ["a"; "b"]) (Vec ["c"; "d"]) (Index 1))
+# => bd
+```
+
+`'n` stands for a number and not for a type. `Index<3>` is an `i64` from 0 to 2.
+
+- The condition is looked at where the type is written with its values: at a parameter, a result, a single value, a field, and
+  inside of a list or `option`. `Index 7` alone says nothing, since nobody knows yet what `'n` is.
+- An argument can be a number, a name, or an expression in parentheses, as in `Index<(length xs)>`.
+- **`'n` in a signature** is computed from a parameter whose type says what it is equal to, such as `length self == 'n`. If
+  there is none, `endo` says so.
+- In a record that depends on values, the conditions of the fields are looked at together with the whole one. A union
+  that does cannot have conditions in its cases.
+- There is no `tryIndex`.
 
 ## While a Program Runs
 
@@ -244,14 +310,14 @@ If neither helps, `without proof` lets the file run with its checks.
 
 - A `fun` that is passed on checks its condition each time it is called. For one with a single parameter, `--prove` knows
   what it gets from `map`, `filter`, `each`, `forall`, `exists`, `find`, `groupBy` and `sortBy`: the elements of the list,
-  as in `map (fun (x: i64 where self > 0) -> 10 / x) xs`. If any other function calls it, nothing proves its condition.
-- A `where` inside of another type than a list, as in `option<(i64 where self > 0)>`, or around a type variable, as in
-  `type Box<'a> = { value: 'a where … }`, is read, but not checked. A program with one does not run. Give the type a
-  name, as in `type Port = i64 where …`: then `option<Port>`, `(str, Port)` and `Box<Port>` work, and `--prove` knows the
-  condition of what comes out of them.
-- The same goes for the condition of a `let mut` at the top level of a module or of the prompt, and for that of the
-  elements of a list in a file that declares a type `list` of its own.
-- A type with a value parameter, as in `type Below<'n: i64> = i64 where self < 'n`, is read, but not checked either.
+  as in `map (fun (x: i64 where self > 0) -> 10 / x) xs`. For any other
+  function, [its type has to say it](#what-a-function-gets).
+- A `where` inside of any other type, as in `seq<(i64 where self > 0)>` or `Box<(i64 where self > 0)>` for a type `Box<'a>` of
+  a program, or around a type variable, as in `type Box<'a> = { value: 'a where … }`, is read, but not checked. A program
+  with one does not run. Give the type a name, as in `type Port = i64 where …`: then `Box<Port>` works, and `--prove`
+  knows the condition of what comes out of it.
+- The same goes for conditions in a file that declares a type `list`, `option` or `result`, or a case `Some`, `Ok` or
+  `Error`, of its own, and for the condition of a variable that a file of the prompt defines twice.
 - Only what stands below a type can make a value of it with `Port n` or `tryPort n`. A program that does so above the
   type does not run.
 - `requires` belongs to functions, not to a plain value.

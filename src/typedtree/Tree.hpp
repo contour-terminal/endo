@@ -113,6 +113,16 @@ enum class MarkKind : uint8_t
 ///         it, since it has a space.
 [[nodiscard]] std::string conditionName(std::string_view type);
 
+/// @param variable The name of a `let mut` of a session.
+/// @return What to give conditionName() for the condition in the type of that variable.
+[[nodiscard]] std::string conditionOfVariable(std::string_view variable);
+
+/// @param function The name of a function.
+/// @param parameter The position of a parameter that is a function itself.
+/// @return What to give conditionName() for the conditions in the type of that parameter, as in
+///         `(f: (i: i64 where i > 0) -> i64)`: they are about what is given to it.
+[[nodiscard]] std::string conditionOfParameter(std::string_view function, std::size_t parameter);
+
 /// @param name The name of a function.
 /// @return Whether it is such a function.
 [[nodiscard]] bool isConditionName(std::string_view name);

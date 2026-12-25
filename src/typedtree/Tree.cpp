@@ -89,6 +89,16 @@ namespace
     }
 } // namespace
 
+std::string conditionOfVariable(std::string_view variable)
+{
+    return std::format("{} =", variable);
+}
+
+std::string conditionOfParameter(std::string_view function, std::size_t parameter)
+{
+    return std::format("{} {}", function, parameter);
+}
+
 std::string conditionName(std::string_view type)
 {
     return std::format("{} where", type);

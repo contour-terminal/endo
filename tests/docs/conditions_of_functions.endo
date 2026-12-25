@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: What a function gets that is a parameter itself
+# expect: 20
+# mode: check
+
+uses console
+
+let onPositive (f: (i: i64 where i > 0) -> i64) (n: i64): i64 = if n > 0 then f n else 0
+
+let share (n: i64 where n != 0): i64 = 100 / n
+
+println (onPositive share 5)
+# => 20

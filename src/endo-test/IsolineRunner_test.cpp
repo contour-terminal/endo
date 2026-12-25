@@ -123,7 +123,7 @@ TEST_CASE("IsolineRunner.what_is_not_supported_is_skipped")
     CHECK(missing.skipReasons.size() == 2);
 
     // Once clauses are compiled, something else takes their place.
-    auto const source = std::string { "let x: option<(i64 where self > 0)> = Some 5\nignore x" };
+    auto const source = std::string { "let f (x: seq<(i64 where self > 0)>) = x\nprintln 1" };
     auto const skipped = resultOf("# mode: check\n" + source);
     CHECK(skipped.outcome == TestOutcome::Skip);
     CHECK(skipped.skipReasons == std::vector<std::string> { "not supported yet: the clauses where" });

@@ -82,6 +82,14 @@ EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::Name const
     return target == nullptr ? unknownValue() : use(expr.id, *target, expr.range);
 }
 
+EffectWalk::Value EffectWalk::visit(syntax::Expr const& /*expr*/, syntax::ValueFulfils const& node)
+{
+    walkIfAny(node.value);
+    for (auto const& value: node.values)
+        walkIfAny(value);
+    return {};
+}
+
 EffectWalk::Value EffectWalk::visit(syntax::Expr const& expr, syntax::BuiltinName const& /*node*/)
 {
     auto const* const target = targetOf(expr.id);

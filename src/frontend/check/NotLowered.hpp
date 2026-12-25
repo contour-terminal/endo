@@ -15,6 +15,8 @@ inline constexpr auto NotLoweredPrefix = std::string_view { "not supported yet: 
 namespace not_lowered
 {
     inline constexpr auto TryToMake = std::string_view { "'try' in front of the name of a type" };
+    inline constexpr auto ValuesOfType =
+        std::string_view { "a type with these values, above its declaration or with others than it has," };
     /// The tree names what the file itself closes by its number at the top level.
     inline constexpr auto LentPlace = std::string_view { "lending this for a change" };
     inline constexpr auto UseOfParts =

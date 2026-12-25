@@ -136,7 +136,11 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
     auto const typeWithCondition = [&](CallKind kind, TypeRef const& ref) {
         auto const condition = conditionOf(ref.module, ref.name);
         if (!condition)
-            return kind == CallKind::Try ? unknown(not_lowered::TryToMake) : known(CallKind::Same, 1);
+        {
+            if (kind == CallKind::Try)
+                return unknown(not_lowered::TryToMake);
+            return known(conditionFunction(ref.module, ref.name) ? CallKind::Later : CallKind::Same, 1);
+        }
         // One that is still in the type itself, such as that of the content of an option, is not checked.
         auto const* const others =
             findConditions({ .module = ref.module.empty() ? _declarations.ownModule() : ref.module,
@@ -161,6 +165,12 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
                     return applicationOfValue(unitAt(expr.range));
                 auto result = applicationOfValue(localAt(*local, expr.range));
                 result.fixedArguments = _body.locals.at(std::to_underlying(*local)).fixedArguments;
+                if (auto const needs = _body.functionNeeds.find(*local); needs != _body.functionNeeds.end())
+                {
+                    result.needs = needs->second;
+                    // As a value, or with fewer arguments, it becomes a `fun` that checks the condition.
+                    result.arity = needs->second.arity + 1;
+                }
                 return result;
             },
             [&](TopLevelRef const& ref) {
@@ -204,10 +214,15 @@ Lowerer::Application Lowerer::functionOf(syntax::Expr const& expr, Target const&
                 if (used == nullptr)
                     return unknown(not_lowered::LargeTypes);
                 if (used->arity == 0)
-                    return applicationOfValue(add(
+                {
+                    auto const value = add(
                         typedtree::ImportExpr { .target = ref, .typeArguments = typeArgumentsOf(expr.id) },
                         type,
-                        expr.range));
+                        expr.range);
+                    // Each assignment to a variable of an earlier line has looked at its condition.
+                    return applicationOfValue(
+                        knownValue(value, conditionOf(ref.module, typedtree::conditionOfVariable(ref.name))));
+                }
                 auto result = known(CallKind::Direct, used->arity);
                 result.target = ref;
                 result.typeArguments = typeArgumentsOf(expr.id);
@@ -279,6 +294,8 @@ ExprId Lowerer::call(Application const& application,
                      SourceRange range,
                      Position position)
 {
+    if (application.kind == CallKind::Indirect && application.needs)
+        return checkedCall(*application.needs, std::move(arguments), type, range, position);
     if (application.kind == CallKind::Indirect)
         return arguments.size() == 1
                    ? arguments.front()
@@ -329,7 +346,7 @@ ExprId Lowerer::fullCall(Application const& application,
 {
     switch (application.kind)
     {
-        case CallKind::Direct:
+        case CallKind::Direct: relyOnCallee(application.target, arguments); break;
         case CallKind::Marked: break;
         case CallKind::NewRef: return add(typedtree::NewRefExpr {}, type, range, std::move(arguments));
         case CallKind::Convert: return add(typedtree::ConvertExpr {}, type, range, std::move(arguments));
@@ -338,10 +355,14 @@ ExprId Lowerer::fullCall(Application const& application,
             // Whether the value fulfils the condition is not checked.
             leaveOut({ typedtree::ClauseKind::Where });
             return arguments.front();
+        case CallKind::Later: return arguments.front();
         case CallKind::Checked:
             return checkedValue(arguments.front(), application.target, application.typeArguments, range);
         case CallKind::Try: return tryToMake(application, arguments.front(), type, range);
-        case CallKind::Indirect: return arguments.front();
+        case CallKind::Indirect:
+            return application.needs
+                       ? checkedCall(*application.needs, std::move(arguments), type, range, position)
+                       : arguments.front();
     }
     return add(typedtree::CallDirectExpr { .target = application.target,
                                            .typeArguments = application.typeArguments,

@@ -575,12 +575,12 @@ TEST_CASE("Checker: what is not checked is listed with its place")
                                  "    assume n > 1 because \"b\"\n"
                                  "    n\n"
                                  "let call (f: i64 -> i64 uses net) = f 1\n"
-                                 "let all (xs: option<(i64 where self > 0)>) = xs\n");
+                                 "let all (xs: seq<(i64 where self > 0)>) = xs\n");
     for (auto const& diagnostic: result.diagnostics)
         UNSCOPED_INFO(diagnostic.range.line << ": " << diagnostic.message);
     CHECK(result.diagnostics.empty());
     // The conditions have marks in the tree; only this one is a condition that nobody looks at.
-    CHECK(placesOf(result.waiting) == std::vector<std::string> { "11:32 where" });
+    CHECK(placesOf(result.waiting) == std::vector<std::string> { "11:29 where" });
     REQUIRE(result.tree);
     auto const kinds =
         result.tree->marks() | std::views::transform(&typedtree::Mark::kind) | std::ranges::to<std::vector>();

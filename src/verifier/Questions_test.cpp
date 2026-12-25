@@ -219,7 +219,7 @@ TEST_CASE("verifier.programs")
         { "let mut d: (u8 where self > 0) = 1\nlet f (n: u8) =\n    d <- n\n    100 / d\n",
           "where!, divisionByZero, ensures" },
         { "let mut low: u8 = 1\nlet mut d: (u8 where self > low) = 2\nlet f () = 100 / d\n",
-          "divisionByZero!, ensures!" },
+          "divisionByZero!, ensures" },
         { "let r: ref<u8> = ref 1\nlet f () = if r.value != 0 then 100 / r.value else 0\n",
           "divisionByZero!" },
         // A value of the top level that nobody can change is known, also in the functions behind it.
@@ -816,6 +816,222 @@ TEST_CASE("verifier.conditions_on_elements")
         { "let f (c: bool) (n: u8) =\n    let mut k: u8 = 0\n"
           "    if c then\n        if forall (_ < 9) [255 + n + 1] then k <- 1\n    assert n > 0\n    k\n",
           "overflow!, overflow!, assert!" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.variables_of_a_script")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        // Nobody but these statements changes the variable.
+        { "let mut n = 0\nn <- n + 1\nassert n == 1\n", "overflow, assert" },
+        { "let mut n = 3\nwhile n > 0 do\n    n <- n - 1\nassert n == 0\n", "overflow, assert!" },
+        { "let mut n = 3\nlet f (): i64 = n\nn <- n + 1\nassert n == 4\n", "overflow, assert" },
+        { "let mut n = 3\nif n > 5 then n <- 1\nassert n == 3\n", "assert" },
+        { "let mut n = 3\nif length [n] > 5 then n <- 1 else n <- 2\nassert n < 3 && n > 0\n", "assert" },
+        { "let mut n = 3\nwhile n > 0 do\n    invariant n >= 0\n    n <- n - 1\nassert n == 0\n",
+          "invariant, invariant, overflow, assert" },
+        // A function does.
+        { "let mut n = 3\nlet f (): unit = n <- 9223372036854775807\nf ()\nn <- n + 1\n", "overflow!" },
+        { "let mut n = 3\nlet f = fun () -> n <- 9223372036854775807\nf ()\nn <- n + 1\n", "overflow!" },
+        { "let mut n = 3\n[1] |> each (fun x -> n <- 9223372036854775807)\nn <- n + 1\n", "overflow!" },
+        // What runs later sees what the variable is then.
+        { "let mut n = 3\nlet f = fun () -> 100 / n\nn <- 0\nignore (f ())\n", "overflow, divisionByZero!" },
+        { "let mut n = 3\nlet l = lazy (100 / n)\nn <- 0\nignore (force l)\n", "overflow, divisionByZero!" },
+        { "let mut n = 3\nlet f (): i64 = 100 / n\nn <- 0\nignore (f ())\n", "overflow, divisionByZero!" },
+        // A `fun` that is called on the spot
+        { "let x = 5 |> (_ + 1)\nassert x == 6\n", "overflow, assert" },
+        { "let x = 3 |> (_ * _)\nassert x == 9\n", "overflow, assert" },
+        { "let f (n: i64): i64 = n |> (fun x -> x + 1)\n", "overflow!" },
+        { "let f (n: i64): i64 = n |> (fun (x: i64 where x > 0) -> 100 / x)\n",
+          "requires!, overflow, divisionByZero" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.lengths_have_a_limit")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        { "let f (xs: list<i64>): i64 = length xs + 1\n", "overflow" },
+        { "let f (xs: list<i64>) (ys: list<i64>): i64 = length xs + length ys\n", "overflow" },
+        { "let f (xs: list<i64>): i64 = length xs * 2\n", "overflow" },
+        { "let f (xs: list<i64>) (n: i64): i64 = length xs + n\n", "overflow!" },
+        { "let f (s: str): i64 = byte_length s + codepoint_length s + grapheme_length s\n",
+          "overflow, overflow" },
+        { "let f (s: str): unit = assert byte_length s >= 0\n", "assert" },
+        { "let f (s: str): unit = assert byte_length s == codepoint_length s\n", "assert!" },
+        // Where nothing of that length was made, nobody knows more of the number.
+        { "let f (n: i64): i64\n    requires n > 0\n  = if n < 9 then length (range 1 n) else n + 1\n",
+          "overflow!" },
+        { "let f (n: i64): i64\n    requires n > 0 && length (range 1 n) == n\n  = n + 1\n", "overflow!" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.types_that_depend_on_values")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        // The value is looked at where the type is written with its own.
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f (): Below<3> = Below 2\n",
+          "ensures" },
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f (): Below<3> = Below 3\n",
+          "ensures!" },
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f (b: Below<3>): Below<5> = b\n",
+          "ensures" },
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f (b: Below<5>): Below<3> = b\n",
+          "ensures!" },
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f (b: Below<3>): i64 = 100 / (3 - "
+          "b)\n",
+          "overflow, divisionByZero, overflow" },
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f (b: Below<4>): i64 = 100 / (3 - "
+          "b)\n",
+          "overflow, divisionByZero!, overflow" },
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f (b: Below<5>): i64 = i64 b\nlet g "
+          "(): i64 = f (Below 5)\n",
+          "requires!" },
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f () =\n    let b: Below<3> = Below "
+          "3\n    b\n",
+          "ensures!" },
+        // One that says nothing of its value says nothing about itself.
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f (n: i64) =\n    let b = Below n\n   "
+          " b\n",
+          "" },
+        // It can be another parameter, or be computed.
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f (n: i64) (b: Below<n>): i64 = 100 / "
+          "(n - b)\n",
+          "overflow, divisionByZero, overflow" },
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f (xs: list<i64>) (b: Below<(length "
+          "xs)>): i64 = xs[b]\n",
+          "index" },
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f (xs: list<i64>) (b: Below<(length "
+          "xs + 1)>): i64 = xs[b]\n",
+          "overflow, index!" },
+        // A type gives its value by an equation.
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\ntype Vec<'a, 'n: i64> = list<'a> where "
+          "length self == 'n\nlet f (xs: Vec<str, 'n>) (b: Below<'n>): str = xs[b]\n",
+          "index" },
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\ntype Vec<'a, 'n: i64> = list<'a> where "
+          "length self == 'n\nlet f (xs: Vec<str, 'n>) (b: Below<('n + 1)>): str = xs[b]\n",
+          "overflow, index!" },
+        { "type Vec<'a, 'n: i64> = list<'a> where length self == 'n\nlet f (xs: Vec<i64, 'n>) (ys: Vec<i64, "
+          "'n>): unit = assert length xs == length ys\n",
+          "assert" },
+        { "type Vec<'a, 'n: i64> = list<'a> where length self == 'n\nlet f (xs: Vec<i64, 'n>) (ys: Vec<i64, "
+          "'m>): unit = assert length xs == length ys\n",
+          "assert!" },
+        { "type Vec<'a, 'n: i64> = list<'a> where length self == 'n\nlet f (xs: Vec<i64, 'n>): Vec<i64, 'n> "
+          "= xs\n",
+          "ensures" },
+        { "type Vec<'a, 'n: i64> = list<'a> where length self == 'n\nlet f (xs: Vec<i64, 'n>): Vec<i64, ('n "
+          "+ 1)> = Vec (0 :: xs)\n",
+          "overflow, ensures" },
+        { "type Vec<'a, 'n: i64> = list<'a> where length self == 'n\nlet f (xs: Vec<i64, 'n>): Vec<i64, 'n> "
+          "= Vec (0 :: xs)\n",
+          "ensures!" },
+        { "type Vec<'a, 'n: bigint> = list<'a> where length self == 'n\nlet f (xs: Vec<i64, 'n>): Vec<i64, "
+          "'n> = xs\n",
+          "ensures" },
+        // In a record, all of it is looked at at once.
+        { "type In<'n: i64> = { at: i64 where self >= 0 && self < 'n; of: str }\nlet f (): In<3> = { at = 2; "
+          "of = \"x\" }\n",
+          "ensures" },
+        { "type In<'n: i64> = { at: i64 where self >= 0 && self < 'n; of: str }\nlet f (): In<3> = { at = 3; "
+          "of = \"x\" }\n",
+          "ensures!" },
+        { "type In<'n: i64> = { at: i64 where self >= 0 && self < 'n; of: str }\nlet f (x: In<3>): i64 = 100 "
+          "/ (3 - x.at)\n",
+          "overflow, divisionByZero, overflow" },
+        // As a part of other types
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\nlet f (bs: list<Below<3>>): i64 =\n    "
+          "match bs with\n    | b :: _ -> 100 / (3 - b)\n    | [] -> 0\n",
+          "overflow, divisionByZero, overflow" },
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\ntype R = { b: Below<3> }\nlet f () = { b "
+          "= Below 3 }\n",
+          "where!" },
+        { "type Below<'n: i64> = i64 where self >= 0 && self < 'n\ntype R = { b: Below<3> }\nlet f (r: R): "
+          "i64 = 100 / (3 - r.b)\n",
+          "overflow, divisionByZero, overflow" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.conditions_of_function_types")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        { "let f (g: (i: i64 where i > 0) -> i64) (n: i64): i64 = if n > 0 then g n else 0\n", "where" },
+        { "let f (g: (i: i64 where i > 0) -> i64) (n: i64): i64 = g n\n", "where!" },
+        { "let f (g: (i64 where self > 0) -> i64) (n: i64): i64 = if n > 0 then g n else 0\n", "where" },
+        // Whoever gives a function can rely on it.
+        { "let f (g: (i: i64 where i > 0) -> i64) (n: i64): i64 = if n > 0 then g n else 0\nlet h () = f "
+          "(fun x -> 100 / x) 5\n",
+          "where, overflow, divisionByZero!" },
+        { "let f (g: (i: i64 where i > 0) -> i64) (n: i64): i64 = if n > 0 then g n else 0\nlet h () = f "
+          "(fun (x: i64 where x > 0) -> 100 / x) 5\n",
+          "where, requires, overflow, divisionByZero" },
+        { "let f (g: (i: i64 where i > 0) -> i64) (n: i64): i64 = if n > 0 then g n else 0\nlet h () = f "
+          "(fun (x: i64 where x >= 0) -> x) 5\n",
+          "where, requires" },
+        { "let f (g: (i: i64 where i > 0) -> i64) (n: i64): i64 = if n > 0 then g n else 0\nlet h () = f "
+          "(fun (x: i64 where x > 1) -> x) 5\n",
+          "where, requires!" },
+        { "let f (g: (i: i64 where i > 0) -> i64) (n: i64): i64 = if n > 0 then g n else 0\nlet part (x: i64 "
+          "where x != 0): i64 = 100 / x\nlet h () = f part 5\n",
+          "where, requires, overflow, divisionByZero" },
+        { "let f (g: (i: i64 where i > 0) -> i64) (n: i64): i64 = if n > 0 then g n else 0\nlet part (x: i64 "
+          "where x > 1): i64 = 100 / x\nlet h () = f part 5\n",
+          "where, requires!, overflow, divisionByZero" },
+        // If the function is passed on, nobody knows what it gets there.
+        { "let f (g: (i: i64 where i > 0) -> i64) (n: i64): i64 = g |> (fun k -> k n)\n", "where!" },
+        { "let f (g: (i: i64 where i > 0) -> i64): list<i64> = map g [1]\n", "where" },
+        { "let f (g: (i: i64 where i > 0) -> i64): list<i64> = map g [0]\n", "where!" },
+        // Several parameters
+        { "let f (g: (a: i64) -> (b: i64 where b > a) -> i64): i64 = g 1 2\n", "where" },
+        { "let f (g: (a: i64) -> (b: i64 where b > a) -> i64): i64 = g 2 2\n", "where!" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
+TEST_CASE("verifier.conditions_inside_of_types")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        { "let f (): option<(i64 where self > 0)> = Some 1\n", "ensures" },
+        { "let f (): option<(i64 where self > 0)> = Some 0\n", "ensures!" },
+        { "let f (): option<(i64 where self > 0)> = None\n", "ensures" },
+        { "let f (o: option<(i64 where self > 0)>): i64 =\n    match o with\n    | Some n -> 100 / n\n    | "
+          "None -> 0\n",
+          "overflow, divisionByZero" },
+        { "let f (o: option<(i64 where self >= 0)>): i64 =\n    match o with\n    | Some n -> 100 / n\n    | "
+          "None -> 0\n",
+          "overflow, divisionByZero!" },
+        { "let f (o: option<(i64 where self > 0)>) = o\nlet g () = f (Some 0)\n", "requires!" },
+        { "let f (r: result<(i64 where self > 0), i64>): i64 =\n    match r with\n    | Ok n -> 100 / n\n    "
+          "| Error n -> 100 / n\n",
+          "overflow, divisionByZero, overflow, divisionByZero!" },
+        { "let f (r: result<i64, (i64 where self > 0)>): i64 =\n    match r with\n    | Ok _ -> 0\n    | "
+          "Error n -> 100 / n\n",
+          "overflow, divisionByZero" },
+        { "let f (t: (i64, (i64 where self > 0))): i64 =\n    let (_, n) = t\n    100 / n\n",
+          "overflow, divisionByZero" },
+        { "let f (t: (i64, (i64 where self > 0))): i64 =\n    let (n, _) = t\n    100 / n\n",
+          "overflow, divisionByZero!" },
+        { "let f (): (i64, (i64 where self > 0)) = (0, 1)\n", "ensures" },
+        { "let f (): (i64, (i64 where self > 0)) = (1, 0)\n", "ensures!" },
+        // Several levels
+        { "let f (o: option<(str, (i64 where self > 0))>): i64 =\n    match o with\n    | Some (_, n) -> 100 "
+          "/ n\n    | None -> 0\n",
+          "overflow, divisionByZero" },
+        { "let f (): list<option<(i64 where self > 0)>> = [None; Some 1]\n", "ensures" },
+        { "let f (): list<option<(i64 where self > 0)>> = [None; Some 0]\n", "ensures!" },
+        { "let f (): option<list<(i64 where self > 0)>> = Some [1; 0]\n", "ensures!" },
+        { "type R = { o: option<(i64 where self > 0)> }\nlet f () = { o = Some 0 }\n", "where!" },
+        { "type R = { o: option<(i64 where self > 0)> }\nlet f (r: R): i64 =\n    match r.o with\n    | Some "
+          "n -> 100 / n\n    | None -> 0\n",
+          "overflow, divisionByZero" },
     }));
     CAPTURE(source);
     CHECK(verdictsOn(source) == verdicts);

@@ -537,6 +537,9 @@ namespace
         /// Notes a name with modules in front of it that starts a node.
         void noteWhole(syntax::NodeId node, SourceRange const& range, std::string_view name)
         {
+            // Nobody has written it, see liftConditions().
+            if (startOf(range) == endOf(range))
+                return;
             auto const& targets = _file.examined.typed.resolved.targets;
             auto const target = targets.find(node);
             if (target == targets.end())
@@ -646,6 +649,12 @@ namespace
 
         void visit(syntax::Expr const& expr, syntax::Field const& field, SourcePosition limit)
         {
+            // Nobody has written it, see liftConditions().
+            if (startOf(expr.range) == endOf(expr.range))
+            {
+                walk(*field.base, limit);
+                return;
+            }
             auto const& targets = _file.examined.typed.resolved.targets;
             auto const range = nameAtEnd(expr.range, field.name);
             if (auto const target = targets.find(expr.id); target != targets.end())
@@ -762,9 +771,11 @@ namespace
             for (auto const index: std::views::iota(std::size_t { 0 }, let.bindings.size()))
             {
                 auto const& binding = let.bindings[index];
-                if (binding.purpose == syntax::BindingPurpose::Condition)
+                if (syntax::isOfType(binding.purpose))
                 {
-                    walkCondition(binding, limit);
+                    // That of a value is a part of the condition, which is visited too.
+                    if (binding.purpose == syntax::BindingPurpose::Condition)
+                        walkCondition(binding, limit);
                     continue;
                 }
                 walkPattern(*binding.target, visible);

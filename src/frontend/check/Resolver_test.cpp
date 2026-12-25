@@ -944,8 +944,9 @@ TEST_CASE("Resolver: a parameter in the condition of its own type", "[frontend][
           "2:29 local 1, 2:32 type builtin:i64, 2:39 type builtin:i64, 2:49 condition self, 2:56 local 1, "
           "2:62 local 1" },
         { "let g (h: (i: i64 where i >= 0) -> i64) = h",
-          "1:5 top 0, 1:8 local 0, 1:15 type builtin:i64, 1:25 condition i, 1:36 type builtin:i64, 1:43 "
-          "local 0" },
+          // The condition is a function of its own, see liftConditions().
+          "1:5 top 1, 1:8 local 0, 1:11 local 0, 1:11 top 0, 1:15 type builtin:i64, 1:15 type builtin:i64, "
+          "1:25 local 0, 1:25 type builtin:bool, 1:36 type builtin:i64, 1:43 local 0" },
     }));
     CAPTURE(sample.source);
     CHECK_THAT(targetsIn(sample.source), Equals(std::string { sample.expected }));

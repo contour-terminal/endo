@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Types that depend on values
+# expect: bd
+# mode: check
+
+uses console
+
+type Vec<'a, 'n: i64> = list<'a> where length self == 'n
+type Index<'n: i64> = i64 where self >= 0 && self < 'n
+
+/// An index of one list is one of the other, since both have the same length.
+let both (xs: Vec<str, 'n>) (ys: Vec<str, 'n>) (i: Index<'n>): str = xs[i] + ys[i]
+
+println (both (Vec ["a"; "b"]) (Vec ["c"; "d"]) (Index 1))
+# => bd

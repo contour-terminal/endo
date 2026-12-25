@@ -107,9 +107,50 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::BuiltinName const& /*nod
     return finish(functionOf(expr), typeOf(expr), expr.range, position);
 }
 
-ExprId Lowerer::visit(syntax::Expr const& expr, syntax::ValueParameter const& /*node*/, Position /*position*/)
+ExprId Lowerer::visit(syntax::Expr const& expr, syntax::ValueParameter const& node, Position position)
 {
-    return unitAt(expr.range); // Only conditions have it, and these are not lowered.
+    auto const known = _body.values.find(node.name);
+    if (known == _body.values.end())
+        return unitAt(expr.range); // It has been reported, see checkValueParameters().
+    auto const source = known->second;
+    auto const value = localAt(source.local, expr.range);
+    if (!source.equation)
+        return value;
+    return add(typedtree::CallDirectExpr { .target = *source.equation,
+                                           .typeArguments = typeArgumentsOf(source.type),
+                                           .position = position },
+               typeOf(expr),
+               expr.range,
+               { value });
+}
+
+ExprId Lowerer::visit(syntax::Expr const& expr, syntax::ValueFulfils const& node, Position position)
+{
+    auto const* const target = targetOf(node.type);
+    auto const* const name = target == nullptr ? nullptr : std::get_if<TypeRef>(target);
+    auto const condition = name == nullptr ? std::nullopt : conditionFunction(name->module, name->name);
+    if (!condition && name != nullptr)
+    {
+        auto const* const others =
+            findConditions({ .module = name->module.empty() ? _declarations.ownModule() : name->module,
+                             .name = name->name,
+                             .arguments = {} });
+        // A type of an earlier command can depend on values and have no condition.
+        if (others != nullptr && others->empty())
+            return add(typedtree::BoolExpr { true }, primitive(typedtree::Primitive::Bool), expr.range);
+    }
+    if (!condition || condition->arity != node.values.size() + 1)
+        return lost(expr.range, not_lowered::ValuesOfType);
+    auto const value = lower(*node.value);
+    auto children = std::vector<ExprId> { value };
+    for (auto const& each: node.values)
+        children.push_back(lower(*each));
+    return add(typedtree::CallDirectExpr { .target = condition->target,
+                                           .typeArguments = typeArgumentsOf(node.type),
+                                           .position = position },
+               primitive(typedtree::Primitive::Bool),
+               expr.range,
+               std::move(children));
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::ErrorExpr const& /*node*/, Position /*position*/)

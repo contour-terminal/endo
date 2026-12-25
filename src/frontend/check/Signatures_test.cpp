@@ -43,6 +43,17 @@ namespace
 }
 
 /// @return What stands behind the header for a source without errors, or its first error.
+/// @return Whether a text has a type of a file that depends on values, with its arguments.
+[[nodiscard]] bool namesTypeWithValues(std::string const& text, syntax::File const& file)
+{
+    return std::ranges::any_of(file.statements, [&](syntax::StmtPtr const& statement) {
+        auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node);
+        return type != nullptr && text.contains(type->name.name + "<")
+               && std::ranges::any_of(type->parameters,
+                                      [](auto const& each) { return each.type != nullptr; });
+    });
+}
+
 [[nodiscard]] std::string signatures(std::string_view source, std::vector<FileEntry> const& modules = {})
 {
     auto const file = examined(source, modules);
@@ -515,7 +526,9 @@ TEST_CASE("Signatures: the programs of the tests as modules", "[frontend][signat
             CHECK(entry.contains("#   whether it ends waits") == (value.waitsForProof != Answer::No));
             CHECK((value.conditions == Answer::No || entry.contains(" where ")
                    || entry.contains("#   requires") || entry.contains("#   ensures ")
-                   || entry.contains("#   has conditions")));
+                   || entry.contains("#   has conditions")
+                   // The type is one that depends on values, as in `at: Below<3>`.
+                   || namesTypeWithValues(entry, file.typed.resolved.file)));
             CHECK(entry.contains("#   get")
                   == (value.kind == ValueKind::ReadOnly || value.kind == ValueKind::ReadWrite
                       || !value.effects->get.value_or(LatentEffects {}).own.empty()));

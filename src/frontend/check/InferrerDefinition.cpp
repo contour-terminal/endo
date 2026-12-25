@@ -181,12 +181,24 @@ void Inferrer::inferBody(syntax::Binding const& binding, Head& head, ResultChoic
     // The clauses of a definition that is a `fun` as a whole can only mention what is around it.
     checkClauses(binding.clauses, head.result);
     if (binding.purpose == syntax::BindingPurpose::Condition)
+    {
         checkCondition(*binding.body);
+    }
+    else if (binding.purpose == syntax::BindingPurpose::Value)
+    {
+        ++_conditions;
+        within({ .kind = ExitKind::Nothing, .name = "a type" }, [&] { check(*binding.body, head.result); });
+        --_conditions;
+    }
     else if (binding.parameters.empty())
+    {
         check(*binding.body, head.result);
+    }
     else
+    {
         within({ .kind = ExitKind::Function, .type = head.result, .choice = choice },
                [&] { check(*binding.body, head.result); });
+    }
     swapLocals(head);
 }
 
@@ -323,6 +335,9 @@ TermId Inferrer::visit(syntax::TypeExpr const& type, syntax::NamedType const& no
         return _unifier.make(constructor->kind, std::move(arguments));
     if (auto const known = !isBuiltin ? std::nullopt : primitiveNamed(name->name))
         return primitive(*known);
+    // Its condition is a function with the same type variables, see ValueFulfils.
+    if (_typeUse == TypeUse::Check && node.condition == syntax::ValueCondition::Taken)
+        _result.typeArguments.insert_or_assign(type.id, arguments);
     return _unifier.named(typeName, std::move(arguments));
 }
 
@@ -431,7 +446,7 @@ void Inferrer::checkValueArgument(syntax::TypeExpr const& argument, TermId type)
         return;
     if (auto const* const value = std::get_if<syntax::ValueArgument>(&argument.node))
     {
-        if (_typeUse == TypeUse::Check)
+        if (_typeUse == TypeUse::Check && value->value != nullptr)
         {
             ++_conditions;
             within({ .kind = ExitKind::Nothing, .name = "a type" }, [&] { check(*value->value, plain); });

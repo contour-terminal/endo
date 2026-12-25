@@ -63,12 +63,21 @@ struct EffectList
     std::vector<Effect> effects; ///< The effects as written; empty for `none`.
 };
 
+/// Whether somebody checks the condition of a type that depends on values, such as that of `Below<3>`.
+enum class ValueCondition : uint8_t
+{
+    None,  ///< It has none.
+    Open,  ///< Nobody does so far. The parser never sets this and the next one, see liftConditions().
+    Taken, ///< Clauses or functions do.
+};
+
 /// A type with a name, such as `i64` or `result<Config, Error>`. As an argument of another type, a name
 /// without arguments can also be that of a value.
 struct NamedType
 {
     std::string name;               ///< The name, with the modules in front of it.
     std::vector<TypePtr> arguments; ///< What stands between `<` and `>`; empty if nothing was written.
+    ValueCondition condition {};    ///< Of one with values among its arguments: who checks its condition.
 
     static constexpr auto Children = std::tuple { &NamedType::arguments };
 };
@@ -137,7 +146,7 @@ struct ConditionedType
 /// TickType.
 struct ValueArgument
 {
-    ExprPtr value; ///< The value.
+    ExprPtr value; ///< The value; null once a ValueFulfils has it.
 
     static constexpr auto Children = std::tuple { &ValueArgument::value };
 };
@@ -461,6 +470,18 @@ struct BuiltinName
 struct ValueParameter
 {
     std::string name; ///< The name without the tick.
+};
+
+/// Whether a value fulfils the condition of a type that depends on other values, such as `Below<3>`. The
+/// parser never makes it, see liftConditions().
+struct ValueFulfils
+{
+    ExprPtr value;               ///< What is looked at.
+    std::string name;            ///< The name of the type, for messages.
+    NodeId type;                 ///< The NamedType.
+    std::vector<ExprPtr> values; ///< The values among its arguments, in their order.
+
+    static constexpr auto Children = std::tuple { &ValueFulfils::value, &ValueFulfils::values };
 };
 
 /// A `_` that stands for the parameter of the PlaceholderLambda around it.
@@ -792,6 +813,7 @@ struct Expr
                               Name,
                               BuiltinName,
                               ValueParameter,
+                              ValueFulfils,
                               Placeholder,
                               PlaceholderLambda,
                               Paren,
@@ -843,7 +865,14 @@ enum class BindingPurpose : uint8_t
 {
     Program,   ///< The program defines it.
     Condition, ///< It is the condition of a type, see liftConditions(). The parser never sets it.
+    Value,     ///< It computes a value that a type depends on, likewise.
 };
+
+/// @return Whether a definition was made for a type, so its name is nowhere in the source.
+[[nodiscard]] constexpr bool isOfType(BindingPurpose purpose) noexcept
+{
+    return purpose != BindingPurpose::Program;
+}
 
 /// One definition: a value, or a function if it has parameters.
 struct Binding

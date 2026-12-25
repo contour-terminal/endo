@@ -71,6 +71,12 @@ namespace
                 add(node.condition->range, "where");
         }
 
+        void found(syntax::TypeExpr const& whole, syntax::NamedType const& node)
+        {
+            if (node.condition == syntax::ValueCondition::Open)
+                add(whole.range, "where");
+        }
+
         /// @return What was found, in the order of the places. Can be called once.
         [[nodiscard]] std::vector<Waiting> take()
         {

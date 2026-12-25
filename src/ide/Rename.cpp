@@ -69,7 +69,7 @@ namespace
     /// @return Why a symbol cannot get another name; empty if it can.
     [[nodiscard]] std::string refusalOf(Analysis const& analysis, Symbol const& symbol)
     {
-        if (symbol.kind == SymbolKind::Condition || !isWritten(symbol.name))
+        if (symbol.kind == SymbolKind::Condition || symbol.name == "self" || !isWritten(symbol.name))
             return std::format("`{}` is a name of the language", symbol.name);
         if (!symbol.definition)
             return std::format("`{}` is built in", symbol.name);

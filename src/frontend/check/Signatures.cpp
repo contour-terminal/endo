@@ -145,7 +145,7 @@ namespace
             for (auto const& statement: behind)
             {
                 auto const* const let = std::get_if<syntax::Let>(&statement->node);
-                if (let == nullptr || let->bindings.front().purpose != syntax::BindingPurpose::Condition)
+                if (let == nullptr || !syntax::isOfType(let->bindings.front().purpose))
                     break;
                 conditions.push_back(let->bindings.front().body.get());
             }
@@ -179,7 +179,7 @@ namespace
             for (auto const& binding: let.bindings)
             {
                 // It stands in the type, see liftConditions().
-                if (binding.purpose == syntax::BindingPurpose::Condition)
+                if (syntax::isOfType(binding.purpose))
                     continue;
                 auto const line = &binding == &let.bindings.front() ? firstLine : binding.range.line;
                 if (auto const* const name = std::get_if<syntax::NamePattern>(&binding.target->node))
