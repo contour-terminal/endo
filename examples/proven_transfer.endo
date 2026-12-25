@@ -1,0 +1,19 @@
+uses console
+
+/// Moves money in cents. What one account loses, the other one gets.
+let transfer (source: mut i64) (target: mut i64) (amount: i64): unit
+    requires amount >= 0 && amount <= source
+    requires target >= 0 && target <= 1000000 && source <= 1000000
+    ensures source + target == old source + old target
+    ensures source >= 0
+  =
+    source <- source - amount
+    target <- target + amount
+
+let payDay (): unit =
+    let mut savings = 10000
+    let mut wallet = 550
+    transfer (mut savings) (mut wallet) 2500
+    println $"savings {savings}, wallet {wallet}"
+
+payDay ()

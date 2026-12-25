@@ -1,6 +1,6 @@
 ---
 title: Endo Shell
-description: A cross-platform shell with F#-inspired functional programming.
+description: A cross-platform shell and scripting language that proves scripts safe before they run.
 ---
 
 <div class="hero" markdown>
@@ -10,12 +10,45 @@ description: A cross-platform shell with F#-inspired functional programming.
 
 # **Endo**
 
-A cross-platform shell with F#-inspired functional programming.
+A cross-platform shell whose scripts are **proven safe before they run**.
 
 [Get Started](getting-started.md){ .md-button .md-button--primary }
-[Language Reference](language/index.md){ .md-button }
+[Safety](safety.md){ .md-button }
 
 </div>
+
+---
+
+## Safe Before It Runs
+
+Endo proves a script before it starts it. No division by zero, no index outside of a list, no number that gets too large,
+no broken contract and no loop without an end: **if one of them is possible, nothing of the script runs.**
+
+<!-- tests/docs/proven_share.endo -->
+```endo
+uses console
+
+/// What each person pays, and never more than there is to pay.
+let share (total: i64) (people: i64): i64
+    requires total >= 0 && people > 0
+    ensures result >= 0 && result <= total
+  = total / people
+
+println (share 90 4)
+# => 22
+```
+
+Write `share 90 0` instead, and there is no crash half way through. The script does not start:
+
+```text
+share.endo:9:10: this can break a 'requires' of the function (look first whether its condition holds)
+```
+
+That is formal verification, a proof for every input, done by Endo itself with the theorem prover Z3. The prompt stays as
+quick as any other: what you type there runs at once.
+
+[How Endo keeps scripts safe](safety.md){ .md-button }
+[Proven examples](examples/safety.md){ .md-button }
 
 ---
 
@@ -36,6 +69,27 @@ conventions with ideas from functional programming — primarily F#. It runs nat
 Linux, macOS, and Windows.
 
 <div class="grid cards" markdown>
+
+-   :material-shield-check: **Contracts and Proofs**
+
+    ---
+
+    `requires` and `ensures` say what a function needs and gives. Endo [proves](language/contracts.md) them for every
+    input before the script runs.
+
+-   :material-eye-check: **No Hidden Effects**
+
+    ---
+
+    A script says at its top whether it writes files, uses the network or starts programs. If it
+    [does more](language/effects.md), it does not start.
+
+-   :material-key-variant: **One Owner**
+
+    ---
+
+    Values can have [one owner](language/ownership.md): closed exactly once, and never used after that. Without a word
+    about lifetimes.
 
 -   :material-function-variant: **F#-Inspired Language**
 
@@ -172,6 +226,7 @@ println (sum 0 [1; 2; 3; 4; 5])
 ## Quick Links
 
 - [Getting Started](getting-started.md) -- Build from source and write your first Endo script
+- [Safety](safety.md) -- Contracts, proofs, effects and owners
 - [Language Reference](language/index.md) -- Complete language documentation
 - [Shell Features](shell/index.md) -- Interactive shell capabilities
 - [Examples](examples/index.md) -- Real-world code examples

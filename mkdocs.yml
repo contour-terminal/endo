@@ -1,6 +1,6 @@
 site_name: Endo
 site_url: https://endo-lang.org/
-site_description: "A modern shell where functional programming meets everyday productivity"
+site_description: "A shell and scripting language that proves scripts safe before they run, with contracts and formal verification"
 repo_url: https://github.com/contour-terminal/endo
 repo_name: contour-terminal/endo
 
@@ -72,6 +72,7 @@ extra_javascript:
 nav:
   - Home: index.md
   - Getting Started: getting-started.md
+  - Safety: safety.md
   - Playground: playground.md
   - Language Reference:
     - Overview: language/index.md
@@ -80,7 +81,7 @@ nav:
     - Variables & Bindings: language/variables-and-bindings.md
     - Functions: language/functions.md
     - Effects: language/effects.md
-    - Contracts: language/contracts.md
+    - Contracts & Proofs: language/contracts.md
     - Lists & Collections: language/lists-and-collections.md
     - Pattern Matching: language/pattern-matching.md
     - Operators & Pipelines: language/operators-and-pipelines.md
@@ -100,6 +101,7 @@ nav:
     - Language Server: language-server.md
   - Examples:
     - Overview: examples/index.md
+    - Proven Programs: examples/safety.md
     - Basics: examples/basics.md
     - Functions: examples/functions.md
     - Pattern Matching: examples/pattern-matching.md

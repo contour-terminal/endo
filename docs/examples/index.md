@@ -2,6 +2,19 @@
 
 Explore Endo through practical examples, organized by complexity.
 
+## Safe Before It Runs
+
+What sets Endo apart: a script is [proven](../safety.md) before it starts. **Start with
+[Proven Programs](safety.md)**, which also shows what Endo says when something is wrong.
+
+| Example | What is proven |
+|---------|----------------|
+| [Transfer](safety.md#a-transfer-that-loses-nothing) | no cent gets lost between two accounts |
+| [Discount](safety.md#a-price-that-stays-right) | a price stays between nothing and what it was |
+| [Binary search](safety.md#a-search-that-always-ends) | it ends, stays inside of the list, and finds the right place |
+| [Owned job](safety.md#a-job-that-is-finished-exactly-once) | each job is finished exactly once |
+| [Effects](safety.md#a-script-that-says-what-it-does) | a script does nothing that it does not say |
+
 ## Beginner
 
 Get started with the basics of Endo's syntax and features.

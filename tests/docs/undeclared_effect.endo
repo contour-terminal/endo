@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A script that deletes a file and does not say so
+# expect-error: this script uses fs.write
+# mode: check
+
+uses console
+
+let clean (path: str): unit = ignore (File.delete path)
+
+clean "notes.txt"
+println "done"

@@ -1,5 +1,20 @@
 # Endo Language FAQ
 
+## Why does my script not start, "since it is not proven"?
+
+`endo FILE` runs a script only if Endo can prove that nothing in it goes wrong: no division by zero, no wrong index, no
+number that gets too large, no broken contract, no loop without an end. The message names the place, and often an example.
+
+- Often the proof is right: the case can happen. Handle it with an `if` or a `match`, or say with `requires` what a
+  function needs.
+- If it cannot happen, help with [a step in between](language/contracts.md#when-a-proof-is-missing).
+- To run it anyway, write `without proof` at the top of the file, or start it with `endo --unproven FILE`. It then stops
+  at the place where something goes wrong.
+
+[Safety](safety.md) has the whole picture. The prompt needs no proofs.
+
+---
+
 ## What is the difference between `|` and `|>`?
 
 This is one of the most common questions for newcomers to Endo. Both operators use the
