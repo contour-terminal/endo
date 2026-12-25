@@ -271,7 +271,7 @@ add_executable(endo-bin
     main.cpp
 )
 set_target_properties(endo-bin PROPERTIES OUTPUT_NAME ${ENDO_PRODUCT_NAME})
-target_link_libraries(endo-bin PUBLIC endo-shell endo-lsp)
+target_link_libraries(endo-bin PUBLIC endo-shell endo-lsp PRIVATE endo-wasi)
 enable_static_linking(endo-bin)
 
 # An endo that is not installed looks for its completers where an installed one does: relative to itself. So no

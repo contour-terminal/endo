@@ -38,11 +38,22 @@ namespace
         explicit ScopeFinder(Tree const& tree): _tree { &tree } {}
 
         /// @param params The parameters of a function.
-        /// @param body Where they can be used.
-        void addParameters(std::span<Param const> params, SourceRange const& body)
+        /// @param body Its body, where they can be used.
+        void addParameters(std::span<Param const> params, Expr const& body)
         {
+            // The clauses of the function, such as a `requires`, are run in its body and stand in front of
+            // it.
+            auto start = startOf(body.range);
+            if (std::holds_alternative<BlockExpr>(body.kind))
+                for (auto const child: body.children)
+                    if (auto const place = startOf(_tree->expr(child).range); place.line > 0)
+                        start = std::min(start, place);
             for (auto const& param: params)
-                add(param.local, param.name, param.type, VariableKind::Parameter, body);
+                add(param.local,
+                    param.name,
+                    param.type,
+                    VariableKind::Parameter,
+                    between(start, endOf(body.range)));
         }
 
         /// @param root An expression, whose own `let` can be used until its end.
@@ -106,7 +117,7 @@ namespace
                                 between(startOf(expr.range), scopeEnd));
                     },
                     [&](LambdaExpr const& lambda) {
-                        addParameters(lambda.params, rangeOf(expr.children[0]));
+                        addParameters(lambda.params, _tree->expr(expr.children[0]));
                     },
                     [&](ForListExpr const& loop) { addElement(loop, expr); },
                     [&](ForSeqExpr const& loop) { addElement(loop, expr); },
@@ -168,7 +179,7 @@ std::map<LocalId, SourceLocal> localsOf(Tree const& tree, std::optional<BindingI
     if (function)
     {
         auto const& definition = std::get<Function>(tree.binding(*function).definition);
-        finder.addParameters(definition.params, tree.expr(definition.body).range);
+        finder.addParameters(definition.params, tree.expr(definition.body));
         finder.visit(definition.body);
     }
     else

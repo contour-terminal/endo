@@ -29,6 +29,7 @@ Source → Lexer → Parser → Checker → Typed tree → Code generator → We
 | `src/runtime/library/` | The library of the language: `Natives.endoi` declares the built-in types and the functions that the runtime implements, `Prelude.endo` and `Seq.endo` are written in Endo |
 | `src/codegen/` | The code generator, from typed trees to WebAssembly modules for `src/runtime` |
 | `src/program/` | Compiles and runs whole programs: joins front end, code generator and runtime |
+| `src/wasi/` | `endo wasm run`: runs a WebAssembly file for WASI in this process, with Isoline's library for its own command line. The shell starts it for commands that are such files (`src/platform/WasmProgram.hpp`) |
 | `src/ide/` | What the prompt and the language server share: completion, hover, definitions, references, rename, outline and the like. Knows no protocol and no terminal |
 | `src/format/` | `endo format` |
 | `src/endo-test/` | E2E test runner for `.endo` test files |

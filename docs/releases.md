@@ -44,6 +44,9 @@ Endo has a new language, and files for older versions need changes.
 **Shell**
 
 - A line is checked as a whole before anything of it runs
+- A WebAssembly file for WASI 0.3 is a command like any other program: `./tool.wasm`, or its name if it is in `PATH`. It
+  may use no files, variables or network unless `endo wasm run` allows it, see
+  [WebAssembly Programs](shell/webassembly-programs.md)
 - Here-documents (`<<EOF`) work at the prompt. The text starts in the next line, so the line of `<<EOF` can only go on
   with more of the command line
 - Ctrl+C at the prompt gives up the line, also one over several lines

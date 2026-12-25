@@ -154,7 +154,7 @@ jobs:
       - name: Test
         working-directory: build/clang-release
         run: ctest --output-on-failure
-        timeout-minutes: 5
+        timeout-minutes: 10
 
       # A library from Homebrew would make the package run only where the same one is installed. The install rules
       # copy them beside endo, so what is installed is looked at, not what is built.
@@ -228,7 +228,7 @@ jobs:
       - name: Test
         working-directory: build/clangcl-release
         run: ctest --output-on-failure --build-config Release
-        timeout-minutes: 5
+        timeout-minutes: 10
 
       - name: Build MSI installer
         working-directory: build/clangcl-release

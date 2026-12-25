@@ -25,6 +25,7 @@
 #include <commands/InlineArgParser.hpp>
 #include <commands/NativeTerminal.hpp>
 #include <commands/Table.hpp>
+#include <platform/InstallPaths.hpp>
 #include <platform/Process.hpp>
 #include <platform/ProcessProvider.hpp>
 #include <platform/Streams.hpp>
@@ -62,6 +63,7 @@ namespace
         auto const workingDirectory = core::platform::nativeWorkingDirectory();
         auto const environment = core::platform::nativeProcessEnvironment();
         auto const processList = platform::createNativeProcessProvider();
+        auto const endoProgram = platform::executablePath().value_or("endo");
         auto const highlighters = core::tui::SyntaxHighlighterRegistry {};
         auto clipboard = core::tui::ClipboardWriter { &core::tui::openControllingTerminal,
                                                       core::platform::defaultSteadyClock() };
@@ -87,6 +89,7 @@ namespace
                                  .environment = *environment,
                                  .variables = variables,
                                  .processes = nativeProcessManager(),
+                                 .endoProgram = endoProgram,
                                  .processList = *processList,
                                  .system = platform::nativeSystemInformation(),
                                  .highlighters = highlighters,

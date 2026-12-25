@@ -163,6 +163,7 @@ class Services
                                  .environment = environment,
                                  .variables = variables,
                                  .processes = processes,
+                                 .endoProgram = endoProgram,
                                  .processList = processList,
                                  .system = system,
                                  .highlighters = _highlighters,
@@ -186,6 +187,7 @@ class Services
     core::platform::ProcessEnvironment* variablesToChange = &environment; ///< What `cd` changes.
     platform::EnvironmentOverlay variables;
     platform::testing::MockProcessManager processes;
+    std::filesystem::path endoProgram = "/bin/endo";
     platform::testing::MockProcessProvider processList;
     FixedSystem system;
     std::function<bool()> stop = [] {

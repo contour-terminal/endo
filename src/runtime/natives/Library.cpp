@@ -25,6 +25,7 @@ Library::Library(Dependencies const& dependencies):
                   .provider = dependencies.provider,
                   .control = dependencies.control,
                   .pauser = dependencies.pauser,
+                  .endoProgram = dependencies.endoProgram,
                   .streams = dependencies.streams } },
     fetcher { { .downloader = dependencies.downloader,
                 .files = dependencies.files,

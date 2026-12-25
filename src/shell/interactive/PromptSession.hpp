@@ -52,7 +52,7 @@ class PromptSession final: public ShellSession
         engine::SessionPlaces places;                       ///< Where init.endo and the others are.
         std::filesystem::path trustFolder;                  ///< Has what the user has decided about configs.
         std::vector<std::filesystem::path> moduleFolders;   ///< For modules that every line can use.
-        std::filesystem::path endoProgram; ///< Runs `.endo` scripts; the running program if empty.
+        std::filesystem::path endoProgram; ///< Runs `.endo` and WebAssembly files; if empty, this program.
     };
 
     /// @param parts What it works with.

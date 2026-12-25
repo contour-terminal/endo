@@ -355,7 +355,23 @@ def check_typed_ahead(endo: str, home: str, keyboard: str) -> None:
     shell.has_ended()
 
 
-def check_jobs(endo: str, home: str) -> None:
+# A WebAssembly module that never ends: (module (func (export "_start") (loop (br 0))))
+ENDLESS_MODULE = bytes.fromhex(
+    "0061736d01000000" "010401600000" "03020100" "070a01065f73746172740000" "0a0901070003400c000b0b"
+)
+
+
+def check_wasm_jobs(endo: str, home: str) -> None:
+    """A WebAssembly file is a job like every other program, although endo itself runs it."""
+    program = os.path.join(home, "endless.wasm")
+    with open(program, "wb") as file:
+        file.write(ENDLESS_MODULE)
+    os.chmod(program, 0o755)
+    check_jobs(endo, home, b"./endless.wasm")
+    os.remove(program)
+
+
+def check_jobs(endo: str, home: str, program: bytes = b"sleep 30") -> None:
     """`&`, `jobs`, `fg` and `exit`: a job from the background gets the terminal, and Ctrl-C ends it there."""
     shell = Shell(endo, home)
     shell.read_until(PROMPT)
@@ -379,9 +395,9 @@ def check_jobs(endo: str, home: str) -> None:
                 raise AssertionError("fg does not give the terminal to the job")
             time.sleep(0.01)
 
-    expect("$? of a job in the background", run(b"sleep 30 &")[1], b"0")
+    expect("$? of a job in the background", run(program + b" &")[1], b"0")
     shown, _ = run(b"jobs")
-    if b"Running" not in shown or b"sleep 30" not in shown:
+    if b"Running" not in shown or program not in shown:
         raise AssertionError(f"no job in {shown!r}")
     bring_back()
     shell.send(b"\x1a")
@@ -392,7 +408,7 @@ def check_jobs(endo: str, home: str) -> None:
     shell.send(b"\x03")
     shell.read_until(FINISHED + b"130")
     shell.read_until(PROMPT)
-    expect("no job", b"sleep 30" in run(b"jobs")[0].partition(b"SetUserVar")[2], False)
+    expect("no job", program in run(b"jobs")[0].partition(b"SetUserVar")[2], False)
     shell.send(b"exit 7\r")
     expect("exit 7", shell.has_ended(), "exit 7")
     shell.hang_up()
@@ -789,6 +805,7 @@ def main() -> int:
             check_idle_prompt(endo, home)
             check_programs(endo, home)
             check_jobs(endo, home)
+            check_wasm_jobs(endo, home)
             check_leaving(endo, home)
             check_blocks(endo, home)
             check_refused(endo, home)
