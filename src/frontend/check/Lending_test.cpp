@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <format>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include <frontend/check/Lending.hpp>
+#include <frontend/check/Reports.hpp>
+#include <frontend/check/TestInference.hpp>
+
+using namespace endo::frontend;
+using testing::exportsOf;
+using testing::inferredWith;
+
+namespace
+{
+
+/// What stands in front of each sample, so that these begin in line 1.
+constexpr auto Module = std::string_view { "own type T = { mut n: i64; s: str; inner: str }\n"
+                                           "own type P = { mut a: T; mut b: T }\n"
+                                           "let make (n: i64): T = { n = n; s = \"\"; inner = \"\" }\n"
+                                           "let look (t: T): i64 = t.n\n"
+                                           "let two (a: T) (b: T): i64 = a.n + b.n\n"
+                                           "let take (t: own T): unit = ()\n"
+                                           "let takeTwo (a: own T) (b: own T): unit = ()\n"
+                                           "let takePair (p: own P): unit = ()\n"
+                                           "let change (t: mut T): unit = ()\n"
+                                           "let changeBy (t: mut T) (k: i64): unit = ()\n"
+                                           "let swap (a: mut T) (b: mut T): unit = ()\n"
+                                           "let changeAll (ts: mut list<T>): unit = ()\n"
+                                           "let run (f: unit -> unit): unit = f ()\n"
+                                           "let withNew (f: own T -> unit): unit = f (make 1)\n" };
+
+/// @return The messages about a program, each as `line: message`.
+[[nodiscard]] std::string mistakesIn(std::string_view source)
+{
+    auto const imported = exportsOf({ { .name = "M", .source = Module } });
+    auto const inferred =
+        inferredWith("import M\nopen M with (T, P, make, look, two, take, takeTwo, takePair, "
+                     "change, changeBy, swap, changeAll, run, withNew)\n"
+                         + std::string { source },
+                     imported);
+    auto text = std::string {};
+    for (auto const& each: inferred.diagnostics)
+        text += std::format("not inferred: {}\n", each.message);
+    auto reports = Reports {};
+    findLendingMistakes({ .file = inferred.file,
+                          .catalogue = Catalogue::builtIn(),
+                          .imported = imported,
+                          .part = nullptr,
+                          .ownership = nullptr },
+                        reports);
+    auto diagnostics = Diagnostics { "t.endo" };
+    std::move(reports).moveTo(diagnostics);
+    for (auto const& each: diagnostics.all())
+        text += std::format("{}: {}\n", each.range.line - 2, each.message);
+    return text;
+}
+
+struct Refused
+{
+    std::string_view source;
+    std::string_view message; ///< The start of the only one.
+};
+
+} // namespace
+
+TEST_CASE("Lending: programs that are right")
+{
+    auto const source = GENERATE(values<std::string_view>({
+        // Handing over
+        "let f (t: own T) = take t",
+        "let f (t: own T) =\n    let n = look t\n    take t\n    n",
+        "let f (t: own T) = t",
+        "let f () =\n    let t = make 1\n    let u = t\n    take u",
+        "let f () =\n    let a = make 1\n    let b = make 2\n    takeTwo a b",
+        "let f (t: own T) = Some t",
+        "let f () =\n    let t = make 1\n    look t + look t",
+        "let f () =\n    let t = make 1\n    two t t",
+        "let f () = make 1 |> take",
+        "let f (t: own T) = t |> take",
+        // A new value in the place of the old one
+        "let f () =\n    let mut t = make 1\n    take t\n    t <- make 2\n    take t",
+        // A part of it
+        "let f (p: own P) =\n    take p.a\n    take p.b",
+        "let f (p: own P) =\n    let s = p.a.s\n    takePair p\n    s",
+        // Lending for a change
+        "let f () =\n    let mut t = make 1\n    change (mut t)\n    changeBy (mut t) (look t)\n    take t",
+        "let f (t: mut T) = change (mut t)",
+        "let f (p: mut P) = swap (mut p.a) (mut p.b)",
+        "let f () =\n    let mut a = make 1\n    let mut b = make 2\n    swap (mut a) (mut b)",
+        // Each way by itself
+        "let f (t: own T) (b: bool) = if b then take t else take t",
+        "let f (t: own T) (b: bool) = if b then take t",
+        "let f (t: own T) (b: bool) =\n    if b then take t else ignore (look t)",
+        "let f (t: own T) (n: i64) =\n    match n with\n    | 1 -> take t\n    | 2 -> ()\n    | _ -> take t",
+        // A loop with its own values
+        "let f () =\n    for i in [1..3] do\n        let t = make i\n        take t",
+        "let f () =\n    let mut t = make 0\n    for i in [1..3] do\n        take t\n        t <- make i",
+        "let f (t: own T) =\n    while true do\n        take t\n        break",
+        "let f (ts: list<T>) =\n    for t in ts do\n        ignore (look t)",
+        // Taken apart
+        "let f (o: own option<T>) =\n    match o with\n    | Some t -> take t\n    | None -> ()",
+        "let f (o: option<T>) =\n    match o with\n    | Some t -> look t\n    | None -> 0",
+        "let f () =\n    match Some (make 1) with\n    | Some t -> take t\n    | None -> ()",
+        "let f (a: own T) (b: own T) =\n    match (a, b) with\n    | (x, y) -> takeTwo x y",
+        // Functions
+        "let f () = withNew (fun t -> ignore (look t))",
+        "let f () = withNew (fun (t: own T) -> take t)",
+        "let f (t: T) = run (fun () -> ignore (look t))",
+        // What nobody owns
+        "let f (s: str) =\n    let a = s\n    let b = s\n    (a, b, s)",
+        "let f (xs: list<i64>) = xs @ xs",
+        "let f (t: T) = t.s",
+        "let f (t: T) = (t.n, t.s)",
+        // Cleaning up
+        "let f () =\n    let t = make 1\n    try\n        ignore (look t)\n    finally\n        take t",
+    }));
+    CAPTURE(source);
+    CHECK(mistakesIn(source).empty());
+}
+
+TEST_CASE("Lending: programs that are refused")
+{
+    auto const [source, message] = GENERATE(values<Refused>({
+        // Handed over is gone.
+        { "let f (t: own T) =\n    take t\n    look t", "3: 't' was handed over in line 4" },
+        { "let f (t: own T) =\n    take t\n    take t", "3: 't' was handed over in line 4" },
+        { "let f (t: own T) = takeTwo t t", "1: 't' was handed over in line 3" },
+        { "let f () =\n    let t = make 1\n    let u = t\n    look t", "4: 't' was handed over in line 5" },
+        { "let f (t: own T) = (t, t)", "1: 't' was handed over in line 3" },
+        { "let f (t: own T) =\n    let xs = [t]\n    look t", "3: 't' was handed over in line 4" },
+        { "let f (t: own T) = (t |> take; look t)", "1: 't' was handed over in line 3" },
+        { "let f (p: own P) =\n    take p.a\n    takePair p", "3: 'p.a' was handed over in line 4" },
+        { "let f (p: own P) =\n    takePair p\n    look p.b", "3: 'p' was handed over in line 4" },
+        // Lent is not kept.
+        { "let f (t: T) = take t", "1: 't' is only lent to this function" },
+        { "let f (t: T) = t", "1: 't' is only lent to this function" },
+        { "let f (t: T) = Some t", "1: 't' is only lent to this function" },
+        { "let f (t: mut T) = take t", "1: 't' is only lent to this function" },
+        { "let f (p: P) = p.a", "1: 'p.a' is only lent to this function" },
+        { "let f (o: option<T>) =\n    match o with\n    | Some t -> take t\n    | None -> ()",
+          "3: 'o.Some' is only lent to this function" },
+        { "let f (ts: own list<T>) = take ts[0]", "1: 'ts[]' is one of several" },
+        { "let f (ts: own list<T>) =\n    for t in ts do\n        take t", "3: 'ts[]' is one of several" },
+        // Many look, or one changes.
+        { "let f () =\n    let mut t = make 1\n    swap (mut t) (mut t)", "3: nothing else can use 't'" },
+        { "let f (ts: mut list<T>) = swap (mut ts[0]) (mut ts[1])", "1: nothing else can use 'ts[]'" },
+        { "let f (p: mut P) (g: mut P -> T -> unit) = g (mut p) p.a", "1: nothing else can use 'p'" },
+        { "let f (g: T -> mut T -> unit) =\n    let mut t = make 1\n    g t (mut t)",
+          "3: 't' cannot be changed or handed over while the same call looks at it" },
+        { "let f (t: own T) (g: T -> own T -> unit) = g t t",
+          "1: 't' cannot be changed or handed over while the same call looks at it" },
+        { "let f () =\n    let t = make 1\n    change (mut t)", "3: 't' cannot be changed" },
+        { "let f (t: T) = change (mut t)", "1: 't' cannot be changed" },
+        { "let f () =\n    let mut t = make 1\n    change t", "3: the function changes this argument" },
+        { "let f () =\n    let mut t = make 1\n    look (mut t)",
+          "3: the function does not change this argument" },
+        { "let f () =\n    let mut t = make 1\n    let u = (mut t)\n    ()",
+          "3: a value is lent with 'mut' only" },
+        // Where ways meet
+        { "let f (t: own T) (b: bool) =\n    if b then take t\n    look t",
+          "3: 't' was handed over in line 4" },
+        { "let f (t: own T) (n: i64) =\n    match n with\n    | 1 -> take t\n    | _ -> ()\n    take t",
+          "5: 't' was handed over in line 5" },
+        { "let f (t: own T) (b: bool) =\n    ignore (b && (take t; true))\n    look t",
+          "3: 't' was handed over in line 4" },
+        // Loops
+        { "let f (t: own T) =\n    for i in [1..3] do\n        take t",
+          "3: 't' is handed over here in each round" },
+        { "let f (t: own T) =\n    while true do\n        ignore (look t)\n        take t",
+          "3: 't' was handed over in line 6" },
+        { "let f (t: own T) (b: bool) =\n    while true do\n        if b then\n            take t\n          "
+          "  continue\n"
+          "        break",
+          "4: 't' is handed over here in each round" },
+        { "let f (t: own T) (b: bool) =\n    while b do\n        take t\n        break\n    look t",
+          "5: 't' was handed over in line 5" },
+        { "let f (t: own T) = [for i in [1..3] -> take t]", "1: 't' is handed over here in each round" },
+        // Ways out
+        { "let f (t: own T) =\n    try\n        take t\n    finally\n        ignore (look t)",
+          "5: 't' was handed over in line 5" },
+        // Functions that can run more than once
+        { "let f (t: own T) = run (fun () -> take t)", "1: 't' is from outside of this function" },
+        { "let f (t: own T) = lazy (take t)", "1: 't' is from outside of this function" },
+        { "let f (t: own T) =\n    let g () = take t\n    g ()", "2: 't' is from outside of this function" },
+        { "let t = make 1\nlet f () = take t", "2: 't' is from outside of this function" },
+        { "let t = make 1\ntake t\nignore (look t)", "3: 't' was handed over in line 4" },
+    }));
+    CAPTURE(source);
+    auto const text = mistakesIn(source);
+    CHECK(text.starts_with(message));
+    CHECK(std::ranges::count(text, '\n') == 1);
+}
+
+TEST_CASE("Lending: the time grows with the size of the function")
+{
+    // Each loop is looked at until nothing changes, also one in another one.
+    auto source = std::string { "let f (t: own T) (b: bool) =\n" };
+    for (auto const level: std::views::iota(1, 40))
+        source += std::string(static_cast<std::size_t>(level) * 4, ' ') + "while b do\n";
+    source += std::string(160, ' ') + "ignore (look t)\n";
+    auto const start = std::chrono::steady_clock::now();
+    CHECK(mistakesIn(source).empty());
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds { 20 });
+}

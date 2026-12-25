@@ -1,0 +1,853 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#include <core/Overloaded.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <map>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <frontend/check/FileNames.hpp>
+#include <frontend/check/HeldTypes.hpp>
+#include <frontend/check/Lending.hpp>
+#include <frontend/check/LendingPaths.hpp>
+#include <frontend/check/ValueParts.hpp>
+
+namespace endo::frontend
+{
+
+namespace
+{
+    using syntax::Passing;
+
+    /// What happens to the value of an expression.
+    enum class Want : uint8_t
+    {
+        Look, ///< It is only looked at.
+        Keep, ///< It is stored, given out or handed over, so it needs an owner.
+    };
+
+    /// How a name has its value.
+    enum class Holding : uint8_t
+    {
+        Owns,    ///< It is the owner, or a part of what the owner has.
+        Looks,   ///< It is a parameter that is lent for looking.
+        Changes, ///< It is a parameter that is lent for changing.
+    };
+
+    /// What is known about a name.
+    struct Holder
+    {
+        Holding holding {};
+        LentPlace place; ///< Itself, or for a name in a pattern the part of the value that it stands for.
+        std::size_t depth {};   ///< In how many functions it is.
+        bool canChange = false; ///< Whether it can be written: a `let mut` or a `mut` parameter.
+    };
+
+    /// A name, field or element in the program.
+    struct Place
+    {
+        LentPlace place;
+        Holder const* holder {};                  ///< Of the name; null for one that nothing is known about.
+        std::vector<syntax::Expr const*> indices; ///< The indices in it, from left to right.
+    };
+
+    /// A call without its pipes: `x |> f a` is `f a x`.
+    struct Application
+    {
+        syntax::Expr const* callee {};
+        std::vector<syntax::Expr const*> arguments;
+    };
+
+    [[nodiscard]] syntax::Expr const& withoutParens(syntax::Expr const& expr)
+    {
+        auto const* inner = &expr;
+        while (true)
+        {
+            auto const* const paren = std::get_if<syntax::Paren>(&inner->node);
+            if (paren == nullptr || paren->lending)
+                return *inner;
+            inner = paren->inner.get();
+        }
+    }
+
+    /// The types that a file and its modules declare with `own type`.
+    class OwnTypes
+    {
+      public:
+        explicit OwnTypes(RuleInput const& input)
+        {
+            add(input.file.resolved.file.statements, "");
+            for (auto const* const module: reachableModules(input.imported))
+                for (auto const& [name, type]: module->types)
+                    if (type.isOwned)
+                        _names.emplace(module->name, name);
+        }
+
+        [[nodiscard]] bool operator()(typedtree::Type const& type) const
+        {
+            auto const* const named = std::get_if<typedtree::NamedType>(&type);
+            return named != nullptr && _names.contains({ named->module, named->name });
+        }
+
+      private:
+        void add(std::span<syntax::StmtPtr const> statements, std::string const& prefix)
+        {
+            for (auto const& statement: statements)
+                if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node))
+                {
+                    if (type->owned)
+                        _names.emplace("", prefix + type->name.name);
+                }
+                else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))
+                {
+                    add(statementsOf(*module), std::format("{}{}.", prefix, module->name.name));
+                }
+        }
+
+        std::set<std::pair<std::string, std::string>> _names; ///< Module and name.
+    };
+
+    /// Follows the program along each way.
+    class LendingWalk
+    {
+      public:
+        LendingWalk(RuleInput const& input, Reports& reports):
+            _file { input.file },
+            _owned { input.file, input.imported, OwnTypes { input }, HeldTypes::Content::AlsoLater },
+            _reports { reports }
+        {
+        }
+
+        void run() { through(std::span { _file.resolved.file.statements }, Want::Look); }
+
+      private:
+        // {{{ Reports
+
+        void error(SourceRange const& range, std::string message, std::string hint)
+        {
+            // A loop is looked at until nothing changes any more.
+            if (_reported.emplace(range, message).second)
+                _reports.error(range, std::move(message), std::move(hint));
+        }
+
+        void report(LendingPaths::Conflict const& conflict, syntax::Expr const& expr)
+        {
+            if (!conflict)
+                return;
+            auto const name = textOf(conflict->place);
+            auto const line = conflict->earlier.line;
+            switch (conflict->kind)
+            {
+                case LendingConflict::Kind::Gone:
+                    error(expr.range,
+                          conflict->earlier == expr.range
+                              ? std::format(
+                                    "'{}' is handed over here in each round, but it is there only once", name)
+                              : std::format(
+                                    "'{}' was handed over in line {}, so it cannot be used here", name, line),
+                          "use it before, or let the function that got it give it back");
+                    break;
+                case LendingConflict::Kind::LentToLook:
+                    error(expr.range,
+                          std::format("'{}' cannot be changed or handed over while the same call looks at it",
+                                      name),
+                          "do one after the other");
+                    break;
+                case LendingConflict::Kind::LentToChange:
+                    error(expr.range,
+                          std::format(
+                              "nothing else can use '{}' while the call in line {} changes it", name, line),
+                          "do one after the other");
+                    break;
+            }
+        }
+
+        [[nodiscard]] std::string textOf(LentPlace const& place) const
+        {
+            auto const known = _texts.find(place.name);
+            auto text = known == _texts.end() ? std::string { "it" } : known->second;
+            for (auto const& part: place.parts)
+                text += part == LentPlace::Element ? part : "." + part;
+            return text;
+        }
+
+        // }}}
+        // {{{ Names
+
+        [[nodiscard]] bool isOwned(syntax::NodeId node)
+        {
+            auto const type = _file.typeOf.find(node);
+            return type != _file.typeOf.end() && _owned.holds(type->second);
+        }
+
+        [[nodiscard]] std::optional<LentName> nameOf(syntax::NodeId node) const
+        {
+            auto const target = _file.resolved.targets.find(node);
+            if (target == _file.resolved.targets.end())
+                return std::nullopt;
+            if (auto const* const local = std::get_if<LocalRef>(&target->second))
+                return local->local;
+            if (auto const* const topLevel = std::get_if<TopLevelRef>(&target->second))
+                return topLevel->binding;
+            return std::nullopt;
+        }
+
+        /// Makes the names of a pattern known.
+        /// @param like How they have their values. Its place is that of the whole value, if it has one.
+        /// @param hasPlace Whether the names stand for parts of a value that has a name already.
+        void define(syntax::Pattern const& pattern, Holder const& like, bool hasPlace)
+        {
+            auto const part = [&](syntax::Pattern const& inner, std::string step) {
+                auto holder = like;
+                holder.place.parts.push_back(std::move(step));
+                define(inner, holder, hasPlace);
+            };
+            std::visit(core::Overloaded {
+                           [&](syntax::NamePattern const& node) {
+                               auto const name = nameOf(pattern.id);
+                               if (!name)
+                                   return;
+                               auto holder = like;
+                               if (!hasPlace)
+                                   holder.place = { .name = *name, .parts = {} };
+                               _holders.insert_or_assign(*name, std::move(holder));
+                               _texts.insert_or_assign(*name, node.name);
+                               _paths.forget(*name);
+                           },
+                           [&](syntax::TuplePattern const& node) {
+                               for (auto const& [index, each]:
+                                    std::views::zip(std::views::iota(0U), node.elements))
+                                   part(*each, std::to_string(index));
+                           },
+                           [&](syntax::ConstructorPattern const& node) {
+                               if (node.argument)
+                                   part(*node.argument, node.name);
+                           },
+                           [&](syntax::RecordPattern const& node) {
+                               for (auto const& field: node.fields)
+                                   part(*field.pattern, field.name);
+                           },
+                           [&](syntax::ListPattern const& node) {
+                               for (auto const& each: node.elements)
+                                   part(*each, LentPlace::Element);
+                           },
+                           [&](syntax::ConsPattern const& node) {
+                               part(*node.head, LentPlace::Element);
+                               part(*node.tail, LentPlace::Element);
+                           },
+                           [&](syntax::AsPattern const& node) {
+                               define(*node.pattern, like, hasPlace);
+                               define(*node.name, like, hasPlace);
+                           },
+                           [&](syntax::OrPattern const& node) {
+                               for (auto const& each: node.alternatives)
+                                   define(*each, like, hasPlace);
+                           },
+                           [](auto const& /*node*/) {},
+                       },
+                       pattern.node);
+        }
+
+        /// Makes the names of a pattern known that takes a new value apart.
+        void defineOwner(syntax::Pattern const& pattern, syntax::LetKind kind = syntax::LetKind::Plain)
+        {
+            define(pattern,
+                   { .holding = Holding::Owns,
+                     .place = {},
+                     .depth = _depth,
+                     .canChange = kind == syntax::LetKind::Mutable },
+                   false);
+        }
+
+        /// Makes the names of a pattern known that looks into a value with a name.
+        void defineParts(syntax::Pattern const& pattern, Place const& whole)
+        {
+            auto holder = whole.holder != nullptr ? *whole.holder : Holder {};
+            holder.place = whole.place;
+            define(pattern, holder, true);
+        }
+
+        /// @return What an expression names; nothing if it computes something.
+        [[nodiscard]] std::optional<Place> placeOf(syntax::Expr const& whole)
+        {
+            auto const& expr = withoutParens(whole);
+            if (auto const* const index = std::get_if<syntax::Index>(&expr.node))
+            {
+                auto place = placeOf(*index->base);
+                if (place)
+                {
+                    place->place.parts.emplace_back(LentPlace::Element);
+                    place->indices.push_back(index->index.get());
+                }
+                return place;
+            }
+            auto const* const field = std::get_if<syntax::Field>(&expr.node);
+            if (field != nullptr && !_file.resolved.targets.contains(expr.id))
+            {
+                if (_file.members.contains(expr.id) || field->access != syntax::FieldAccess::Direct)
+                    return std::nullopt;
+                auto place = placeOf(*field->base);
+                if (place)
+                    place->place.parts.push_back(field->name);
+                return place;
+            }
+            auto const name = nameOf(expr.id);
+            if (!name)
+                return std::nullopt;
+            auto const known = _holders.find(*name);
+            if (known == _holders.end())
+                return Place { .place = { .name = *name, .parts = {} }, .holder = nullptr, .indices = {} };
+            return Place { .place = known->second.place, .holder = &known->second, .indices = {} };
+        }
+
+        void lookAtIndices(Place const& place)
+        {
+            for (auto const* const index: place.indices)
+                through(*index, Want::Look);
+        }
+
+        /// Hands over what is at a place.
+        void handOver(syntax::Expr const& expr, Place const& place)
+        {
+            auto const name = textOf(place.place);
+            auto const* const holder = place.holder;
+            if (holder == nullptr || holder->depth != _depth)
+                error(expr.range,
+                      std::format("'{}' is from outside of this function, which can run more than once, so "
+                                  "it cannot be "
+                                  "handed over here",
+                                  name),
+                      "give it to the function as a parameter with 'own'");
+            else if (holder->holding != Holding::Owns)
+                error(expr.range,
+                      std::format("'{}' is only lent to this function, so it cannot keep it or give it on",
+                                  name),
+                      "write 'own' in front of the type of the parameter");
+            else if (std::ranges::contains(place.place.parts, LentPlace::Element))
+                error(expr.range,
+                      std::format("'{}' is one of several, and cannot be taken out here", name),
+                      "take the whole apart with 'match', or hand over the whole");
+            else if (auto const conflict = _paths.take(place.place, expr.range))
+                report(conflict, expr);
+            else
+                for (auto& each: _cleanups)
+                    std::ignore = each.take(place.place, expr.range);
+        }
+
+        // }}}
+        // {{{ Ways
+
+        /// Runs several parts of which the program takes one, and joins the ways at their ends.
+        class Ways
+        {
+          public:
+            explicit Ways(LendingPaths& paths): _paths { paths }, _start { paths }, _end { paths }
+            {
+                _end.leave();
+            }
+
+            /// Begins another way from the start.
+            void begin() { _paths = _start; }
+
+            /// Ends the current way.
+            void end() { std::ignore = _end.join(_paths); }
+
+            /// Goes on behind all of them.
+            void finish() { _paths = _end; }
+
+          private:
+            LendingPaths& _paths;
+            LendingPaths _start;
+            LendingPaths _end;
+        };
+
+        void maybe(auto const& part)
+        {
+            auto ways = Ways { _paths };
+            ways.end();
+            part();
+            ways.end();
+            ways.finish();
+        }
+
+        /// A `?` or a command can leave here.
+        void canFail()
+        {
+            if (!_failures.empty())
+                std::ignore = _failures.back().join(_paths);
+        }
+
+        /// The ways that leave a loop, or go on with its next round.
+        struct Loop
+        {
+            LendingPaths broken;
+            LendingPaths continued;
+        };
+
+        void loop(auto const& head, auto const& body)
+        {
+            auto nowhere = _paths;
+            nowhere.leave();
+            auto start = _paths;
+            auto after = nowhere;
+            for (auto isChanged = true; isChanged;)
+            {
+                _paths = start;
+                head();
+                after = _paths;
+                _loops.push_back({ .broken = nowhere, .continued = nowhere });
+                body();
+                auto const ends = std::move(_loops.back());
+                _loops.pop_back();
+                std::ignore = after.join(ends.broken);
+                // What is gone only gets more, and there are only so many names.
+                auto const isMore = start.join(_paths);
+                isChanged = start.join(ends.continued) || isMore;
+            }
+            _paths = after;
+        }
+
+        /// Looks at a function, which runs later, or more than once.
+        void function(std::span<syntax::Parameter const> parameters, auto const& body)
+        {
+            auto const before = _paths;
+            auto const loops = std::exchange(_loops, {});
+            auto const failures = std::exchange(_failures, {});
+            auto const cleanups = std::exchange(_cleanups, {});
+            ++_depth;
+            for (auto const& each: parameters)
+            {
+                auto const holding = each.passing == Passing::Take     ? Holding::Owns
+                                     : each.passing == Passing::Change ? Holding::Changes
+                                                                       : Holding::Looks;
+                define(*each.pattern,
+                       { .holding = holding,
+                         .place = {},
+                         .depth = _depth,
+                         .canChange = holding == Holding::Changes },
+                       false);
+            }
+            body();
+            --_depth;
+            _cleanups = cleanups;
+            _failures = failures;
+            _loops = loops;
+            _paths = before;
+        }
+
+        // }}}
+        // {{{ Expressions
+
+        [[nodiscard]] std::optional<Application> applicationOf(syntax::Expr const& whole) const
+        {
+            auto const& expr = withoutParens(whole);
+            if (auto const* const call = std::get_if<syntax::Call>(&expr.node))
+            {
+                auto inner = applicationOf(*call->callee);
+                auto result =
+                    inner ? *std::move(inner) : Application { .callee = call->callee.get(), .arguments = {} };
+                for (auto const& argument: call->arguments)
+                    result.arguments.push_back(argument.get());
+                return result;
+            }
+            auto const* const binary = std::get_if<syntax::Binary>(&expr.node);
+            if (binary == nullptr || binary->op != syntax::BinaryOp::Pipe)
+                return std::nullopt;
+            auto inner = applicationOf(*binary->right);
+            auto result =
+                inner ? *std::move(inner) : Application { .callee = binary->right.get(), .arguments = {} };
+            result.arguments.push_back(binary->left.get());
+            return result;
+        }
+
+        void apply(Application const& application)
+        {
+            auto const& callee = withoutParens(*application.callee);
+            auto const loans = _paths.loans();
+            auto const isCase = caseOf(_file, callee) != nullptr;
+            if (!isCase)
+                through(callee, Want::Look);
+            auto const modes = _file.passing.find(callee.id);
+            for (auto const& [index, argument]:
+                 std::views::zip(std::views::iota(std::size_t { 0 }), application.arguments))
+            {
+                auto const hasMode = modes != _file.passing.end() && index < modes->second.size();
+                give(*argument, isCase ? Passing::Take : hasMode ? modes->second[index] : Passing::Look);
+            }
+            _paths.end(loans);
+            auto const target = _file.resolved.targets.find(callee.id);
+            if (target == _file.resolved.targets.end())
+                return;
+            if (auto const* const builtin = std::get_if<BuiltinRef>(&target->second);
+                builtin != nullptr && builtin->name == "exit")
+                _paths.leave();
+        }
+
+        /// Gives an argument to a function.
+        void give(syntax::Expr const& argument, Passing passing)
+        {
+            auto const* const paren = std::get_if<syntax::Paren>(&argument.node);
+            auto const isLent = paren != nullptr && paren->lending.has_value();
+            if (isLent && passing != Passing::Change)
+            {
+                error(argument.range, "the function does not change this argument", "leave out the 'mut'");
+                return;
+            }
+            if (!isLent && passing == Passing::Change)
+            {
+                error(argument.range,
+                      "the function changes this argument",
+                      "write (mut x), so that one can see it here too");
+                return;
+            }
+            if (passing == Passing::Take)
+            {
+                through(argument, Want::Keep);
+                return;
+            }
+            auto const& expr = isLent ? *paren->inner : argument;
+            auto const place = placeOf(expr);
+            if (!place)
+            {
+                through(expr, Want::Look);
+                return;
+            }
+            lookAtIndices(*place);
+            if (isLent && (place->holder == nullptr || !place->holder->canChange))
+                error(expr.range,
+                      std::format("'{}' cannot be changed", textOf(place->place)),
+                      "only a 'let mut' or a parameter with 'mut' can be lent for that");
+            else
+                report(_paths.lend(place->place, isLent ? LentFor::Changing : LentFor::Looking, expr.range),
+                       expr);
+        }
+
+        void assign(syntax::Binary const& node)
+        {
+            through(*node.right, Want::Keep);
+            auto const place = placeOf(*node.left);
+            if (!place)
+            {
+                through(*node.left, Want::Look);
+                return;
+            }
+            lookAtIndices(*place);
+            report(_paths.put(place->place), *node.left);
+        }
+
+        void throughArms(std::span<syntax::Arm const> arms, Want want, auto const& defineNames)
+        {
+            auto ways = Ways { _paths };
+            for (auto const& arm: arms)
+            {
+                ways.begin();
+                defineNames(*arm.pattern);
+                if (arm.guard)
+                    through(*arm.guard, Want::Look);
+                through(*arm.body, want);
+                ways.end();
+            }
+            ways.finish();
+        }
+
+        void through(syntax::Match const& node, Want want)
+        {
+            auto const place = placeOf(*node.subject);
+            if (place)
+                report(_paths.look(place->place), *node.subject);
+            else
+                through(*node.subject, Want::Keep);
+            throughArms(node.arms, want, [&](syntax::Pattern const& pattern) {
+                if (place)
+                    defineParts(pattern, *place);
+                else
+                    defineOwner(pattern);
+            });
+        }
+
+        void through(syntax::If const& node, Want want)
+        {
+            auto end = _paths;
+            end.leave();
+            for (auto const& branch: node.branches)
+            {
+                through(*branch.condition, Want::Look);
+                auto const otherwise = _paths;
+                through(*branch.body, want);
+                std::ignore = end.join(_paths);
+                _paths = otherwise;
+            }
+            if (node.otherwise)
+                through(*node.otherwise, want);
+            std::ignore = _paths.join(end);
+        }
+
+        void through(syntax::TryWith const& node, Want want)
+        {
+            auto failed = _paths;
+            failed.leave();
+            _failures.push_back(std::move(failed));
+            through(*node.body, want);
+            failed = std::move(_failures.back());
+            _failures.pop_back();
+            auto after = std::exchange(_paths, failed);
+            throughArms(node.arms, want, [&](syntax::Pattern const& pattern) { defineOwner(pattern); });
+            std::ignore = after.join(_paths);
+            _paths = std::move(after);
+        }
+
+        void through(syntax::TryFinally const& node, Want want)
+        {
+            // It runs behind each way out of the body, so it can only use what none of them has handed over.
+            _cleanups.push_back(_paths);
+            through(*node.body, want);
+            auto after = std::exchange(_paths, std::move(_cleanups.back()));
+            _cleanups.pop_back();
+            through(*node.cleanup, Want::Look);
+            _paths = std::move(after);
+        }
+
+        /// One round for each element of a list.
+        void throughRounds(syntax::Expr const& source, syntax::Pattern const& pattern, auto const& body)
+        {
+            auto const place = placeOf(source);
+            if (place)
+            {
+                lookAtIndices(*place);
+                report(_paths.look(place->place), source);
+            }
+            else
+            {
+                through(source, Want::Keep);
+            }
+            loop([] {},
+                 [&] {
+                     if (place)
+                     {
+                         auto element = *place;
+                         element.place.parts.emplace_back(LentPlace::Element);
+                         defineParts(pattern, element);
+                     }
+                     else
+                     {
+                         defineOwner(pattern);
+                     }
+                     body();
+                 });
+        }
+
+        void throughGenerators(syntax::Comprehension const& node, std::size_t next)
+        {
+            if (next == node.generators.size())
+            {
+                through(*node.body, Want::Keep);
+                return;
+            }
+            auto const& generator = node.generators[next];
+            throughRounds(*generator.source, *generator.pattern, [&] {
+                if (generator.guard)
+                    through(*generator.guard, Want::Look);
+                throughGenerators(node, next + 1);
+            });
+        }
+
+        void through(syntax::Binary const& node, Want /*want*/)
+        {
+            using enum syntax::BinaryOp;
+            switch (node.op)
+            {
+                case Assign: assign(node); break;
+                case And:
+                case Or:
+                    through(*node.left, Want::Look);
+                    maybe([&] { through(*node.right, Want::Look); });
+                    break;
+                case Default:
+                    through(*node.left, Want::Keep);
+                    maybe([&] { through(*node.right, Want::Keep); });
+                    break;
+                case Cons:
+                case Append:
+                case ComposeForward:
+                case ComposeBackward:
+                    through(*node.left, Want::Keep);
+                    through(*node.right, Want::Keep);
+                    break;
+                default:
+                    through(*node.left, Want::Look);
+                    through(*node.right, Want::Look);
+                    break;
+            }
+        }
+
+        template <typename Node>
+        static constexpr bool StoresItsParts =
+            std::is_same_v<Node, syntax::Tuple> || std::is_same_v<Node, syntax::List>
+            || std::is_same_v<Node, syntax::Record> || std::is_same_v<Node, syntax::Update>;
+
+        /// Goes through an expression.
+        void through(syntax::Expr const& whole, Want want)
+        {
+            auto const& expr = withoutParens(whole);
+            if (auto const place = placeOf(expr))
+            {
+                lookAtIndices(*place);
+                if (want == Want::Keep && isOwned(expr.id))
+                    handOver(expr, *place);
+                else
+                    report(_paths.look(place->place), expr);
+                return;
+            }
+            if (auto const application = applicationOf(expr))
+            {
+                apply(*application);
+                return;
+            }
+            std::visit(
+                core::Overloaded {
+                    [&](syntax::Paren const& /*node*/) {
+                        error(expr.range,
+                              "a value is lent with 'mut' only to a function that changes it",
+                              "write: f (mut x)");
+                    },
+                    [&](syntax::Unary const& node) {
+                        through(*node.operand, node.op == syntax::UnaryOp::Propagate ? want : Want::Look);
+                        if (node.op == syntax::UnaryOp::Propagate)
+                            canFail();
+                    },
+                    [&](syntax::CommandExpr const& node) {
+                        syntax::forEachChild(node, [&](auto const& child) { lookAt(child); });
+                        canFail();
+                    },
+                    [&](syntax::Lambda const& node) {
+                        function(node.parameters, [&] { through(*node.body, Want::Keep); });
+                    },
+                    [&](syntax::PlaceholderLambda const& node) {
+                        function({}, [&] { through(*node.body, Want::Keep); });
+                    },
+                    [&](syntax::Lazy const& node) { function({}, [&] { through(*node.body, Want::Keep); }); },
+                    [&](syntax::Seq const& node) {
+                        function({}, [&] {
+                            syntax::forEachChild(node, [&](auto const& child) { lookAt(child); });
+                        });
+                    },
+                    [&](syntax::LetIn const& node) {
+                        through(*node.definition, Want::Look);
+                        through(*node.body, want);
+                    },
+                    [&](syntax::Block const& node) { through(std::span { node.statements }, want); },
+                    [&](syntax::Comprehension const& node) { throughGenerators(node, 0); },
+                    [&](syntax::Unreachable const& /*node*/) { _paths.leave(); },
+                    [&]<typename Node>(Node const& node) {
+                        if constexpr (requires { this->through(node, want); })
+                            through(node, want);
+                        else
+                            syntax::forEachChild(node, [&](auto const& child) {
+                                lookAt(child, StoresItsParts<Node> ? Want::Keep : Want::Look);
+                            });
+                    },
+                },
+                expr.node);
+        }
+
+        /// Goes through a part of something, if it is an expression or statement.
+        template <typename Part>
+        void lookAt(Part const& part, Want want = Want::Look)
+        {
+            if constexpr (std::is_same_v<Part, syntax::Expr> || std::is_same_v<Part, syntax::Stmt>)
+                through(part, want);
+        }
+
+        // }}}
+        // {{{ Statements
+
+        /// @param want What happens to the value of the last statement.
+        void through(std::span<syntax::StmtPtr const> statements, Want want)
+        {
+            for (auto const& statement: statements)
+                through(*statement, &statement == &statements.back() ? want : Want::Look);
+        }
+
+        void through(syntax::Binding const& binding, syntax::LetKind kind)
+        {
+            if (!binding.parameters.empty())
+            {
+                function(binding.parameters, [&] { through(*binding.body, Want::Keep); });
+                return;
+            }
+            through(*binding.body, Want::Keep);
+            defineOwner(*binding.target, kind);
+        }
+
+        void through(syntax::Stmt const& statement, Want want)
+        {
+            std::visit(core::Overloaded {
+                           [&](syntax::ExprStmt const& node) { through(*node.expr, want); },
+                           [&](syntax::Let const& node) {
+                               for (auto const& binding: node.bindings)
+                                   through(binding, node.kind);
+                           },
+                           [&](syntax::PropertyDecl const& node) {
+                               for (auto const& accessor: node.accessors)
+                                   function(accessor.function.parameters,
+                                            [&] { through(*accessor.function.body, Want::Keep); });
+                           },
+                           [&](syntax::ModuleDecl const& node) { through(statementsOf(node), Want::Look); },
+                           [&](syntax::While const& node) {
+                               loop([&] { through(*node.condition, Want::Look); },
+                                    [&] { through(*node.body, Want::Look); });
+                           },
+                           [&](syntax::For const& node) {
+                               throughRounds(
+                                   *node.source, *node.pattern, [&] { through(*node.body, Want::Look); });
+                           },
+                           [&](syntax::Break const& /*node*/) {
+                               if (!_loops.empty())
+                                   std::ignore = _loops.back().broken.join(_paths);
+                               _paths.leave();
+                           },
+                           [&](syntax::Continue const& /*node*/) {
+                               if (!_loops.empty())
+                                   std::ignore = _loops.back().continued.join(_paths);
+                               _paths.leave();
+                           },
+                           [&](syntax::Yield const& node) { through(*node.value, Want::Keep); },
+                           [](auto const& /*node*/) {},
+                       },
+                       statement.node);
+        }
+
+        // }}}
+
+        TypedFile const& _file;
+        HeldTypes _owned; ///< Finds values of an `own type`.
+        Reports& _reports;
+        LendingPaths _paths; ///< The state at the current place.
+        std::map<LentName, Holder> _holders;
+        std::map<LentName, std::string> _texts; ///< The names as they are written.
+        std::vector<Loop> _loops;               ///< The loops around the current place.
+        std::vector<LendingPaths> _failures; ///< For each `try … with` around it, the ways that fail in it.
+        std::vector<LendingPaths> _cleanups; ///< For each `try … finally`, all that is handed over in it.
+        std::size_t _depth = 0;              ///< In how many functions the current place is.
+        std::set<std::pair<SourceRange, std::string>> _reported;
+    };
+} // namespace
+
+void findLendingMistakes(RuleInput const& input, Reports& reports)
+{
+    LendingWalk { input, reports }.run();
+}
+
+} // namespace endo::frontend

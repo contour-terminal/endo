@@ -87,7 +87,7 @@ LendingPaths::Conflict LendingPaths::put(LentPlace const& place)
     return conflict;
 }
 
-void LendingPaths::forget(typedtree::LocalId name)
+void LendingPaths::forget(LentName const& name)
 {
     std::erase_if(_gone, [&](auto const& each) { return each.first.name == name; });
 }
@@ -104,7 +104,8 @@ bool LendingPaths::join(LendingPaths const& other)
         return false;
     if (!_isReachable)
     {
-        *this = other;
+        _isReachable = true;
+        _gone = other._gone;
         return true;
     }
     auto const before = _gone.size();

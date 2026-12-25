@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include <frontend/Diagnostic.hpp>
@@ -17,13 +18,16 @@
 namespace endo::frontend
 {
 
+/// What a place starts with: a local name, or one at the top level of the file.
+using LentName = std::variant<typedtree::LocalId, typedtree::BindingId>;
+
 /// A name, or a part of what it holds: `c`, `c.pending`, `rows[i]`.
 struct LentPlace
 {
     /// An element in a path. Two elements of one list may be the same one, so no index is kept.
     static constexpr auto Element = "[]";
 
-    typedtree::LocalId name {};     ///< The name.
+    LentName name;                  ///< The name.
     std::vector<std::string> parts; ///< The way from it: names of fields, and Element.
 
     auto operator<=>(LentPlace const&) const = default;
@@ -85,14 +89,17 @@ class LendingPaths
     [[nodiscard]] Conflict put(LentPlace const& place);
 
     /// Forgets a name whose block ends.
-    void forget(typedtree::LocalId name);
+    void forget(LentName const& name);
 
     /// @return How much is lent. For end().
     [[nodiscard]] std::size_t loans() const noexcept { return _loans.size(); }
 
     /// Ends all loans behind the first ones.
     /// @param count What loans() was in front of them.
-    void end(std::size_t count) { _loans.resize(count); }
+    void end(std::size_t count)
+    {
+        _loans.erase(_loans.begin() + static_cast<std::ptrdiff_t>(count), _loans.end());
+    }
 
     /// The program does not get here, as behind a `break`.
     void leave();
@@ -100,7 +107,8 @@ class LendingPaths
     [[nodiscard]] bool isReachable() const noexcept { return _isReachable; }
 
     /// Adds another way that leads to the same place. What is gone on one of them is gone.
-    /// @param other The state at its end. It has the same loans, unless one of them does not get here.
+    /// The loans stay: they end where the call ends that has them.
+    /// @param other The state at its end.
     /// @return Whether that changed something.
     bool join(LendingPaths const& other);
 

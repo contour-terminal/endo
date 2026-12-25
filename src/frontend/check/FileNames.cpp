@@ -140,6 +140,7 @@ namespace
             {
                 auto described = describe(*type);
                 described.isCollected = type->collected.has_value();
+                described.isOwned = type->owned.has_value();
                 interface.types.emplace(prefix + type->name.name, std::move(described));
             }
             else if (auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node))

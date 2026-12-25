@@ -166,6 +166,7 @@ struct ModuleType
     /// What it is made of. Nothing before the types are inferred, and if its declaration has an error.
     std::optional<TypeParts> parts;
     bool isCollected = false; ///< Whether it is marked with `gc`, see syntax::TypeDecl::collected.
+    bool isOwned = false;     ///< Whether it is marked with `own`, see syntax::TypeDecl::owned.
 };
 
 /// What other files can know about a module.
