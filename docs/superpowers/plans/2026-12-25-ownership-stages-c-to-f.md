@@ -1,0 +1,172 @@
+# Threads, Shared Memory, Counting and Our Own Collector (endo#280, Stages c to f) Implementation Plan
+
+> **For agentic workers:** do one task after the other, each with tests first. Steps use checkboxes.
+
+**Goal:** Endo programs use several processors without a data race and without a circle of locks, both shown before they
+run. Later, programs that do not say `gc` never run a collector, if a trial shows that this pays.
+
+**Design:** [ownership, threads and memory](../specs/2026-12-24-ownership-and-threads-design.md), approved on 24 December
+2026 with all six questions decided. Stages (a) and (b) are on `master`.
+
+**How detailed:** stage (c) is planned in tasks. (d) is planned as far as (c) does not change it. (e) starts with a trial
+whose result decides about (e) and (f), so these two have a gate and an outline, no tasks.
+
+| Stage | A program can | Risk |
+|---|---|---|
+| (c) | use threads and locks; what crosses is copied | medium: much of the host has to become safe for several threads |
+| (d) | share buffers of numbers without a copy; `Atomic` | medium: the first memory of our own |
+| (e) | share everything, and run without a collector | high: the data part of the engine anew, and a mistake of our compiler can then corrupt memory |
+| (f) | free circles in long scripts | low, if (e) stands |
+
+## Decisions
+
+| # | Decision | Reason |
+|---|---|---|
+| T1 | Each thread has a session of its own, with the same modules in the same order. `SharedModule` and `SharedRuntime` already load machine code once for all | A store of Isoline belongs to one thread at a time; collected objects cannot leave it |
+| T2 | A copy goes through a list of plain bytes, `Parcel`, not from store to store | The two stores are never used at the same time, a queue can hold it, and it is tested without threads |
+| T3 | The checker comes before the engine: `crosses`, `threads`, `shared n` and levels are checked before a thread can be started | As in stage (b): no version accepts a word without checking it |
+| T4 | Threads are started by the host in a pool that stays ready. If all are busy, a thread that waits for its own runs them itself | Appendix C of the design needs it |
+| T5 | Whatever a task adds runs under ThreadSanitizer in CI from its first day | A race that no test provokes is found by nobody |
+| T6 | Without `threads` in its `uses` line, a program starts and runs exactly as fast as today | The shell stays the main use |
+
+## Review focus
+
+1. **Something that crosses although it must not:** a `ref` behind a generic type, a function with `state`, a file handle.
+2. **A lock that stays taken:** after a failed check, `exit`, Ctrl-C, a trap.
+3. **A value that is closed twice or never,** when it is handed over between threads.
+4. **The host:** output, environment, working directory, open files, kept proofs, history.
+
+---
+
+## Stage (c): threads that copy
+
+| Task | Part | Needs |
+|---|---|---|
+| c1 | The limit `crosses`, and "holding counts as using" | |
+| c2 | The effects `threads` and `shared n`; `process` no longer hides `state` | c1 |
+| c3 | `Parcel`: a value as bytes and back | |
+| c4 | The host, safe for several threads | |
+| c5 | A pool of sessions; `Thread.both`, `Thread.map`, `Thread.each` | c1 to c4 |
+| c6 | Mistakes: failed checks, Ctrl-C, traps | c5 |
+| c7 | `Lock` with levels that are written | c2, c6 |
+| c8 | Owned values and handles that cross; `Thread.serve` | c5, c7 |
+| c9 | The prover, documentation, examples, playground | all |
+
+### Task c1: What may cross
+
+**Files:** `check/{Scheme,Signatures,HeldTypes,EffectWalk*}`, one row of `TypeLimit`.
+
+- Found from the body for private functions, written in exported ones, as `ordered` is.
+- [ ] Tests: every row of the design's table "What may cross"; the function `hide` of the design; all of the library in a
+  table that a test holds.
+
+### Task c2: Effects
+
+- A number at an effect, `shared 10`, the smallest level that a function takes. Joined, inferred, and written by `--fix`.
+- [ ] Tests: `cd` and `Env.set` in the function of a thread are errors that name `state`; levels through two functions.
+
+### Task c3: `Parcel`
+
+**Files:** new `src/runtime/Parcel.{hpp,cpp}`.
+
+- Every level 1 value, without recursion over its depth, and one text or list that is used twice stays one.
+- [ ] Tests: random values there and back; a list with 10^6 elements; each kind that must not cross is refused by the C++
+  code as well, so that a mistake of the checker is an error and no broken memory.
+
+### Task c4: The host
+
+- One table with every native function: safe as it is, behind a lock of the host, or only on the main thread. A new native
+  without a row does not build.
+- Output of one `println` stays in one piece.
+- [ ] Tests under ThreadSanitizer: eight sessions that print, read files and ask for the environment.
+
+### Task c5: Threads
+
+- `Thread.both`, `Thread.map`, `Thread.each`; results in the order of the input. Top-level names that the function uses go
+  along. `Thread.map` does not start more threads than there are processors.
+- [ ] Tests: the examples of the design; a thread that starts threads; 10,000 small tasks.
+- [ ] Measure: start of a program without threads (T6), the cost of a task, and from which size on `Thread.map` pays.
+
+### Task c6: Mistakes
+
+- A failed check stops the others as Ctrl-C does, and values are finished. The first failure is the one that is told.
+- [ ] Tests: each way out of the review focus, in the first, a middle and the last thread, 1,000 times each in random order.
+
+### Task c7: Locks
+
+- `Lock.make`, `Lock.at`, `Lock.read`, `Lock.change`, `Lock.changeWith`; the content is copied in and out. A lock whose
+  change was stopped is broken, and says so to whoever asks.
+- Refused while a lock is held: `threads`, `diverge`, functions whose effects are not stated, a lock that is not higher.
+- [ ] Tests: `sell` and `journal` of the design; the pool of connections; a random program with locks never hangs, run with
+  a time limit.
+
+### Task c8: Handing over
+
+- A host handle moves to another session; the giver forgets it and does not close it.
+- [ ] Tests: a small web server in `examples/`, with 1,000 connections, closed exactly once each.
+
+### Task c9: Everything once
+
+- The prover reads `Thread.map f` as `map f`. The content of a lock is unknown at each `change`, except for the condition of
+  its type, which has to hold again at the end.
+- [ ] Documentation `docs/language/threads.md`, a row on the page about safety, the page on trust.
+- [ ] The playground says that it has no threads.
+
+**(c) is done when** the server example runs for ten minutes under ThreadSanitizer without a finding, on Linux and macOS,
+and all tests pass on Windows.
+
+---
+
+## Stage (d): buffers in memory of our own
+
+| Task | Part |
+|---|---|
+| d1 | An allocator in linear memory, written in WebAssembly, tested alone with random calls against a simple model; it is whole again after a trap at any instruction |
+| d2 | `Buffer` of numbers, `bool` and bytes there. No program notices, except by its speed; other elements stay as they are |
+| d3 | Shared memory, only for programs with `threads`: the library exists once with and once without sharing |
+| d4 | A buffer lent to threads for reading without a copy. Handed over, it changes its owner without one |
+| d5 | `Atomic` for whole numbers and `bool`, sequentially consistent |
+| d6 | Files and network read into a `Buffer` of bytes and write from one, without a copy |
+
+- [ ] Before d2, measure: `Buffer` against `list`. Today, 1,000,000 appends and reads take 234 ms with a `Buffer` and 140 ms
+  with a list (endo daa2f0c6), so today's `Buffer` is no gain yet.
+- [ ] After d4, measure: a sum over 10^8 numbers on 1, 2, 4 and 8 threads.
+
+**(d) is done when** `Buffer` is faster than `list` for every operation that both have, and d4 grows with the threads.
+
+---
+
+## Gate: the trial for stage (e)
+
+A trial in a branch of its own, thrown away afterwards. It has lists, texts, closures and one trap, compiled by hand-made
+rules, no complete compiler. It answers:
+
+| Question | Go on if |
+|---|---|
+| Speed of `map`, `filter`, texts and a tree, against today's | none is slower than 1.2 times, and at least half are faster |
+| Memory for a list of 10^6 numbers | at most two thirds of today's |
+| Longest stop | under 1 ms, where today's collector needs more |
+| After a trap in the middle of `allocate` | the heap is whole again, in every one of 10^5 random trials |
+| Size of the pass for last uses | it can be tested alone, against a simple model |
+
+The numbers are written into this plan. **If one of them fails, (e) and (f) are not built,** everything before stays, and
+#280 is closed with the reason. The owner sees the result in any case, since (e) gives up something: today a mistake of our
+compiler cannot corrupt the memory of a program.
+
+## Outline of (e) and (f)
+
+- **(e)** Last uses and releases as a pass in front of the code generator; objects in linear memory (about 700 lines of
+  `runtime.wat`, nine files of `src/codegen`, the inside of `Values`); function values as numbers in a table; a collection
+  between two commands of the prompt; marks for what is shared; both engines side by side until the old one goes.
+- **(f)** Trial deletion for values of `gc` types, started by making one.
+
+## Afterwards, in any order
+
+`Thread.scope`, computed levels with the prover, channels, limits on effects such as paths and hosts.
+
+## The order of everything
+
+1. The open pull requests of today (endo#297, endo#286).
+2. [The proofs that are left](2026-12-25-proofs-that-are-left.md): what they add is used by `Lock` and `Buffer`.
+3. Stage (c), then (d).
+4. The trial, and the decision.
