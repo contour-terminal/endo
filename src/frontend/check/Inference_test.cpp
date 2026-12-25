@@ -94,6 +94,13 @@ constexpr auto TypeSamples = std::to_array<TypeSample>({
     { .source = "let f x =\n    let pair y = (x, y)\n    (pair 1, pair \"a\")",
       .type = "'a -> (('a, i64), ('a, str))" },
     { .source = "let f (g: i64 -> str) = g 1", .type = "(i64 -> str) -> str" },
+    // What a function does with its arguments
+    { .source = "let f (x: own str) (y: mut i64) z = (z: str)", .type = "own str -> mut i64 -> str -> str" },
+    { .source = "let f (x: own str) = x\nlet g = f", .type = "own str -> str" },
+    { .source = "let f = fun (x: own str) -> x", .type = "own str -> str" },
+    { .source = "let f (g: own str -> str) = g \"a\"", .type = "(own str -> str) -> str" },
+    { .source = "let f (x: own 'a) = x\nlet g = f \"a\"", .type = "str" },
+    { .source = "let id x = x\nlet f (x: own str) = x\nlet g = id f", .type = "own str -> str" },
     { .source = "let f (x: i64 where self > 0) = x", .type = "i64 -> i64" },
     // Whole numbers in conditions have no limits, and say nothing about the types in the program.
     { .source = "let f (n: u8) xs\n    requires n <= length xs\n    requires n < 99999999999999999999\n"
@@ -292,6 +299,8 @@ constexpr auto ErrorSamples = std::to_array<ErrorSample>({
     { .source = "let r: ref<list<'a>> = ref []", .message = "only functions and literals can have" },
     { .source = "let f () = ignore None", .message = "add a type annotation" },
     { .source = "let (a, b) = (1, 2, 3)", .message = "expected (i64, i64, i64), got ('a, 'b)" },
+    { .source = "let f (x: own str) = x\nlet g (h: str -> str) = h \"a\"\nlet s = g f",
+      .message = "expected str -> str, got own str -> str" },
 });
 
 } // namespace

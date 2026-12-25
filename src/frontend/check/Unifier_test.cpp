@@ -81,6 +81,27 @@ TEST_CASE_METHOD(Fixture, "Unifier: nothing changes if two types cannot be equal
     CHECK(types.kind(variable) == TermKind::Variable);
 }
 
+TEST_CASE_METHOD(Fixture, "Unifier: functions that do other things with their argument have other types")
+{
+    using endo::typedtree::Passing;
+    auto const number = types.primitive(Primitive::I64);
+    auto const looks = types.function(number, number);
+    auto const takes = types.function(number, number, Passing::Take);
+    CHECK(text(takes) == "own i64 -> i64");
+    CHECK(text(types.function(looks, number, Passing::Change)) == "mut (i64 -> i64) -> i64");
+    CHECK_FALSE(types.unify(looks, takes));
+    CHECK_FALSE(types.unify(list(takes), list(types.function(number, number, Passing::Change))));
+
+    // A variable that becomes such a function keeps what it does, also in a copy.
+    auto const variable = types.variable(1);
+    REQUIRE(types.unify(variable, takes));
+    CHECK(types.passingOf(variable) == Passing::Take);
+    auto const open = types.variable(Unifier::GenericLevel);
+    auto const scheme =
+        InferredScheme { .type = types.function(open, number, Passing::Take), .variables = { open } };
+    CHECK(types.passingOf(types.instantiate(scheme, 1).type) == Passing::Take);
+}
+
 TEST_CASE_METHOD(Fixture, "Unifier: what an outer variable becomes is not generic")
 {
     auto const outer = types.variable(1);

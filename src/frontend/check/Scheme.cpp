@@ -172,10 +172,14 @@ namespace
                 auto const* const taken = std::get_if<typedtree::FunctionType>(&_types[type->parameter]);
                 auto text = taken == nullptr ? (*this)(type->parameter) : function(*taken, parameters);
                 auto const index = chain.links.size();
+                auto const word = markOf(type->passing);
                 if (index < names.size() && !names[index].empty())
-                    text = std::format("({}: {})", names[index], text);
-                else if (taken != nullptr)
-                    text = std::format("({})", text);
+                    text = taken != nullptr && !word.empty()
+                               ? std::format("({}: {}({}))", names[index], word, text)
+                               : std::format("({}: {}{})", names[index], word, text);
+                else
+                    text = taken != nullptr ? std::format("{}({})", word, text)
+                                            : std::format("{}{}", word, text);
                 chain.links.push_back({ .parameter = std::move(text), .effects = std::move(effects) });
                 result = type->result;
             }
@@ -301,6 +305,12 @@ namespace
 std::string_view toString(TypeLimit limit) noexcept
 {
     return LimitNames.at(std::to_underlying(limit));
+}
+
+std::string_view markOf(typedtree::Passing passing) noexcept
+{
+    constexpr auto Marks = std::to_array<std::string_view>({ "", "mut ", "own " });
+    return Marks[std::to_underlying(passing)];
 }
 
 std::string toString(TypeName const& name)

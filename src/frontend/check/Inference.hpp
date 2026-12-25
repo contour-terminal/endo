@@ -54,6 +54,9 @@ struct TypedFile
     std::unordered_map<syntax::NodeId, typedtree::TypeId> typeOf;
     /// For every use of something generic, at the node that has its target: what each variable stands for.
     std::unordered_map<syntax::NodeId, std::vector<typedtree::TypeId>> typeArguments;
+    /// For every expression whose type is a function that takes or changes an argument: what it does with
+    /// each, up to the last one of those.
+    std::unordered_map<syntax::NodeId, std::vector<typedtree::Passing>> passing;
     /// The variables of each generic function or value, at the NamePattern that defines it.
     std::unordered_map<syntax::NodeId, Generics> generics;
     /// The fields that stand for a function, such as `xs.length`, at the node of the Field.

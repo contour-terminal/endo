@@ -16,6 +16,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/syntax/Command.hpp>
+#include <typedtree/Types.hpp>
 
 /// The syntax tree of a strict file. It keeps what was written: nothing is resolved, typed or
 /// desugared.
@@ -91,13 +92,7 @@ struct TupleType
     static constexpr auto Children = std::tuple { &TupleType::elements };
 };
 
-/// What a function does with the value that a parameter gets.
-enum class Passing : uint8_t
-{
-    Look,   ///< `x: T`: it is lent for the time of the call, and only looked at.
-    Change, ///< `x: mut T`: it is lent, and can be changed.
-    Take,   ///< `x: own T`: it is handed over for good.
-};
+using typedtree::Passing;
 
 /// A parameter in a function type: a type, or `(name: type)`.
 struct FunctionTypeParameter

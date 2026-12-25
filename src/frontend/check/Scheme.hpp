@@ -39,6 +39,9 @@ struct TypeName
 /// @return The name of a type as messages write it: with its module, if that is another one.
 [[nodiscard]] std::string toString(TypeName const& name);
 
+/// @return What a type in a signature has in front of a parameter: `own ` or `mut `; empty for Look.
+[[nodiscard]] std::string_view markOf(typedtree::Passing passing) noexcept;
+
 /// The type of a function or value, which can have variables. It has its own table of types, so it can be
 /// copied into the one of any file.
 struct Scheme

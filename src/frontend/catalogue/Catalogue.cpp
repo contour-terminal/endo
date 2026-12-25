@@ -280,9 +280,12 @@ class Catalogue::Loader
         }
 
         /// @return A function type with one more parameter.
-        [[nodiscard]] TypeId function(TypeId parameter, TypeId result)
+        [[nodiscard]] TypeId function(TypeId parameter,
+                                      TypeId result,
+                                      typedtree::Passing passing = typedtree::Passing::Look)
         {
-            return _types.intern(typedtree::FunctionType { .parameter = parameter, .result = result });
+            return _types.intern(
+                typedtree::FunctionType { .parameter = parameter, .result = result, .passing = passing });
         }
 
         [[nodiscard]] TypeId primitive(typedtree::Primitive primitive)
@@ -374,8 +377,9 @@ class Catalogue::Loader
             for (auto const& parameter: type.parameters)
                 parameters.push_back(convert(*parameter.type));
             auto result = convert(*type.result);
-            for (auto const parameter: parameters | std::views::reverse)
-                result = function(parameter, result);
+            for (auto const& [written, parameter]:
+                 std::views::zip(type.parameters, parameters) | std::views::reverse)
+                result = function(parameter, result, written.passing);
             return result;
         }
 

@@ -414,8 +414,8 @@ void Inferrer::visit(syntax::Expr const& expr, syntax::Lambda const& node, TermI
         parameters.push_back(parameterType(parameter));
     auto const result = typeOr(node.type, fresh());
     auto type = result;
-    for (auto const parameter: parameters | std::views::reverse)
-        type = _unifier.function(parameter, type);
+    for (auto const& [written, parameter]: std::views::zip(node.parameters, parameters) | std::views::reverse)
+        type = _unifier.function(parameter, type, written.passing);
     expect(expected, type);
     for (auto const& [parameter, parameterTerm]: std::views::zip(node.parameters, parameters))
         bind(*parameter.pattern, parameterTerm);

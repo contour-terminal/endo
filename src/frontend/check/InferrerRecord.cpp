@@ -433,19 +433,19 @@ std::optional<TermId> Inferrer::useMember(syntax::Expr const& expr,
 {
     auto instance = _unifier.instantiate(scheme, _level);
     auto type = instance.type;
-    auto others = std::vector<TermId> {};
+    auto others = std::vector<std::pair<TermId, typedtree::Passing>> {};
     for ([[maybe_unused]] auto const index: std::views::iota(uint32_t { 0 }, member.receiver))
     {
         if (_unifier.kind(type) != TermKind::Function)
             return std::nullopt;
-        others.push_back(_unifier.part(type, 0));
+        others.emplace_back(_unifier.part(type, 0), _unifier.passingOf(type));
         type = _unifier.part(type, 1);
     }
     if (_unifier.kind(type) != TermKind::Function || !_aliases.tryFit(_unifier.part(type, 0), base))
         return std::nullopt;
     type = _unifier.part(type, 1);
-    for (auto const parameter: others | std::views::reverse)
-        type = _unifier.function(parameter, type);
+    for (auto const& [parameter, passing]: others | std::views::reverse)
+        type = _unifier.function(parameter, type, passing);
     if (!instance.variables.empty())
         _result.typeArguments.insert_or_assign(expr.id, std::move(instance.variables));
     _result.members.insert_or_assign(expr.id, std::move(member));
