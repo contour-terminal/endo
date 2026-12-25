@@ -412,6 +412,11 @@ void Layouter::layout(TypeDecl const& declaration)
         }
         _out.write(">");
     }
+    if (declaration.closing)
+    {
+        _out.write(" closed by ");
+        expression(*declaration.closing);
+    }
     _out.write(" =");
     auto const condition = [&] {
         if (declaration.condition)
@@ -419,8 +424,6 @@ void Layouter::layout(TypeDecl const& declaration)
             _out.write(" where ");
             head(*declaration.condition);
         }
-        if (declaration.closing)
-            _out.write(" closed by " + declaration.closing->name);
     };
 
     if (auto const* const alias = std::get_if<AliasDecl>(&declaration.definition))

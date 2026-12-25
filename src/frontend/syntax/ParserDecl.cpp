@@ -480,6 +480,8 @@ Parser::Item Parser::parseTypeDecl(Opening const& opening, Identifier name)
                                   .closing = {} };
     if (at(Token::Less) && !isBoundary(peek()))
         declaration.parameters = parseTypeParameters();
+    if (peek().text == ClosedWord && _cursor.next().text == ByWord && !isBoundary(peek()))
+        declaration.closing = parseClosing();
     expect(Token::Equal, "after the name in", opening);
 
     if (startsUnion())
@@ -499,21 +501,29 @@ Parser::Item Parser::parseTypeDecl(Opening const& opening, Identifier name)
              "an alias needs a condition",
              std::format("write: type {} = … where self > 0, or use the other type itself",
                          declaration.name.name));
-    if (peek().text == ClosedWord && _cursor.next().text == ByWord && !isBoundary(peek()))
-        declaration.closing = parseClosing();
     return itemOf(make<Stmt>(spanFrom(opening.range), std::move(declaration)));
 }
 
 /// `closed by Connection.close`
-Identifier Parser::parseClosing()
+ExprPtr Parser::parseClosing()
 {
     take(); // the `closed`
     take(); // the `by`
-    auto const start = peek().range;
     if (!peek().isName() || isBoundary(peek()))
         failExpected("the name of a function behind 'closed by'");
-    auto name = parseDottedName();
-    return { .range = spanFrom(start), .name = std::move(name) };
+    auto const start = peek().range;
+    auto name = make<Expr>(start, Name { .name = peek().text });
+    take();
+    while (at(Token::Dot) && _cursor.next().isName())
+    {
+        take();
+        auto part = peek().text;
+        take();
+        name = make<Expr>(
+            spanFrom(start),
+            Field { .base = std::move(name), .name = std::move(part), .access = FieldAccess::Direct });
+    }
+    return name;
 }
 
 /// `<'a, 'n: bigint>`

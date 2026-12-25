@@ -449,17 +449,17 @@ namespace
                                      : declaration.owned   ? "(type own"
                                                            : "(type";
             sequence(word, declaration.name, declaration.parameters);
+            if (declaration.closing)
+            {
+                sequenceBehind("closed-by");
+                sequenceBehind(declaration.closing);
+            }
             std::visit([this](auto const& definition) { this->sequenceBehind(definition); },
                        declaration.definition);
             if (declaration.condition)
             {
                 sequenceBehind("where");
                 sequenceBehind(declaration.condition);
-            }
-            if (declaration.closing)
-            {
-                sequenceBehind("closed-by");
-                sequenceBehind(*declaration.closing);
             }
             write(")");
         }

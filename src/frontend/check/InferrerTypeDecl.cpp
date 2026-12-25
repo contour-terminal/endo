@@ -323,6 +323,21 @@ void Inferrer::visit(syntax::Stmt const& /*statement*/, syntax::TypeDecl const& 
     });
 }
 
+void Inferrer::checkClosings()
+{
+    forEachType(_file.file.statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
+        if (!type.closing)
+            return;
+        auto arguments = std::vector<TermId> {};
+        for ([[maybe_unused]] auto const& parameter: type.parameters)
+            arguments.push_back(fresh());
+        check(*type.closing,
+              _unifier.function(_unifier.named(name, std::move(arguments)),
+                                primitive(typedtree::Primitive::Unit),
+                                typedtree::Passing::Take));
+    });
+}
+
 void Inferrer::reportUndeclared(syntax::TypeDecl const& type)
 {
     auto const report = [&](auto const& known, std::string_view what, std::string_view suffix) {

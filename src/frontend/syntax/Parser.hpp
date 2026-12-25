@@ -656,7 +656,7 @@ class Parser
     [[nodiscard]] Identifier parseIdentifier(std::string_view what);
     [[nodiscard]] Item parseTypeDecl();
     [[nodiscard]] Item parseMarkedType();
-    [[nodiscard]] Identifier parseClosing();
+    [[nodiscard]] ExprPtr parseClosing();
     [[nodiscard]] Item parseTypeDecl(Opening const& opening, Identifier name);
     [[nodiscard]] std::vector<TypeParameter> parseTypeParameters();
     [[nodiscard]] RecordDecl parseRecordDecl();

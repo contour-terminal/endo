@@ -254,6 +254,8 @@ class Inferrer
     [[nodiscard]] InferredScheme importPart(std::optional<Scheme> const& type);
     /// Defines the functions and values of other files that the file uses.
     void defineImports();
+    /// Checks the function behind each `closed by`, when the types of all functions are known.
+    void checkClosings();
     void declareRecord(syntax::TypeDecl const& type, syntax::RecordDecl const& record, TypeName const& name);
     /// Reads a part of a type.
     /// @param self The type.

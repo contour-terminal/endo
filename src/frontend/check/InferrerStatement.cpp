@@ -40,6 +40,7 @@ InferredTypes Inferrer::run() &&
     declareTypes();
     defineImports();
     visitAll(_file.file.statements);
+    checkClosings();
     // Nobody can write the type of the elements of a list that a call leaves out, and it has none.
     for (auto const element: _emptyRests)
         if (_unifier.kind(element) == TermKind::Variable

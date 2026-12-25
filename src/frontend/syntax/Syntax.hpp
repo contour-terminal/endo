@@ -1027,10 +1027,11 @@ struct TypeDecl
     std::optional<SourceRange> collected;
     /// The `own` in front of it: each of its values has one owner.
     std::optional<SourceRange> owned;
-    std::optional<Identifier> closing; ///< The function behind `closed by`, which ends a value.
+    ExprPtr
+        closing; ///< The name of the function behind `closed by`, which ends a value; null if not written.
 
     static constexpr auto Children =
-        std::tuple { &TypeDecl::parameters, &TypeDecl::definition, &TypeDecl::condition };
+        std::tuple { &TypeDecl::parameters, &TypeDecl::closing, &TypeDecl::definition, &TypeDecl::condition };
 };
 
 /// `module Name =` and definitions
