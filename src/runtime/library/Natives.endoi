@@ -4,6 +4,7 @@
 #
 #   val name<'a: limit> : type marks kind      a function or value. `uses` stands in its type.
 #   val name : type gives new                  a function whose result holds new values that must be closed
+#   val name : type gives on                   one whose result holds what its arguments hold, each value once
 #   val name : type keeps                      a function that still has its arguments when it has returned
 #   val name : type keeps nothing              one that takes code, but only runs it
 #   val name : type keeps nothing crosses      one that runs it on other threads, too
@@ -322,6 +323,9 @@ val join : str -> list<str> -> str
 /// A text a number of times: number, text. Empty if the number is 0 or negative. A result that is too long ends
 /// the program, as for `concat`.
 val repeat : i64 -> str -> str
+
+# Turns a list around in place, for functions of the library that have just made it. Nobody else may have it.
+val private turned : list<'a> -> list<'a> gives on
 
 /// The number of elements.
 val length : list<'a> -> i64

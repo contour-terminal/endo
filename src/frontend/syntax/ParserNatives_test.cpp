@@ -48,12 +48,13 @@ type Error = { code: i64; message: str }
 type closed = | A of i64
 type M.T = | B
 val private M.f : i64
+val private M.g : list<i64> -> list<i64> gives on
 )",
                                    "N.endoi",
                                    diagnostics);
     CHECK_THAT(diagnostics.all(), Catch::Matchers::IsEmpty());
 
-    REQUIRE(file.values.size() == 7);
+    REQUIRE(file.values.size() == 8);
     CHECK(file.values[0].name.name == "shiftLeft");
     REQUIRE(file.values[0].parameters.size() == 1);
     CHECK(file.values[0].parameters[0].name == "n");
@@ -68,15 +69,16 @@ val private M.f : i64
     CHECK(function->uses->effects.size() == 2);
     CHECK(file.values[2].name.name == "File.close");
     CHECK(file.values[2].visibility == Visibility::Plain);
-    CHECK_FALSE(file.values[2].givesNew);
-    CHECK(file.values[3].givesNew);
+    CHECK(file.values[2].gives == NativeGives::Unsure);
+    CHECK(file.values[3].gives == NativeGives::New);
     CHECK_FALSE(file.values[3].keeps.has_value());
-    CHECK_FALSE(file.values[4].givesNew);
+    CHECK(file.values[4].gives == NativeGives::Unsure);
     CHECK(file.values[4].keeps == NativeKeeps::Arguments);
-    CHECK(file.values[5].givesNew);
+    CHECK(file.values[5].gives == NativeGives::New);
     CHECK(file.values[5].keeps == NativeKeeps::Nothing);
     CHECK(file.values[6].name.name == "M.f");
     CHECK(file.values[6].visibility == Visibility::Private);
+    CHECK(file.values[7].gives == NativeGives::On);
 
     REQUIRE(file.closedTypes.size() == 1);
     CHECK(file.closedTypes[0].name.name == "FileHandle");
@@ -103,7 +105,7 @@ TEST_CASE("Natives: mistakes are reported once, with their place", "[frontend][p
         { .source = "val f :", .line = 1, .column = 8, .message = "expected a type" },
         { .source = "val : i64", .line = 1, .column = 5, .message = "expected the name of the function" },
         { .source = "val f : i64 marks", .line = 1, .column = 18, .message = "expected a kind of mark" },
-        { .source = "val f : i64 gives it", .line = 1, .column = 19, .message = "expected 'new'" },
+        { .source = "val f : i64 gives it", .line = 1, .column = 19, .message = "expected 'new' or 'on'" },
         { .source = "val f : i64 -> i64 keeps it",
           .line = 1,
           .column = 26,

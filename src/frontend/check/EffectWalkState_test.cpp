@@ -333,7 +333,7 @@ TEST_CASE("EffectWalkText: which functions of the catalogue make a text", "[fron
              "Buffer.shorten Buffer.toList Lock.at Lock.change Lock.make Lock.read Prompt.get "
              "Prompt.set "
              "Prompt.show! Thread.both Thread.each Thread.map Thread.serve exit length print! println! "
-             "time toText! ");
+             "time toText! turned ");
 
     // Those that are written in Endo make none.
     for (auto const& [name, file]: builtInLibrary().files)

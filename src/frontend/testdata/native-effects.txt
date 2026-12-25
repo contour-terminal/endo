@@ -165,6 +165,7 @@ tryU16: none
 tryU32: none
 tryU64: none
 tryU8: none
+turned: none
 which: fs.read, env
 wrappingAdd: none
 wrappingDiv: none

@@ -111,6 +111,7 @@ nav:
   - Examples:
     - Overview: examples/index.md
     - Proven Programs: examples/safety.md
+    - Systems Programming: examples/systems.md
     - Basics: examples/basics.md
     - Functions: examples/functions.md
     - Pattern Matching: examples/pattern-matching.md

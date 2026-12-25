@@ -14,7 +14,8 @@ const NeedsExnref = new Uint8Array([
     0x0a, 0x06, 0x01, 0x04, 0x01, 0x01, 0x69, 0x0b, // its code: one local of exnref, and the end
 ]);
 
-const Examples = ['hello', 'contracts', 'functions', 'matching', 'recursion', 'pipelines', 'results'];
+const Examples = ['hello', 'contracts', 'ownership', 'buffers', 'threads', 'atomics', 'functions', 'matching', 'recursion',
+    'pipelines', 'results'];
 
 const SeverityNames = ['error', 'warning', 'note'];
 

@@ -194,7 +194,39 @@ The numbers are written into this plan. **If one of them fails, (e) and (f) are 
 #280 is closed with the reason. The owner sees the result in any case, since (e) gives up something: today a mistake of our
 compiler cannot corrupt the memory of a program.
 
+### The result (25 December 2026)
+
+Written by hand in WebAssembly, by the rules that a compiler would follow, and run by the same engine. "Collected" is the
+same code on objects like today's, since Endo's own `map` is slower for a reason that has nothing to do with counting.
+Medians of nine measurements on one core of a quiet machine:
+
+| 1,000,000 elements, ms | Endo today | Collected | Counted | Counted / collected |
+|---|---|---|---|---|
+| `map`, nobody else has the list | 72.8 | 49.3 | 4.0 | 0.08 |
+| `map`, somebody still has it | 76.8 | 56.7 | 54.6 | 0.96 |
+| `filter` | 57.8 | 43.8 | 12.0 | 0.27 |
+| 300,000 texts | 14.6 | 10.4 | 11.3 | 1.09 |
+| a tree with 262,143 nodes | 11.2 | 10.1 | 6.6 | 0.65 |
+
+| Question | Limit | Result |
+|---|---|---|
+| Speed | none slower than 1.2 times, half faster | met: 1.09 at most, 4 of 5 faster, one of them only by 4 % |
+| Memory of 10^6 numbers | two thirds | met: 24 bytes for each instead of 66 |
+| Longest stop | 1 ms, where today needs more | met: 0.05 ms instead of 64 ms, with two million numbers in memory |
+| Aborted in the middle of `allocate` | whole again in 10^5 trials | met: 237,820 aborts, nothing damaged |
+| The pass for last uses | can be tested alone | met: 45 lines, 100,000 random programs against a model, which finds mistakes that are put in |
+
+**What to know about it:** texts were at 1.53 at first, since `memory.copy` is slow for a few bytes; words are copied one
+by one now. The pass in miniature has no loops, functions as values and tail calls. Only one thread was measured: counts
+that several threads change need atomic operations. And the price stays: a mistake of our compiler can then corrupt the
+memory of a program, which is impossible today.
+
+**Afterwards**, `map` and the others no longer copy their result a second time to turn it around. `map` now takes 52 ms
+instead of 73, and `filter` 45 instead of 58, which is what "collected" says above.
+
 ## Outline of (e) and (f)
+
+Stage (e) has [a plan of its own](2026-12-26-ownership-stage-e.md).
 
 - **(e)** Last uses and releases as a pass in front of the code generator; objects in linear memory (about 700 lines of
   `runtime.wat`, nine files of `src/codegen`, the inside of `Values`); function values as numbers in a table; a collection

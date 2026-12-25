@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: threads change one value, one after the other
+# expect: ["apple"; "pear"]
+# expect: 2
+# mode: check
+
+uses console, shared 0, threads
+
+let basket: Lock<list<str>> = Lock.make []
+
+["pear"; "apple"]
+    |> Thread.each (fun fruit ->
+        Lock.change basket (fun (inside: mut list<str>) -> inside <- fruit :: inside))
+println (sort (Lock.read basket (fun inside -> inside)))
+println (Lock.read basket (fun inside -> length inside))

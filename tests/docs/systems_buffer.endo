@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a buffer changes in place, and its numbers take one byte each
+# expect: [250; 255; 45]
+# expect: 3
+# expect: Some 250
+# mode: check
+
+uses console
+
+/// Makes each pixel brighter, in place. 255 is the brightest.
+let brighten (pixels: mut Buffer<u8>) (by: u8): unit =
+    for i in 0..Buffer.length pixels - 1 do
+        match Buffer.get pixels i with
+        | Some value ->
+            let sum = i64 value + i64 by
+            let brighter =
+                if sum > 255 then u8 255
+                else u8 sum
+            ignore (Buffer.set (mut pixels) i brighter)
+        | None -> ()
+
+let run (): unit =
+    let mut pixels: Buffer<u8> = Buffer.ofList [210; 230]
+    Buffer.append (mut pixels) 5
+    brighten (mut pixels) 40
+    println (Buffer.toList pixels)
+    println (Buffer.length pixels)
+    println (Buffer.get pixels 0)
+
+run ()

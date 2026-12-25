@@ -91,6 +91,13 @@ Linux, macOS, and Windows.
     Values can have [one owner](language/ownership.md): closed exactly once, and never used after that. Without a word
     about lifetimes.
 
+-   :material-memory: **Threads Without Data Races**
+
+    ---
+
+    Threads share [buffers](examples/systems.md) without a copy, and nobody can change one while others look at it. Locks
+    cannot wait for each other in a circle.
+
 -   :material-function-variant: **F#-Inspired Language**
 
     ---

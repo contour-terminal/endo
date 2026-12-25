@@ -878,6 +878,19 @@ TEST_CASE("verifier.lengths_have_a_limit")
           "overflow, overflow" },
         { "let f (s: str): unit = assert byte_length s >= 0\n", "assert" },
         { "let f (s: str): unit = assert byte_length s == codepoint_length s\n", "assert!" },
+        { "let f (b: Buffer<i64>): i64 = Buffer.length b - 1\n", "overflow" },
+        { "let f (b: Buffer<i64>): unit = assert Buffer.length b == Buffer.length b\n", "assert" },
+        // A change can make it another one.
+        { "let f (b: mut Buffer<i64>): unit =\n    let n = Buffer.length b\n    Buffer.append (mut b) 1\n"
+          "    assert Buffer.length b == n\n",
+          "assert!" },
+        { "let g (b: mut Buffer<i64>): unit = Buffer.append (mut b) 1\n"
+          "let f (b: mut Buffer<i64>): unit =\n    let n = Buffer.length b\n    g (mut b)\n"
+          "    assert Buffer.length b == n\n",
+          "assert!" },
+        { "let f (b: mut Buffer<i64>): unit =\n    let n = Buffer.length b\n"
+          "    for i in 1 .. 3 do Buffer.append (mut b) i\n    assert Buffer.length b == n\n",
+          "assert!" },
         // Where nothing of that length was made, nobody knows more of the number.
         { "let f (n: i64): i64\n    requires n > 0\n  = if n < 9 then length (range 1 n) else n + 1\n",
           "overflow!" },

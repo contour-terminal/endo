@@ -11,8 +11,8 @@
 # A list can be long, but the stack is short. So every recursive call is the last thing that its function
 # does. What was found so far is passed on in a parameter. In many functions this is `taken`: it has the
 # elements in the opposite order, since only the front of a list can grow, and is turned around at the end. So
-# `mapOnto taken convert xs` is `reverse taken @ map convert xs`. Other functions, such as `lengthFrom`, pass on
-# a result that is finished at the end.
+# `mapOnto taken convert xs` is `reverse taken @ map convert xs`. As nobody else has `taken`, `turned` can turn it
+# around in place. Other functions, such as `lengthFrom`, pass on a result that is finished at the end.
 
 # --- Any value ---
 
@@ -93,9 +93,9 @@ let reverse (xs: list<'a>): list<'a>
 
 let rec private takeOnto (taken: list<'a>) (count: i64) (xs: list<'a>): list<'a> =
     match xs with
-    | [] -> reverse taken
+    | [] -> turned taken
     | first :: rest ->
-        if count <= 0 then reverse taken
+        if count <= 0 then turned taken
         else takeOnto (first :: taken) (count - 1) rest
 
 /// @return The first `count` elements, or all if there are fewer. None if `count` is negative.
@@ -126,7 +126,7 @@ let append (xs: list<'a>) (ys: list<'a>): list<'a> = reverseOnto ys (reverse xs)
 
 let rec private flattenOnto (taken: list<'a>) (lists: list<list<'a>>): list<'a> =
     match lists with
-    | [] -> reverse taken
+    | [] -> turned taken
     | first :: rest -> flattenOnto (reverseOnto taken first) rest
 
 /// @return The elements of all lists, one list after the other.
@@ -134,10 +134,10 @@ let flatten (lists: list<list<'a>>): list<'a> = flattenOnto [] lists
 
 let rec private zipOnto (taken: list<('a, 'b)>) (xs: list<'a>) (ys: list<'b>): list<('a, 'b)> =
     match xs with
-    | [] -> reverse taken
+    | [] -> turned taken
     | x :: otherXs ->
         match ys with
-        | [] -> reverse taken
+        | [] -> turned taken
         | y :: otherYs -> zipOnto ((x, y) :: taken) otherXs otherYs
 
 /// @return Pairs of the elements at the same index. Ends with the shorter list.
@@ -155,7 +155,7 @@ let rec each (action: 'a -> unit) (xs: list<'a>): unit =
 
 let rec private mapOnto (taken: list<'b>) (convert: 'a -> 'b) (xs: list<'a>): list<'b> =
     match xs with
-    | [] -> reverse taken
+    | [] -> turned taken
     | first :: rest -> mapOnto (convert first :: taken) convert rest
 
 /// @return What a function returns for each element. It is called from the first to the last.
@@ -163,7 +163,7 @@ let map (convert: 'a -> 'b) (xs: list<'a>): list<'b> = mapOnto [] convert xs
 
 let rec private filterOnto (taken: list<'a>) (isWanted: 'a -> bool) (xs: list<'a>): list<'a> =
     match xs with
-    | [] -> reverse taken
+    | [] -> turned taken
     | first :: rest ->
         if isWanted first then filterOnto (first :: taken) isWanted rest
         else filterOnto taken isWanted rest
@@ -250,8 +250,8 @@ let rec private mergePairs (taken: list<list<('k, 'a)>>) (runs: list<list<('k, '
     ensures length result == length taken + (length runs + 1) / 2
   =
     match runs with
-    | [] -> reverse taken
-    | [only] -> reverse (only :: taken)
+    | [] -> turned taken
+    | [only] -> turned (only :: taken)
     | first :: second :: rest -> mergePairs (mergeOnto [] first second :: taken) rest
 
 /// Merges sorted lists until one is left.
@@ -267,13 +267,13 @@ let rec private mergeAll (runs: list<list<('k, 'a)>>): list<('k, 'a)>
 let rec private runsOnto (taken: list<list<('k, 'a)>>) (run: list<('k, 'a)>) (entries: list<('k, 'a)>)
     : list<list<('k, 'a)>> =
     match entries with
-    | [] -> reverse (reverse run :: taken)
+    | [] -> turned (turned run :: taken)
     | next :: rest ->
         match run with
         | [] -> runsOnto taken [next] rest
         | previous :: _ ->
             if isInOrder previous next then runsOnto taken (next :: run) rest
-            else runsOnto (reverse run :: taken) [next] rest
+            else runsOnto (turned run :: taken) [next] rest
 
 /// Sorts by what `key` returns, the smallest first. Elements with the same key keep their order. Those whose
 /// key is not-a-number come last, also in their order.

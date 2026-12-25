@@ -114,6 +114,8 @@ It cannot give an outer owner away either, since it may run twice.
 
 ## Buffers
 
+[Systems Programming](../examples/systems.md) has programs with buffers to run and change.
+
 A `Buffer` holds values in a row, and changes in place. Adding one at the end, and access by index, take the same time
 however many there are:
 

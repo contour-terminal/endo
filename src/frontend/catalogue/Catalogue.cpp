@@ -675,18 +675,23 @@ class Catalogue::Loader
                 std::format("'{}' takes code that it could keep: write 'keeps' or 'keeps nothing'",
                             value.name.name));
         auto sources = ResultSources {};
-        if (value.givesNew)
-            sources = { .hasNew = true,
+        if (value.gives != syntax::NativeGives::Unsure)
+        {
+            auto const isNew = value.gives == syntax::NativeGives::New;
+            sources = { .hasNew = isNew,
                         .isUnsure = false,
                         .owner = {},
-                        .parameters = std::vector<Kept>(arity, Kept::Never),
+                        .parameters = std::vector<Kept>(arity, isNew ? Kept::Never : Kept::Once),
                         .stored = {} };
+        }
         else if (function != nullptr && isPlain(*function->result))
+        {
             sources = { .hasNew = false,
                         .isUnsure = false,
                         .owner = {},
                         .parameters = std::vector<Kept>(arity, Kept::Never),
                         .stored = {} };
+        }
         // Without a mark, its type offers no place for what it could keep.
         sources.stored.assign(arity, { .canBeStored = value.keeps == syntax::NativeKeeps::Arguments });
         addFunction(source,

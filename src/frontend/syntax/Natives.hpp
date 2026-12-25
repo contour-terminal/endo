@@ -13,6 +13,14 @@
 namespace endo::frontend::syntax
 {
 
+/// Whose the values are that are in the result of a function.
+enum class NativeGives : uint8_t
+{
+    Unsure, ///< Nobody knows.
+    New,    ///< `gives new`: nothing else has them.
+    On,     ///< `gives on`: those of its arguments, each exactly once.
+};
+
 /// Whether a function still has something of its arguments when it has returned.
 enum class NativeKeeps : uint8_t
 {
@@ -35,7 +43,7 @@ struct NativeValue
     std::vector<TypeParameter> parameters; ///< The type variables that are limited, with the limit as type.
     TypePtr type;                          ///< The type; a FunctionType for a function.
     std::vector<Identifier> marks;         ///< The kinds of marks that a call has.
-    bool givesNew = false;                 ///< With `gives new`: what must be closed in its result is new.
+    NativeGives gives {};                  ///< What must be closed in its result.
     std::optional<NativeKeeps> keeps;      ///< With `keeps` or `keeps nothing`.
     RunsOn runsOn {};                      ///< With `crosses`, on other threads.
     Visibility visibility {};              ///< With `private`, programs cannot use it.

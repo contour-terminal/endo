@@ -26,6 +26,7 @@ namespace
     constexpr auto GivesWord = std::string_view { "gives" };
     constexpr auto KeepsWord = std::string_view { "keeps" };
     constexpr auto NewWord = std::string_view { "new" };
+    constexpr auto OnWord = std::string_view { "on" };
     constexpr auto NothingWord = std::string_view { "nothing" };
     constexpr auto SharedWord = std::string_view { "shared" };
     constexpr auto CrossesWord = std::string_view { "crosses" };
@@ -131,12 +132,13 @@ NativeValue Parser::parseNativeValue()
             take(); // the `marks` or `,`
             marks.push_back(parseIdentifier("a kind of mark"));
         } while (at(Token::Comma));
-    auto const givesNew = peek().text == GivesWord && !isBoundary(peek());
-    if (givesNew)
+    auto gives = NativeGives::Unsure;
+    if (peek().text == GivesWord && !isBoundary(peek()))
     {
         take();
-        if (peek().text != NewWord)
-            failExpected("'new'");
+        if (peek().text != NewWord && peek().text != OnWord)
+            failExpected("'new' or 'on'");
+        gives = peek().text == NewWord ? NativeGives::New : NativeGives::On;
         take();
     }
     auto keeps = std::optional<NativeKeeps> {};
@@ -158,7 +160,7 @@ NativeValue Parser::parseNativeValue()
              .parameters = std::move(parameters),
              .type = std::move(type),
              .marks = std::move(marks),
-             .givesNew = givesNew,
+             .gives = gives,
              .keeps = keeps,
              .runsOn = crosses ? RunsOn::OtherThreads : RunsOn::ThisThread,
              .visibility = isPrivate ? Visibility::Private : Visibility::Plain };
