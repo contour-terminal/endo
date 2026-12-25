@@ -115,6 +115,13 @@ namespace
                                || std::holds_alternative<typedtree::SeqType>(type)
                                || std::holds_alternative<typedtree::TypeVariable>(type);
                     } },
+            _closing { input.file,
+                       input.imported,
+                       [&input](typedtree::Type const& type) {
+                           auto const* const kind = input.file.ownedKinds.find(type);
+                           return kind != nullptr && !std::holds_alternative<BuiltinRef>(kind->function);
+                       },
+                       HeldTypes::Content::AlsoLater },
             _reports { reports }
         {
         }
@@ -277,6 +284,23 @@ namespace
                       "write a 'fun' that says what to do with each value");
         }
 
+        /// Reports a value of another module, or of an earlier line at the prompt, that is given away here.
+        /// Nobody would know there that it is gone.
+        void checkForeign(syntax::Expr const& expr)
+        {
+            auto const target = _file.resolved.targets.find(expr.id);
+            if (target == _file.resolved.targets.end() || !std::holds_alternative<ImportRef>(target->second)
+                || std::holds_alternative<syntax::Call>(expr.node) || !isOwned(expr.id))
+                return;
+            auto const type = _file.typeOf.find(expr.id);
+            if (std::holds_alternative<typedtree::FunctionType>(_file.types[type->second]))
+                return;
+            error(expr.range,
+                  std::format("'{}' was made elsewhere, so it can only be looked at here",
+                              std::get<ImportRef>(target->second).name),
+                  "write a function there that does this with it");
+        }
+
         [[nodiscard]] std::optional<LentName> nameOf(syntax::NodeId node) const
         {
             auto const target = _file.resolved.targets.find(node);
@@ -300,10 +324,79 @@ namespace
         [[nodiscard]] bool endsHere(syntax::NodeId pattern, Holder const& holder) const
         {
             auto const* const kind = kindOf(pattern);
-            if (kind == nullptr || _isClosing)
+            if (kind == nullptr || (holder.isTaken && holder.depth == _closingDepth))
                 return false;
             // For the types of the catalogue, `let use` says it.
-            return holder.isTaken || (holder.isLet && !std::holds_alternative<BuiltinRef>(kind->function));
+            return holder.isTaken || !std::holds_alternative<BuiltinRef>(kind->function);
+        }
+
+        /// @return Whether something is, or holds, a value that a function of the program has to close.
+        [[nodiscard]] bool holdsClosing(syntax::NodeId node)
+        {
+            auto const type = _file.typeOf.find(node);
+            return type != _file.typeOf.end() && _closing.holds(type->second);
+        }
+
+        /// Checks that a pattern gives a name of its own to each value of a new one that has to be closed.
+        void checkNames(syntax::Pattern const& pattern)
+        {
+            if (!holdsClosing(pattern.id))
+                return;
+            auto const lost = [&](SourceRange const& range) {
+                error(range,
+                      "a value that has to be closed gets lost here",
+                      "give it a name: then it is closed at the end of that");
+            };
+            std::visit(core::Overloaded {
+                           [&](syntax::NamePattern const& /*node*/) {
+                               if (kindOf(pattern.id) == nullptr)
+                                   error(
+                                       pattern.range,
+                                       "this holds a value that has to be closed, and nobody would do that",
+                                       "take it apart at once with 'match', or give it to who takes it over");
+                           },
+                           [&](syntax::WildcardPattern const& /*node*/) { lost(pattern.range); },
+                           [&](syntax::RecordPattern const& node) {
+                               auto named = std::set<std::string_view> {};
+                               for (auto const& field: node.fields)
+                                   named.insert(field.name);
+                               if (!_closing.otherFieldsHolding(_file.typeOf.at(pattern.id), named).empty())
+                                   lost(pattern.range);
+                           },
+                           [&](syntax::AsPattern const& /*node*/) {
+                               error(pattern.range,
+                                     "a value that has to be closed can have only one name",
+                                     "leave out the 'as', or what stands in front of it");
+                           },
+                           [&](syntax::OrPattern const& /*node*/) {
+                               error(pattern.range,
+                                     "a value that has to be closed cannot come from one of several patterns",
+                                     "write an arm for each");
+                           },
+                           [&](syntax::ListPattern const& /*node*/) {},
+                           [](auto const& /*node*/) {},
+                       },
+                       pattern.node);
+            syntax::forEachChild(pattern, [&](auto const& child) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Pattern>)
+                    checkNames(child);
+            });
+        }
+
+        /// Reports a value that is made only to be looked at, so that nobody closes it.
+        void checkTemporary(syntax::Expr const& expr)
+        {
+            auto const isMade = std::holds_alternative<syntax::Call>(expr.node)
+                                || std::holds_alternative<syntax::Binary>(expr.node)
+                                || std::holds_alternative<syntax::Record>(expr.node)
+                                || std::holds_alternative<syntax::Update>(expr.node)
+                                || std::holds_alternative<syntax::Tuple>(expr.node)
+                                || std::holds_alternative<syntax::List>(expr.node)
+                                || std::holds_alternative<syntax::Comprehension>(expr.node);
+            if (isMade && holdsClosing(expr.id))
+                error(expr.range,
+                      "nobody closes this value",
+                      "give it a name with 'let': then it is closed at the end of that");
         }
 
         /// Makes the names of a pattern known.
@@ -378,6 +471,14 @@ namespace
         /// @param kind Of the `let` that does so; nothing if it is something else.
         void defineOwner(syntax::Pattern const& pattern, std::optional<syntax::LetKind> kind = std::nullopt)
         {
+            if (kind)
+            {
+                if (*kind == syntax::LetKind::Manual && holdsClosing(pattern.id))
+                    error(pattern.range,
+                          "this value is closed at the end of its name, unless it is handed over",
+                          "write 'let' without 'manual'");
+            }
+            checkNames(pattern);
             define(pattern,
                    { .holding = Holding::Owns,
                      .place = {},
@@ -568,6 +669,8 @@ namespace
             _inside.emplace_back();
             for (auto const& each: parameters)
             {
+                if (each.passing == Passing::Take && _depth != _closingDepth)
+                    checkNames(*each.pattern);
                 auto const holding = each.passing == Passing::Take     ? Holding::Owns
                                      : each.passing == Passing::Change ? Holding::Changes
                                                                        : Holding::Looks;
@@ -664,6 +767,10 @@ namespace
             {
                 auto const hasMode = modes != _file.passing.end() && index < modes->second.size();
                 auto const mode = isCase ? Passing::Take : hasMode ? modes->second[index] : Passing::Look;
+                if (mode == Passing::Take && !isCase && isForOwned(callee.id) && holdsClosing(argument->id))
+                    error(argument->range,
+                          "a function that knows nothing about this value cannot close it",
+                          "write a function for this type");
                 if (mode == Passing::Look && isOwned(argument->id))
                     checkLoan(*argument, whole, !isGeneric || onlyLooks(sources, index));
                 if (mode == Passing::Change || !giveFunction(*argument, staysInCall(sources, index, whole)))
@@ -923,6 +1030,11 @@ namespace
             else
             {
                 through(source, Want::Keep);
+                if (holdsClosing(source.id))
+                    error(source.range,
+                          "a loop cannot close what it takes out of a new list, if it ends early",
+                          "go over the list with a function that calls itself, and takes it apart with "
+                          "'match'");
             }
             loop([] {},
                  [&] {
@@ -1006,6 +1118,10 @@ namespace
                 return;
             }
             checkFunctionValue(expr);
+            if (want == Want::Look)
+                checkTemporary(expr);
+            else
+                checkForeign(expr);
             if (auto const application = applicationOf(expr))
             {
                 apply(*application, expr);
@@ -1126,9 +1242,11 @@ namespace
                 if (auto const name = nameOf(binding.target->id))
                     if (auto const* const local = std::get_if<typedtree::LocalId>(&*name))
                         _functions.insert_or_assign(*local, binding.target->id);
-                auto const outside = std::exchange(_isClosing, isClosingFunction(binding.target->id));
+                auto const outside = std::exchange(
+                    _closingDepth,
+                    isClosingFunction(binding.target->id) ? std::optional { _depth + 1 } : std::nullopt);
                 auto captures = function(binding.parameters, [&] { through(*binding.body, Want::Keep); });
-                _isClosing = outside;
+                _closingDepth = outside;
                 if (auto const name = nameOf(binding.target->id))
                     _captured.insert_or_assign(*name, std::move(captures));
                 return;
@@ -1181,9 +1299,10 @@ namespace
 
         RuleInput const& _input;
         TypedFile const& _file;
-        HeldTypes _owned; ///< Finds values of an `own type`.
-        HeldTypes _open;  ///< Finds values whose type is a variable.
-        HeldTypes _code;  ///< Finds values that can hold a function, seen or not.
+        HeldTypes _owned;   ///< Finds values of an `own type`.
+        HeldTypes _open;    ///< Finds values whose type is a variable.
+        HeldTypes _code;    ///< Finds values that can hold a function, seen or not.
+        HeldTypes _closing; ///< Finds values that a function of the program has to close.
         Reports& _reports;
         LendingPaths _paths; ///< The state at the current place.
         std::map<LentName, Holder> _holders;
@@ -1196,8 +1315,10 @@ namespace
         std::map<LentName, Captures> _captured; ///< What the functions with a name use.
         bool _isFinding = false;                ///< Whether findCapturesOf() is at work.
         OwnerEnds _ends;
-        bool _isClosing = false; ///< Whether the current function is one behind a `closed by`.
-        std::size_t _depth = 0;  ///< In how many functions the current place is.
+        /// In how many functions the parameter of a function behind a `closed by` is. It does not close it
+        /// once more.
+        std::optional<std::size_t> _closingDepth;
+        std::size_t _depth = 0; ///< In how many functions the current place is.
         std::set<std::pair<SourceRange, std::string>> _reported;
     };
 } // namespace

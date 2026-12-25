@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -104,16 +105,17 @@ ExprId Lowerer::replacing(syntax::Expr const& expr,
     return behind(std::move(statements), setFlag(flag->second, true, range));
 }
 
-ExprId Lowerer::finishingParameters(FunctionParts const& function,
-                                    TypeId result,
-                                    Position position,
-                                    std::function<ExprId(Position)> const& lowerBody)
+ExprId Lowerer::finishing(std::span<syntax::Pattern const* const> names,
+                          TypeId result,
+                          SourceRange range,
+                          Position position,
+                          std::function<ExprId(Position)> const& lowerBody)
 {
     auto statements = std::vector<ExprId> {};
     auto cleanup = std::vector<typedtree::LocalCleanup> {};
-    for (auto const& parameter: function.parameters)
+    for (auto const* const pattern: names)
     {
-        auto const& name = *parameter.pattern;
+        auto const& name = *pattern;
         auto const* const target = targetOf(name.id);
         if (!endOf(name) || target == nullptr)
             continue;
@@ -137,8 +139,7 @@ ExprId Lowerer::finishingParameters(FunctionParts const& function,
     if (cleanup.empty())
         return lowerBody(position);
     statements.push_back(lowerBody(Position::Inner));
-    return add(
-        typedtree::BlockExpr { std::move(cleanup) }, result, function.body->range, std::move(statements));
+    return add(typedtree::BlockExpr { std::move(cleanup) }, result, range, std::move(statements));
 }
 
 } // namespace endo::frontend

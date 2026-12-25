@@ -540,12 +540,14 @@ class Lowerer
                                    syntax::NodeId pattern,
                                    ExprId value,
                                    std::function<ExprId(ExprId)> const& assign);
-    /// Lowers a body and finishes the parameters behind it that the function has taken over.
-    /// @param lowerBody Lowers it, when the parameters have their names.
-    [[nodiscard]] ExprId finishingParameters(FunctionParts const& function,
-                                             TypeId result,
-                                             Position position,
-                                             std::function<ExprId(Position)> const& lowerBody);
+    /// Lowers a body, and finishes the names behind it that still have their value then.
+    /// @param names Those that exist already, such as parameters.
+    /// @param lowerBody Lowers it, when the names have their values.
+    [[nodiscard]] ExprId finishing(std::span<syntax::Pattern const* const> names,
+                                   TypeId result,
+                                   SourceRange range,
+                                   Position position,
+                                   std::function<ExprId(Position)> const& lowerBody);
     /// @return Code that stops the program if a condition does not hold.
     [[nodiscard]] ExprId checkOf(syntax::Expr const& condition, typedtree::MarkKind kind, SourceRange range);
     /// Adds the checks of all clauses of a kind.

@@ -989,6 +989,7 @@ void EffectWalk::walkArms(std::span<syntax::Arm const> arms,
         values.emplace_back(walk(*arm.body).shape, arm.body->range);
         if (auto const* const end = _ownership.findArm(arm.pattern->id))
             finishValues(*arm.pattern, end->finishes);
+        finishNames(*arm.pattern);
     }
 }
 

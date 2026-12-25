@@ -88,7 +88,14 @@ namespace
       public:
         /// @param reports Receives the errors; must outlive this object, like @p input.
         OwnedContent(RuleInput const& input, OwnTypes owned, Reports& reports):
-            _file { input.file }, _held { input.file, input.imported, std::move(owned) }, _reports { reports }
+            _file { input.file },
+            _held { input.file, input.imported, std::move(owned) },
+            _closing { input.file,
+                       input.imported,
+                       [&input](typedtree::Type const& it) {
+                           return input.file.ownedKinds.find(it) != nullptr;
+                       } },
+            _reports { reports }
         {
         }
 
@@ -141,10 +148,21 @@ namespace
 
         void checkField(syntax::TypeDecl const& type, TypePart const& field)
         {
-            if ((type.owned && !type.collected) || !field.type)
+            if (!field.type)
                 return;
             auto const& scheme = *field.type;
             auto const& function = std::get<typedtree::FunctionType>(scheme.types[scheme.type]);
+            if (type.owned && !type.collected)
+            {
+                if (type.closing == nullptr && _closing.holdsIn(scheme.types, function.result))
+                    _reports.error(
+                        type.name.range,
+                        std::format("a '{}' holds a value that has to be closed, and nobody would do that",
+                                    type.name.name),
+                        std::format("write 'closed by' and a function that takes a '{}' apart",
+                                    type.name.name));
+                return;
+            }
             if (!_held.holdsIn(scheme.types, function.result))
                 return;
             auto const part = field.name.empty() ? std::string { "a part" } : std::format("'{}'", field.name);
@@ -216,6 +234,7 @@ namespace
 
         TypedFile const& _file;
         HeldTypes _held;
+        HeldTypes _closing;                          ///< Finds what has to be closed.
         std::unordered_set<typedtree::TypeId> _seen; ///< Each type is reported once.
         Reports& _reports;
     };

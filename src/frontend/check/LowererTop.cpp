@@ -129,10 +129,16 @@ void Lowerer::top(syntax::Stmt const& statement, syntax::Let const& let)
             topFunction(let, binding, *topLevel);
         else
         {
-            auto const flag = addTopFlag(*binding.target);
+            auto ending =
+                std::vector<std::pair<syntax::Pattern const*, std::optional<typedtree::BindingId>>> {};
+            for (auto const* const name: namesOf(*binding.target))
+                if (endOf(*name))
+                    ending.emplace_back(name, addTopFlag(*name));
             topValue(let, binding, let.bindings.size() == 1 ? statement.range : binding.range);
-            if (let.kind == syntax::LetKind::Use || endOf(*binding.target))
-                closeAtEnd(*binding.target, flag);
+            if (let.kind == syntax::LetKind::Use && ending.empty())
+                closeAtEnd(*binding.target, std::nullopt);
+            for (auto const& [name, flag]: ending)
+                closeAtEnd(*name, flag);
         }
     }
 }

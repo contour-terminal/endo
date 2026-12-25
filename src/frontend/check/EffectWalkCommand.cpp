@@ -477,8 +477,15 @@ void EffectWalk::finishLater(syntax::Pattern const& pattern)
 void EffectWalk::finishParameters(std::span<syntax::Parameter const> parameters)
 {
     for (auto const& parameter: parameters)
-        if (_ownership.ends.names.contains(parameter.pattern->id))
-            finishLater(*parameter.pattern);
+        finishNames(*parameter.pattern);
+}
+
+void EffectWalk::finishNames(syntax::Pattern const& pattern)
+{
+    syntax::forEachName(pattern, [&](syntax::Pattern const& name) {
+        if (_ownership.ends.names.contains(name.id))
+            finishLater(name);
+    });
 }
 
 void EffectWalk::finishValues(syntax::Pattern const& pattern, std::span<FinishedValue const> values)

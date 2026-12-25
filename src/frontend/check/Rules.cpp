@@ -29,7 +29,8 @@ typedtree::Type const* typeOfNode(TypedFile const& file, syntax::NodeId node)
 
 bool mustBeClosed(TypedFile const& file, typedtree::Type const& type)
 {
-    return file.ownedKinds.find(type) != nullptr;
+    auto const* const kind = file.ownedKinds.find(type);
+    return kind != nullptr && std::holds_alternative<BuiltinRef>(kind->function);
 }
 
 Ownership checkRules(TypedFile const& file,

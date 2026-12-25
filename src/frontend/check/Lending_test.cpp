@@ -37,6 +37,11 @@ constexpr auto Module = std::string_view { "own type T = { mut n: i64; s: str; i
                                            "let changeBy (t: mut T) (k: i64): unit = ()\n"
                                            "let swap (a: mut T) (b: mut T): unit = ()\n"
                                            "let changeAll (ts: mut list<T>): unit = ()\n"
+                                           "own type C closed by C.close = { c: i64 }\n"
+                                           "module C =\n    let close (c: own C): unit = ()\n"
+                                           "let makeC (c: i64): C = { c = c }\n"
+                                           "let lookC (c: C): i64 = c.c\n"
+                                           "let takeC (c: own C): unit = ()\n"
                                            "let run (f: unit -> unit): unit = f ()\n"
                                            "let withNew (f: own T -> unit): unit = f (make 1)\n" };
 
@@ -46,7 +51,7 @@ constexpr auto Module = std::string_view { "own type T = { mut n: i64; s: str; i
     auto const imported = exportsOf({ { .name = "M", .source = Module } });
     auto const inferred =
         inferredWith("import M\nopen M with (T, P, make, look, two, take, takeTwo, takePair, "
-                     "change, changeBy, swap, changeAll, run, withNew)\n"
+                     "change, changeBy, swap, changeAll, run, withNew, C, makeC, lookC, takeC)\n"
                          + std::string { source },
                      imported);
     auto text = std::string {};
@@ -120,6 +125,13 @@ TEST_CASE("Lending: programs that are right")
         "let f () = withNew (fun t -> ignore (look t))",
         "let f () = withNew (fun (t: own T) -> take t)",
         "let f (t: T) = run (fun () -> ignore (look t))",
+        // What is closed at the end of its name
+        "let f () =\n    let c = makeC 1\n    ignore (lookC c)",
+        "let f () =\n    match Some (makeC 1) with\n    | Some c -> ignore (lookC c)\n    | None -> ()",
+        "let f () =\n    match Some (makeC 1) with\n    | Some c -> takeC c\n    | None -> ()",
+        "let f () =\n    let (a, b) = (makeC 1, makeC 2)\n    takeC b",
+        "let f () = takeC (makeC 1)",
+        "let f () = Some (makeC 1)",
         // Functions that use names from outside
         "let f () =\n    let t = make 1\n    let g () = look t\n    g () + g ()",
         "let f (t: own T) = [1; 2] |> each (fun n -> ignore (look t + n))",
@@ -220,6 +232,19 @@ TEST_CASE("Lending: programs that are refused")
         { "let f (t: own T) =\n    let g () = take t\n    g ()", "2: 't' is from outside of this function" },
         { "let t = make 1\nlet f () = take t", "2: 't' is from outside of this function" },
         { "let t = make 1\ntake t\nignore (look t)", "3: 't' was handed over in line 4" },
+        // What nobody would close
+        { "let f () = lookC (makeC 1)", "1: nobody closes this value" },
+        { "let f (o: own option<C>) = ()", "1: this holds a value that has to be closed" },
+        { "let f (o: option<C>) =\n    match Some (makeC 1) with\n    | Some _ -> ()\n    | None -> ()",
+          "3: a value that has to be closed gets lost here" },
+        { "let f () =\n    match Some (makeC 1) with\n    | _ -> ()",
+          "3: a value that has to be closed gets lost" },
+        { "let f () =\n    match makeC 1 with\n    | c as d -> ignore (lookC c)",
+          "3: a value that has to be closed can have only one name" },
+        { "let drop (x: own 'a): unit = ()\nlet f () = drop (makeC 1)", "2: a function that knows nothing" },
+        { "let f () =\n    for c in [makeC 1] do\n        ignore (lookC c)", "2: a loop cannot close" },
+        { "let f () =\n    let manual c = makeC 1\n    ()",
+          "2: this value is closed at the end of its name" },
         // Functions that outlive what they use
         { "let f (t: own T) = fun () -> look t", "1: this uses 't', and can still be there" },
         { "let f (t: T) = fun () -> look t", "1: this uses 't', and can still be there" },

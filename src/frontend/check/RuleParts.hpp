@@ -29,6 +29,7 @@ struct RuleInput
 [[nodiscard]] typedtree::Type const* typeOfNode(TypedFile const& file, syntax::NodeId node);
 
 /// @return Whether a value of a type must be closed.
+///         Those that a program declares with `closed by` end without a word, see Lending.hpp.
 [[nodiscard]] bool mustBeClosed(TypedFile const& file, typedtree::Type const& type);
 
 /// Reports values that a statement gives and nobody uses. The value of a part of a typed line is used, but it

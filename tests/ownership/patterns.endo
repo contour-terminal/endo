@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: owners that a pattern takes out of a new value are closed, too
+# expect: arm 1
+# expect: close 1
+# expect: take 2
+# expect: none
+# expect: both 3 4
+# expect: take 3
+# expect: close 4
+# expect: pair
+# expect: close 6
+# expect: close 5
+# mode: check
+
+uses console
+
+own type T closed by T.close = { n: i64 }
+
+module T =
+    let close (t: own T): unit = println $"close {t.n}"
+
+let make (n: i64): T = { n = n }
+let look (t: T): i64 = t.n
+let take (t: own T): unit = println $"take {t.n}"
+
+let find (n: i64): option<T> = if n > 0 then Some (make n) else None
+
+let arm (n: i64): unit =
+    match find n with
+    | Some t -> println $"arm {look t}"
+    | None -> println "none"
+
+let give (n: i64): unit =
+    match find n with
+    | Some t -> take t
+    | None -> ()
+
+let parts (): unit =
+    let (a, b) = (make 3, make 4)
+    println $"both {look a} {look b}"
+    take a
+
+arm 1
+give 2
+arm 0
+parts ()
+
+own type Pair closed by Pair.close = { first: T; second: T }
+
+module Pair =
+    let close (p: own Pair): unit =
+        let { first = first; second = second } = p
+        println "pair"
+
+let whole (): unit =
+    let p = { first = make 5; second = make 6 }
+    ()
+
+whole ()

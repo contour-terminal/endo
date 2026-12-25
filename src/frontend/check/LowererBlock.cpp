@@ -86,7 +86,9 @@ ExprId Lowerer::block(std::span<syntax::StmtPtr const> statements,
         return let != nullptr
                && (let->kind == syntax::LetKind::Use
                    || std::ranges::any_of(let->bindings, [&](auto const& binding) {
-                          return endOf(*binding.target).has_value();
+                          return std::ranges::any_of(namesOf(*binding.target), [&](auto const* name) {
+                              return endOf(*name).has_value();
+                          });
                       }));
     };
     if (!cleanup.empty() || std::ranges::any_of(statements, isUse))
@@ -377,6 +379,7 @@ LocalId Lowerer::letParts(syntax::Let const& let,
     auto const isMutable = let.kind == syntax::LetKind::Mutable;
     for (auto const* const name: found)
     {
+        auto const flag = addFlag(*name, block.statements.back());
         auto const& text = std::get<syntax::NamePattern>(name->node).name;
         auto names = PatternNames { .areCopies = true, .only = text, .copies = {}, .locals = {} };
         auto const parts = pattern(*binding.target, names);
@@ -388,6 +391,11 @@ LocalId Lowerer::letParts(syntax::Let const& let,
             _unit,
             name->range,
             { content }));
+        if (endOf(*name))
+            if (auto const close = _uses.closingFunctionOf(_body.locals.back().type))
+                block.cleanup.push_back({ .local = LocalId { static_cast<uint32_t>(_body.locals.size() - 1) },
+                                          .close = *close,
+                                          .when = flag });
     }
     return whole;
 }

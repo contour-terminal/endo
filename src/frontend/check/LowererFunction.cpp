@@ -53,7 +53,11 @@ Lowerer::Parameters Lowerer::bindParameters(std::span<syntax::Parameter const> p
 ExprId Lowerer::functionBody(Parameters const& parameters, FunctionParts const& function, TypeId resultType)
 {
     auto result = givingBack(parameters, function, resultType, [&](Position outer) {
-        return finishingParameters(function, resultType, outer, [&](Position position) {
+        auto const names = function.parameters | std::views::transform([](auto const& parameter) {
+                               return static_cast<syntax::Pattern const*>(parameter.pattern.get());
+                           })
+                           | std::ranges::to<std::vector>();
+        return finishing(names, resultType, function.body->range, outer, [&](Position position) {
             return betweenClauses(function, resultType, position);
         });
     });
