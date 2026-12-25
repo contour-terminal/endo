@@ -29,6 +29,9 @@ Endo has a new language, and files for older versions need changes.
 - **`endo FILE` runs a file only if all of it is proven**: that no number gets too large, no index is wrong, and
   everything ends. A file with the line `without proof` runs with its checks as before, and so does any file with
   `endo --unproven FILE`. The prompt and `init.endo` need no proof
+- **Values can have [one owner](language/ownership.md)**: with `own type`, a value is closed once, at the end of its
+  name, and using it after it was handed over is an error before the program runs. `f (mut x)` lends `x` for a change,
+  and a `Buffer` holds elements that change in place
 - An operation on floating point numbers whose result is not a number, such as `0.0 / 0.0`, stops the program
 - A loop or recursion that nothing shows to end needs `decreases …` or `uses diverge`. Simple ones are found by the proof
 

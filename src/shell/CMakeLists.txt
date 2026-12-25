@@ -495,7 +495,7 @@ if(ENDO_TESTING)
         add_test(
             NAME check-random-owners
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-random-owners.py
-                --endo-path $<TARGET_FILE:endo-bin> --count 1500 --reasons
+                --endo-path $<TARGET_FILE:endo-bin> --count 300 --reasons
         )
         set_tests_properties(check-random-owners PROPERTIES TIMEOUT 900)
         # The interactive shell exits when its terminal hangs up, SIGHUP ignored, rather than

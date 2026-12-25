@@ -477,6 +477,15 @@ class Catalogue::Loader
         std::erase(source.statements, nullptr);
     }
 
+    /// @return The name of a function as it is written, with its module.
+    [[nodiscard]] static std::string pathIn(syntax::Expr const& function)
+    {
+        if (auto const* const field = std::get_if<syntax::Field>(&function.node))
+            return std::format("{}.{}", pathIn(*field->base), field->name);
+        auto const* const name = std::get_if<syntax::Name>(&function.node);
+        return name != nullptr ? name->name : std::string {};
+    }
+
     /// Adds a type that is declared as in every file, and takes the declaration.
     void addTypeDecl(Source& source, syntax::StmtPtr statement)
     {
@@ -486,11 +495,8 @@ class Catalogue::Loader
                     declaration->name,
                     { .name = declaration->name.name,
                       .declaration = declaration,
-                      .closedBy = {},
+                      .closedBy = declaration->closing ? pathIn(*declaration->closing) : std::string {},
                       .isOwned = declaration->owned.has_value() });
-            if (declaration->closing)
-                source.diagnostics.error(declaration->closing->range,
-                                         "in the library, only a type without visible parts can be closed");
             _pending.push_back({ .source = &source, .declaration = declaration });
         }
         _catalogue._declarations.push_back(std::move(statement));
