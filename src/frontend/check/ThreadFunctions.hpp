@@ -19,6 +19,7 @@ enum class Crossing : uint8_t
 {
     Copied,     ///< Both have it afterwards, so it cannot have an owner.
     HandedOver, ///< Only the other thread has it.
+    Lent, ///< The other thread looks at it, while whoever has it waits. Everything but a buffer is copied.
 };
 
 /// One of these functions.

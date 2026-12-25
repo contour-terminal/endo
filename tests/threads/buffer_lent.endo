@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: threads look at a buffer of numbers that they are lent, and the owner still has it afterwards
+# expect: [2500; 2500; 2500; 2500]
+# expect: 10000
+# expect: [true; false]
+# expect: [0; 0]
+# mode: check
+
+uses console, threads
+
+let part (numbers: Buffer<i64>) (from: i64): i64 =
+    let mut sum = 0
+    for i in from..from + 2499 do
+        sum <- sum + Option.defaultValue 0 (Buffer.get numbers i)
+    sum
+
+let all = Buffer.ofList [true; false]
+let none = Buffer.make 0 1.5
+
+let ones (): Buffer<i64> =
+    let mut buffer = Buffer.make 9999 1
+    Buffer.append (mut buffer) 1
+    buffer
+
+let count (): unit =
+    let mine = ones ()
+    println ([0; 2500; 5000; 7500] |> Thread.map (fun from -> part mine from))
+    println (Buffer.length mine)
+
+count ()
+println ([0; 1] |> Thread.map (fun i -> Buffer.get all i == Some true))
+println ([0; 1] |> Thread.map (fun i -> Buffer.length none))

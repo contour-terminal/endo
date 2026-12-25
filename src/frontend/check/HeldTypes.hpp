@@ -62,6 +62,11 @@ class HeldTypes
     ///         call.
     [[nodiscard]] typedtree::Type const* find(typedtree::TypeId type);
 
+    /// @return The table that Wanted and find() take their types from. It is not that of the file, so the
+    /// parts of such
+    ///         a type have to be looked up here.
+    [[nodiscard]] typedtree::TypeTable const& types() const noexcept { return _types; }
+
     /// @param types The types of something else, such as an imported function.
     /// @param type One of them.
     /// @return Whether it is known that a value of it is of the kind or holds one; see holds().

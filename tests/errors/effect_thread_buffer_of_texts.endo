@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Only buffers of numbers stand in memory that threads share
+# expect-error: 'Thread.map' copies 'names' to its threads, but that has a 'Buffer'
+# mode: check
+
+uses console, threads
+
+let names = Buffer.ofList ["a"; "b"]
+println ([0; 1] |> Thread.map (fun i -> Buffer.get names i))

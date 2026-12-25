@@ -123,6 +123,17 @@ error: 'Thread.each' runs this on other threads, so it cannot use state
 `[1; 2; 3] |> Thread.map … |> sum` does what was meant here. `& cd` and `Env.set` have the effect `state` too, since all
 threads share one working directory and one environment.
 
+## Buffers Without a Copy
+
+What crosses to a thread is copied, but the numbers of a [`Buffer`](ownership.md#buffers) are not: they stand in memory
+that all threads share, so only their address crosses.
+
+- **A function of `Thread.map`, `each`, `both` or `serve` can look at a buffer from outside.** It is lent to the threads
+  until the call is over. Meanwhile, nobody can change it or end it, and `endo check` refuses a program that tries.
+- **`Thread.serve` can hand a buffer over.** Then it belongs to the other thread, which can change it, and which ends it.
+
+This goes for buffers of numbers and `bool`. One of texts cannot cross, and a thread cannot give a buffer back.
+
 ## Locks
 
 Sometimes threads have to change something together. A `Lock` guards a value, and gives it to one function at a time:

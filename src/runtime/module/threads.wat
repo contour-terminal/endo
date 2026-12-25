@@ -77,6 +77,8 @@
   ;;   14  a bigint: its digits, 4 bytes for their number, 1 if it is negative
   ;;   15  a list: 4 bytes for its length; its last element is read last
   ;;   16  an object: 2 bytes for its place in the $kinds
+  ;;   17  a buffer of numbers: 4 bytes each for its $count, $kind and $address. The numbers stay where they are, so
+  ;;       only one side may close it: the taker of one that is handed over, the owner of one that is lent.
 
   (type $bytes (struct (field $text (mut (ref $string))) (field $used (mut i32))))
 
@@ -192,6 +194,17 @@
       (local.get $new) (i32.const 0) (local.get $values) (i32.const 0) (local.get $used))
     (local.get $new))
 
+  (func $put_buffer (param $bytes (ref $bytes)) (param $buffer (ref $growing))
+    ;; References cannot cross. The checker does not let them come here, and an empty buffer has no kind yet.
+    (if (i32.and
+          (i32.eqz (struct.get $growing $kind (local.get $buffer)))
+          (i32.ne (struct.get $growing $count (local.get $buffer)) (i32.const 0)))
+      (then (unreachable)))
+    (call $put (local.get $bytes) (i64.extend_i32_u (struct.get $growing $count (local.get $buffer))) (i32.const 4))
+    (call $put (local.get $bytes) (i64.extend_i32_u (struct.get $growing $kind (local.get $buffer))) (i32.const 4))
+    (call $put_as (local.get $bytes)
+      (i64.extend_i32_u (struct.get $growing $address (local.get $buffer))) (i32.const 4) (i32.const 17)))
+
   ;; Writes values for another store. A function, `ref`, `lazy` or `seq` in them is a mistake of the checker, and
   ;; traps.
   (func $copied_out (export "copied_out") (param $values (ref $arguments)) (param $kinds (ref $kinds))
@@ -245,6 +258,10 @@
               (i64.extend_i32_u
                 (call $kind_of (struct.get $object $descriptor (local.get $object)) (local.get $kinds)))
               (i32.const 2) (i32.const 16))
+            (br $next)))
+        (if (ref.test (ref $growing) (local.get $value))
+          (then
+            (call $put_buffer (local.get $bytes) (ref.cast (ref $growing) (local.get $value)))
             (br $next)))
         (call $put_plain (local.get $bytes) (local.get $value))
         (br $next)))
@@ -337,9 +354,9 @@
         (local.set $at (i32.sub (local.get $at) (i32.const 1)))
         (local.set $what (array.get_u $string (local.get $text) (local.get $at)))
         (block $push
-          (block $object (block $list (block $bigint (block $string (block $wide (block $narrow (block $bool (block $unit
+          (block $buffer (block $object (block $list (block $bigint (block $string (block $wide (block $narrow (block $bool (block $unit
             (br_table $unit $bool $bool $narrow $narrow $narrow $narrow $narrow $narrow $wide $wide $narrow $wide
-              $string $bigint $list $object (local.get $what)))
+              $string $bigint $list $object $buffer (local.get $what)))
             (local.set $value (global.get $the_unit))
             (br $push))
             (local.set $value (struct.new $box_bool (i32.eq (local.get $what) (i32.const 1))))
@@ -406,7 +423,15 @@
               (struct.get $kind $descriptor (local.get $kind))
               (local.get $stack)
               (local.get $top)
-              (struct.get $kind $pack (local.get $kind)))))
+              (struct.get $kind $pack (local.get $kind))))
+          (br $push))
+          (local.set $at (i32.sub (local.get $at) (i32.const 12)))
+          (local.set $value
+            (struct.new $growing
+              (array.new_fixed $slots 0)
+              (i32.wrap_i64 (call $read_number (local.get $text) (local.get $at) (i32.const 4)))
+              (i32.wrap_i64 (call $read_number (local.get $text) (i32.add (local.get $at) (i32.const 4)) (i32.const 4)))
+              (i32.wrap_i64 (call $read_number (local.get $text) (i32.add (local.get $at) (i32.const 8)) (i32.const 4))))))
         (local.set $stack (call $with_room (local.get $stack) (local.get $top)))
         (array.set $arguments (local.get $stack) (local.get $top) (local.get $value))
         (local.set $top (i32.add (local.get $top) (i32.const 1)))

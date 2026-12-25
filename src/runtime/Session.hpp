@@ -186,6 +186,7 @@ struct SessionOptions
     isoline::debug::Debugger* debugger = nullptr;
 };
 
+class ProgramMemory;
 struct ThreadSession;
 
 /// Links compiled modules into one Isoline store and runs them. A shell has one for the prompt, which can
@@ -379,6 +380,14 @@ class Session
     /// session,
     ///             which outlive it. Must be good for as long as this session.
     void provideThreads(std::function<std::expected<ThreadSession, std::string>(Host&)> make);
+
+    /// @return The memory for the buffers of its programs, which does not have to exist yet. Never null.
+    [[nodiscard]] std::shared_ptr<ProgramMemory> const& memory() const noexcept;
+
+    /// Uses the memory of the session that starts threads. The buffers of its programs are there, and modules
+    /// find it when they are linked, so this has to come before the first of them.
+    /// @param memory See memory().
+    void useMemory(std::shared_ptr<ProgramMemory> memory) noexcept;
 
     /// @return How the session runs programs.
     [[nodiscard]] EngineKind engine() const noexcept;
