@@ -76,7 +76,7 @@ void Parser::parseNativeItem(NativesFile& file)
         auto const line = std::views::iota(std::size_t { 3 }, MaxHeadTokens)
                           | std::views::transform([&](std::size_t each) { return _cursor.ahead(each); })
                           | std::views::take_while([&](auto const& token) { return !isBoundary(token); });
-        if (std::ranges::any_of(line, [](auto const& token) { return token.text == "="; }))
+        if (std::ranges::any_of(line, [](auto const& token) { return token.kind == Token::Equal; }))
         {
             auto const mark = peek().range;
             take();

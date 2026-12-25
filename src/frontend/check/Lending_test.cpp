@@ -153,7 +153,7 @@ TEST_CASE("Lending: programs that are right")
         "let f (ts: list<T>) = ts |> each (fun t -> ignore (look t))",
         "let f (ts: list<T>) = ts |> each (fun t -> ignore (look t))\nlet g (ts: own list<T>) =\n    f ts\n  "
         "  ts",
-        "let f (ts: list<T>) = fold 0 (fun sum t -> sum + look t) ts",
+        "let f (ts: list<T>) = each (fun t -> ignore (look t)) ts",
         "let f (ts: list<T>) = map look ts",
         "let count (xs: list<'a>): i64 = length xs\nlet f (ts: list<T>) = count ts",
         "let wrap (x: own 'a): option<'a> = Some x\nlet f (t: own T) = wrap t",
@@ -320,13 +320,20 @@ TEST_CASE("Lending: programs that are refused")
         { "let dup (n: i64) (x: 'a): ('a, 'a) = (x, x)\nlet f (t: own T) =\n    let k = dup 1\n    ignore (k "
           "t)",
           "3: this function can keep what it gets" },
-        { "type Taker = own T -> unit\nlet twice (f: Taker) (t: own T): unit =\n    f t\n    f t",
+        { "type Taker = own T -> unit where 1 == 1\nlet twice (f: Taker) (t: own T): unit =\n    f t\n    f "
+          "t",
           "4: 't' was handed over in line 5" },
         { "let pair (y: 'b): ('b, 'b) = (y, y)\nlet both (x: own 'a): ('a, 'a) = pair x",
           "2: the function can keep this value" },
         { "own type Box<'a> = { value: 'a }\nlet split (b: own Box<'a>): ('a, 'a) =\n"
           "    let { value = v } = b\n    (v, v)",
           "4: 'v' was handed over in line 6" },
+        // What the first runs found
+        { "let f (t: own T) =\n    t |> take\n    look t", "3: 't' was handed over in line 4" },
+        { "let f (t: own T) =\n    t |> (take)\n    look t", "3: 't' was handed over in line 4" },
+        { "let f (t: T) = t |> take", "1: 't' is only lent to this function" },
+        { "let f (ts: list<T>) = fold 0 (fun sum t -> sum + look t) ts",
+          "1: the function can keep this value" },
         // What nobody would close
         { "let f () = lookC (makeC 1)", "1: nobody closes this value" },
         { "let f (o: own option<C>) = ()", "1: this holds a value that has to be closed" },

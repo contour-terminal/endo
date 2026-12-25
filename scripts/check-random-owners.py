@@ -128,7 +128,8 @@ class Writer:
         if choice < 5:
             return [f"{space}ignore ({self.looked()})"]
         if choice < 7:
-            return [f"{space}take {self.owner()}"]
+            value = self.owner()
+            return [f"{space}{value} |> take" if self.random.random() < 0.4 else f"{space}take {value}"]
         if choice == 7:
             return [f"{space}{self.variable()} <- {self.owner()}"]
         if choice == 8:

@@ -172,12 +172,16 @@ void Inferrer::use(syntax::Expr const& expr, TermId expected)
 
 void Inferrer::give(syntax::Expr const& expr, TermId expected, TermId actual)
 {
-    // A `|>` does not say what the function does with its argument. The function itself does.
+    // A `|>` does not say what the function does with its argument. The function itself does, and who looks
+    // at the call later has to see that.
     auto const known = _aliases.plain(actual);
     if (_pipedInto.contains(expr.id) && _unifier.kind(expected) == TermKind::Function
         && _unifier.kind(known) == TermKind::Function)
+    {
         expected = _unifier.function(
             _unifier.part(expected, 0), _unifier.part(expected, 1), _unifier.passingOf(known));
+        _result.typeOf[std::to_underlying(expr.id)] = expected;
+    }
     auto const result = _aliases.fit(expected, actual);
     if (result)
         return;
