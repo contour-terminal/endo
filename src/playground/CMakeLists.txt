@@ -1,8 +1,8 @@
 # The playground: the front end and the code generator for a web page. What they make runs on the engine of the browser,
 # as WebAssembly itself. Built only with Emscripten.
 
-add_executable(endo-playground Bridge.cpp Compilation.cpp Compilation.hpp Natives.cpp Natives.hpp)
-target_link_libraries(endo-playground PRIVATE endo-codegen endo-frontend endo-natives endo-runtime-module nlohmann_json::nlohmann_json)
+add_executable(endo-playground Bridge.cpp Colours.cpp Colours.hpp Compilation.cpp Compilation.hpp Natives.cpp Natives.hpp)
+target_link_libraries(endo-playground PRIVATE endo-codegen endo-frontend endo-ide endo-natives endo-runtime-module nlohmann_json::nlohmann_json)
 target_link_options(endo-playground PRIVATE
     # A module that a page, a worker or node can import, with a function that makes an instance.
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createEndoCompiler -sENVIRONMENT=web,worker,node

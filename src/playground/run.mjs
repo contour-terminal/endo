@@ -154,6 +154,24 @@ export class Playground {
         }
     }
 
+    /// Says what each word of a program is, which can have mistakes.
+    /// @param source Its text.
+    /// @param file Its name.
+    /// @param modules The files that it can import: `{ NAME: TEXT }`.
+    /// @return A list with `[line, start, length, kind, modifiers]` for each part, for colours.mjs. Lines and places
+    ///         count from 0.
+    colours(source, file = 'playground.endo', modules = {}) {
+        const compiler = this.#compiler;
+        const request = compiler.stringToNewUTF8(JSON.stringify({ source, file, modules }));
+        try {
+            const answer = request === 0 ? 0 : compiler._endo_colours(request);
+            if (answer === 0) throw new Error(NoMemoryToCompile);
+            return JSON.parse(compiler.UTF8ToString(answer));
+        } finally {
+            compiler._free(request);
+        }
+    }
+
     /// Runs the program that compile() has compiled last.
     /// @param modules Its modules.
     /// @param write Gets what it prints: the number of the stream, 0 for the output and 1 for errors, and a text.

@@ -18,6 +18,7 @@
 #include <expected>
 #include <format>
 #include <iterator>
+#include <map>
 #include <new>
 #include <ranges>
 #include <span>
@@ -30,6 +31,7 @@
 #include <emscripten/emscripten.h>
 #include <frontend/Diagnostic.hpp>
 #include <nlohmann/json.hpp>
+#include <playground/Colours.hpp>
 #include <playground/Compilation.hpp>
 #include <playground/Natives.hpp>
 #include <runtime/Bigint.hpp>
@@ -270,6 +272,23 @@ extern "C"
                       { "range", describe(each.range) } });
             result =
                 answer(Json { { "modules", std::move(modules) }, { "diagnostics", std::move(diagnostics) } });
+        });
+        return status == Status::Done ? result : nullptr;
+    }
+
+    /// Says what each word of a program is, to show it in colours.
+    /// @param request `{ source, file, modules: { NAME: TEXT } }` as JSON; `modules` are files that it can
+    /// import.
+    /// @return Its parts as playground::colouredParts() gives them, as JSON; null if memory runs out.
+    EMSCRIPTEN_KEEPALIVE char const* endo_colours(char const* request)
+    {
+        char const* result = nullptr;
+        auto const status = guarded([&] {
+            auto const asked = Json::parse(request);
+            result = answer(Json(
+                playground::colouredParts(asked.at("source").get<std::string>(),
+                                          asked.at("file").get<std::string>(),
+                                          asked.at("modules").get<std::map<std::string, std::string>>())));
         });
         return status == Status::Done ? result : nullptr;
     }

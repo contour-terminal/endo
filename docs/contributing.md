@@ -241,6 +241,10 @@ Then, in `build/emscripten-release/src/playground`, `node node.mjs FILE.endo` ru
 `node test.mjs ../../../../tests` runs all tests that need no system; `node --test run_test.mjs` tests the rest. The page itself is in `docs/assets/playground`. To
 see it, copy `endo-playground.mjs`, `endo-playground.wasm`, `run.mjs` and `values.wasm` there and call `mkdocs serve`.
 
+The same compiler colours the programs of all pages, by what each name means (`docs/highlight.py`). Without it,
+`ENDO_LSP=path/to/endo mkdocs serve` asks a language server, with the same result; without both, Pygments colours them
+by their looks.
+
 ## Roadmap Reference
 
 When working on a feature, check the [Roadmap](roadmap/index.md) for dependencies and
