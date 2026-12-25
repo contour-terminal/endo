@@ -56,7 +56,8 @@ namespace
         bool canChange = false; ///< Whether it can be written: a `let mut` or a `mut` parameter.
         /// Whether it is a parameter with `own`. Then a value whose type is a variable counts as owned, too.
         bool isTaken = false;
-        bool isLet = false; ///< Whether a `let` defines it.
+        bool isLet = false;   ///< Whether a `let` defines it.
+        bool isOwned = false; ///< Whether its value has one owner.
         std::optional<syntax::NodeId>
             pattern {}; ///< Where it is defined, if it finishes its value at its end.
     };
@@ -68,6 +69,10 @@ namespace
         Holder const* holder {};                  ///< Of the name; null for one that nothing is known about.
         std::vector<syntax::Expr const*> indices; ///< The indices in it, from left to right.
     };
+
+    /// What a function uses from outside: values with one owner, and names that can change. Whoever calls it
+    /// uses them.
+    using Captures = std::map<LentPlace, LentFor>;
 
     /// A call without its pipes: `x |> f a` is `f a x`.
     struct Application
@@ -102,6 +107,14 @@ namespace
                         return std::holds_alternative<typedtree::TypeVariable>(type);
                     },
                     HeldTypes::Content::AlsoLater },
+            _code { input.file,
+                    input.imported,
+                    [](typedtree::Type const& type) {
+                        return std::holds_alternative<typedtree::FunctionType>(type)
+                               || std::holds_alternative<typedtree::LazyType>(type)
+                               || std::holds_alternative<typedtree::SeqType>(type)
+                               || std::holds_alternative<typedtree::TypeVariable>(type);
+                    } },
             _reports { reports }
         {
         }
@@ -179,9 +192,14 @@ namespace
         {
             if (isOwned(node))
                 return true;
+            return place.holder != nullptr && place.holder->isTaken && isOpen(node);
+        }
+
+        /// @return Whether the type of a name or expression has a variable in it.
+        [[nodiscard]] bool isOpen(syntax::NodeId node)
+        {
             auto const type = _file.typeOf.find(node);
-            return place.holder != nullptr && place.holder->isTaken && type != _file.typeOf.end()
-                   && _open.canHold(type->second);
+            return type != _file.typeOf.end() && _open.canHold(type->second);
         }
 
         /// @return What is known about the arguments of a function with a name; null if that is nothing.
@@ -305,6 +323,8 @@ namespace
                         if (!name)
                             return;
                         auto holder = like;
+                        holder.isOwned =
+                            like.isOwned || isOwned(pattern.id) || (like.isTaken && isOpen(pattern.id));
                         if (!hasPlace)
                             holder.place = { .name = *name, .parts = {} };
                         if (!hasPlace && holder.holding == Holding::Owns && endsHere(pattern.id, holder))
@@ -537,13 +557,15 @@ namespace
         }
 
         /// Looks at a function, which runs later, or more than once.
-        void function(std::span<syntax::Parameter const> parameters, auto const& body)
+        /// @return What it uses from outside.
+        Captures function(std::span<syntax::Parameter const> parameters, auto const& body)
         {
             auto const before = _paths;
             auto const loops = std::exchange(_loops, {});
             auto const failures = std::exchange(_failures, {});
             auto const cleanups = std::exchange(_cleanups, {});
             ++_depth;
+            _inside.emplace_back();
             for (auto const& each: parameters)
             {
                 auto const holding = each.passing == Passing::Take     ? Holding::Owns
@@ -563,6 +585,13 @@ namespace
             _failures = failures;
             _loops = loops;
             _paths = before;
+            auto captures = std::move(_inside.back());
+            _inside.pop_back();
+            // What is from outside of the function around this one, too, that one uses as well.
+            for (auto const& [place, use]: captures)
+                if (auto const holder = _holders.find(place.name); holder != _holders.end())
+                    noteUse({ .place = place, .holder = &holder->second, .indices = {} }, use);
+            return captures;
         }
 
         // }}}
@@ -620,7 +649,11 @@ namespace
             if (!isCase && !std::holds_alternative<syntax::Name>(callee.node))
                 through(callee, Want::Look);
             else if (auto const place = placeOf(callee))
+            {
                 report(_paths.look(place->place), callee);
+                noteUse(*place, LentFor::Looking);
+                lendCaptures(place->place.name, callee.range);
+            }
             auto const function = _file.resolved.targets.find(callee.id);
             auto const* const sources =
                 function == _file.resolved.targets.end() ? nullptr : sourcesOf(function->second);
@@ -633,7 +666,8 @@ namespace
                 auto const mode = isCase ? Passing::Take : hasMode ? modes->second[index] : Passing::Look;
                 if (mode == Passing::Look && isOwned(argument->id))
                     checkLoan(*argument, whole, !isGeneric || onlyLooks(sources, index));
-                give(*argument, mode);
+                if (mode == Passing::Change || !giveFunction(*argument, staysInCall(sources, index, whole)))
+                    give(*argument, mode);
             }
             _paths.end(loans);
             auto const target = _file.resolved.targets.find(callee.id);
@@ -642,6 +676,103 @@ namespace
             if (auto const* const builtin = std::get_if<BuiltinRef>(&target->second);
                 builtin != nullptr && builtin->name == "exit")
                 _paths.leave();
+        }
+
+        /// Notes that the functions around this place use something from outside.
+        void noteUse(Place const& place, LentFor use)
+        {
+            auto const* const holder = place.holder;
+            if (holder == nullptr || holder->depth >= _depth || _inside.empty()
+                || (!holder->isOwned && !holder->canChange))
+                return;
+            auto const known = _inside.back().try_emplace(place.place, use).first;
+            known->second = std::max(known->second, use);
+        }
+
+        /// @return What a function with a name uses from outside; none if it is no function.
+        [[nodiscard]] Captures capturesOf(LentPlace const& place) const
+        {
+            auto const known = _captured.find(place.name);
+            return known == _captured.end() || !place.parts.empty() ? Captures {} : known->second;
+        }
+
+        /// Lends what a function uses to a call, until that returns.
+        void lend(Captures const& captures, SourceRange const& range)
+        {
+            for (auto const& [place, use]: captures)
+            {
+                if (auto const conflict = _paths.lend(place, use, range))
+                    error(range,
+                          std::format(
+                              "this function uses '{}', {}",
+                              textOf(place),
+                              conflict->kind == LendingConflict::Kind::Gone
+                                  ? std::format("which was handed over in line {}", conflict->earlier.line)
+                                  : std::string { "which the same call lends for a change" }),
+                          "give the function what it needs as a parameter");
+                if (auto const holder = _holders.find(place.name); holder != _holders.end())
+                    noteUse({ .place = place, .holder = &holder->second, .indices = {} }, use);
+            }
+        }
+
+        void lendCaptures(LentName const& name, SourceRange const& range)
+        {
+            if (auto const known = _captured.find(name); known != _captured.end())
+                lend(known->second, range);
+        }
+
+        /// Reports a function that is stored or given out, so that it can run when a value that it uses has
+        /// ended.
+        void checkKept(syntax::Expr const& expr, Captures const& captures)
+        {
+            auto const isOwnedPlace = [&](LentPlace const& place) {
+                auto const holder = _holders.find(place.name);
+                return holder != _holders.end() && holder->second.isOwned;
+            };
+            auto const kept = std::ranges::find_if(captures | std::views::keys, isOwnedPlace);
+            if (kept != std::ranges::end(captures | std::views::keys))
+                error(
+                    expr.range,
+                    std::format("this uses '{}', and can still be there when that has ended", textOf(*kept)),
+                    "give it directly to a function that only calls it, or give it the value as a parameter");
+        }
+
+        /// Gives a function that is written or named here to a call, which lends what it uses.
+        /// @param staysInCall Whether the called function does not keep it.
+        /// @return Whether it is one.
+        bool giveFunction(syntax::Expr const& argument, bool staysInCall)
+        {
+            auto const& expr = withoutParens(argument);
+            auto const place = placeOf(expr);
+            auto captures = std::optional<Captures> {};
+            if (auto const* const lambda = std::get_if<syntax::Lambda>(&expr.node))
+                captures = function(lambda->parameters, [&] { through(*lambda->body, Want::Keep); });
+            else if (auto const* const short_ = std::get_if<syntax::PlaceholderLambda>(&expr.node))
+                captures = function({}, [&] { through(*short_->body, Want::Keep); });
+            else if (place && place->place.parts.empty() && _captured.contains(place->place.name))
+                captures = capturesOf(place->place);
+            if (!captures)
+                return false;
+            if (place)
+                checkFunctionValue(expr);
+            if (!staysInCall)
+                checkKept(expr, *captures);
+            lend(*captures, expr.range);
+            return true;
+        }
+
+        /// @return Whether a function that a call gets is not there any more when the call has returned.
+        [[nodiscard]] bool staysInCall(ResultSources const* sources,
+                                       std::size_t argument,
+                                       syntax::Expr const& whole)
+        {
+            if (onlyLooks(sources, argument))
+                return true;
+            if (sources == nullptr || sources->isUnsure || argument >= sources->stored.size()
+                || sources->stored[argument].canBeStored)
+                return false;
+            auto const type = _file.typeOf.find(whole.id);
+            return type != _file.typeOf.end() && !_code.canHold(type->second);
         }
 
         /// Gives an argument to a function.
@@ -674,6 +805,7 @@ namespace
                 return;
             }
             lookAtIndices(*place);
+            noteUse(*place, isLent ? LentFor::Changing : LentFor::Looking);
             if (isLent && (place->holder == nullptr || !place->holder->canChange))
                 error(expr.range,
                       std::format("'{}' cannot be changed", textOf(place->place)),
@@ -694,6 +826,7 @@ namespace
             }
             lookAtIndices(*place);
             report(_paths.put(place->place), *node.left);
+            noteUse(*place, LentFor::Changing);
             if (place->holder != nullptr && place->holder->pattern && place->place.parts.empty())
                 _ends.replaced.insert_or_assign(whole.id, *place->holder->pattern);
             else if (!place->place.parts.empty() && kindOf(node.left->id) != nullptr)
@@ -721,7 +854,10 @@ namespace
         {
             auto const place = placeOf(*node.subject);
             if (place)
+            {
                 report(_paths.look(place->place), *node.subject);
+                noteUse(*place, LentFor::Looking);
+            }
             else
                 through(*node.subject, Want::Keep);
             throughArms(node.arms, want, [&](syntax::Pattern const& pattern) {
@@ -782,6 +918,7 @@ namespace
             {
                 lookAtIndices(*place);
                 report(_paths.look(place->place), source);
+                noteUse(*place, LentFor::Looking);
             }
             else
             {
@@ -863,6 +1000,8 @@ namespace
                     handOver(expr, *place);
                 else
                     report(_paths.look(place->place), expr);
+                noteUse(*place, LentFor::Looking);
+                checkKept(expr, capturesOf(place->place));
                 checkFunctionValue(expr);
                 return;
             }
@@ -895,16 +1034,18 @@ namespace
                         canFail();
                     },
                     [&](syntax::Lambda const& node) {
-                        function(node.parameters, [&] { through(*node.body, Want::Keep); });
+                        checkKept(expr, function(node.parameters, [&] { through(*node.body, Want::Keep); }));
                     },
                     [&](syntax::PlaceholderLambda const& node) {
-                        function({}, [&] { through(*node.body, Want::Keep); });
+                        checkKept(expr, function({}, [&] { through(*node.body, Want::Keep); }));
                     },
-                    [&](syntax::Lazy const& node) { function({}, [&] { through(*node.body, Want::Keep); }); },
+                    [&](syntax::Lazy const& node) {
+                        checkKept(expr, function({}, [&] { through(*node.body, Want::Keep); }));
+                    },
                     [&](syntax::Seq const& node) {
-                        function({}, [&] {
-                            syntax::forEachChild(node, [&](auto const& child) { lookAt(child); });
-                        });
+                        checkKept(expr, function({}, [&] {
+                                      syntax::forEachChild(node, [&](auto const& child) { lookAt(child); });
+                                  }));
                     },
                     [&](syntax::LetIn const& node) {
                         through(*node.definition, Want::Look);
@@ -952,6 +1093,32 @@ namespace
             return target != _file.resolved.targets.end() && _file.ownedKinds.isFinishing(target->second);
         }
 
+        /// Finds out what functions that call each other use, before that is asked for. Each counts as using
+        /// what any of them does.
+        void findCapturesOf(syntax::Let const& let)
+        {
+            // Those further inside are part of the ones around them.
+            if (std::exchange(_isFinding, true))
+                return;
+            for (auto const& binding: let.bindings)
+                through(binding, let.kind);
+            auto all = Captures {};
+            auto names = std::vector<LentName> {};
+            for (auto const& binding: let.bindings)
+                if (auto const name = nameOf(binding.target->id); name && _captured.contains(*name))
+                {
+                    names.push_back(*name);
+                    for (auto const& [place, use]: _captured.at(*name))
+                    {
+                        auto const known = all.try_emplace(place, use).first;
+                        known->second = std::max(known->second, use);
+                    }
+                }
+            for (auto const& name: names)
+                _captured.insert_or_assign(name, all);
+            _isFinding = false;
+        }
+
         void through(syntax::Binding const& binding, syntax::LetKind kind)
         {
             if (!binding.parameters.empty())
@@ -960,8 +1127,10 @@ namespace
                     if (auto const* const local = std::get_if<typedtree::LocalId>(&*name))
                         _functions.insert_or_assign(*local, binding.target->id);
                 auto const outside = std::exchange(_isClosing, isClosingFunction(binding.target->id));
-                function(binding.parameters, [&] { through(*binding.body, Want::Keep); });
+                auto captures = function(binding.parameters, [&] { through(*binding.body, Want::Keep); });
                 _isClosing = outside;
+                if (auto const name = nameOf(binding.target->id))
+                    _captured.insert_or_assign(*name, std::move(captures));
                 return;
             }
             through(*binding.body, Want::Keep);
@@ -973,6 +1142,8 @@ namespace
             std::visit(core::Overloaded {
                            [&](syntax::ExprStmt const& node) { through(*node.expr, want); },
                            [&](syntax::Let const& node) {
+                               if (node.recursion == syntax::Recursion::Recursive)
+                                   findCapturesOf(node);
                                for (auto const& binding: node.bindings)
                                    through(binding, node.kind);
                            },
@@ -1012,6 +1183,7 @@ namespace
         TypedFile const& _file;
         HeldTypes _owned; ///< Finds values of an `own type`.
         HeldTypes _open;  ///< Finds values whose type is a variable.
+        HeldTypes _code;  ///< Finds values that can hold a function, seen or not.
         Reports& _reports;
         LendingPaths _paths; ///< The state at the current place.
         std::map<LentName, Holder> _holders;
@@ -1020,6 +1192,9 @@ namespace
         std::vector<Loop> _loops;                                ///< The loops around the current place.
         std::vector<LendingPaths> _failures; ///< For each `try … with` around it, the ways that fail in it.
         std::vector<LendingPaths> _cleanups; ///< For each `try … finally`, all that is handed over in it.
+        std::vector<Captures> _inside;       ///< For each function around the current place, what it uses.
+        std::map<LentName, Captures> _captured; ///< What the functions with a name use.
+        bool _isFinding = false;                ///< Whether findCapturesOf() is at work.
         OwnerEnds _ends;
         bool _isClosing = false; ///< Whether the current function is one behind a `closed by`.
         std::size_t _depth = 0;  ///< In how many functions the current place is.

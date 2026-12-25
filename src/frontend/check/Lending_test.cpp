@@ -120,6 +120,11 @@ TEST_CASE("Lending: programs that are right")
         "let f () = withNew (fun t -> ignore (look t))",
         "let f () = withNew (fun (t: own T) -> take t)",
         "let f (t: T) = run (fun () -> ignore (look t))",
+        // Functions that use names from outside
+        "let f () =\n    let t = make 1\n    let g () = look t\n    g () + g ()",
+        "let f (t: own T) = [1; 2] |> each (fun n -> ignore (look t + n))",
+        "let t = make 1\nlet f () = look t\nignore (f ())",
+        "let mut n = 1\nlet f () = n <- 2\nlet g = f",
         // Generic functions that only look
         "let f (ts: list<T>) = length ts",
         "let f (ts: list<T>) = ts |> each (fun t -> ignore (look t))",
@@ -215,6 +220,23 @@ TEST_CASE("Lending: programs that are refused")
         { "let f (t: own T) =\n    let g () = take t\n    g ()", "2: 't' is from outside of this function" },
         { "let t = make 1\nlet f () = take t", "2: 't' is from outside of this function" },
         { "let t = make 1\ntake t\nignore (look t)", "3: 't' was handed over in line 4" },
+        // Functions that outlive what they use
+        { "let f (t: own T) = fun () -> look t", "1: this uses 't', and can still be there" },
+        { "let f (t: T) = fun () -> look t", "1: this uses 't', and can still be there" },
+        { "let f (t: own T) = lazy (look t)", "1: this uses 't', and can still be there" },
+        { "let f (t: own T) = seq { yield look t }", "1: this uses 't', and can still be there" },
+        { "let f () =\n    let t = make 1\n    let g () = look t\n    g",
+          "4: this uses 't', and can still be there" },
+        { "let f (t: own T) = Some (fun () -> look t)", "1: this uses 't', and can still be there" },
+        { "let id x = x\nlet f (t: own T) = id (fun () -> look t)",
+          "2: this uses 't', and can still be there" },
+        { "let f () =\n    let t = make 1\n    let g () = look t\n    take t\n    g ()",
+          "5: this function uses 't', which was handed over in line 6" },
+        // Functions that use what the call lends
+        { "let mut t = make 1\nlet f (u: mut T) = t <- make 2\nf (mut t)", "3: nothing else can use 't'" },
+        { "let mut t = make 1\nlet rec f (n: i64): unit = if n > 0 then g (mut t) n\n"
+          "and g (u: mut T) (n: i64): unit = f (n - 1)",
+          "2: nothing else can use 't'" },
     }));
     CAPTURE(source);
     auto const text = mistakesIn(source);
