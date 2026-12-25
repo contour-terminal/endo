@@ -1,120 +1,442 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <array>
 #include <format>
+#include <iterator>
+#include <optional>
 #include <ranges>
+#include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
-#include <frontend/catalogue/EmbeddedLimits.hpp>
+#include <frontend/Diagnostic.hpp>
+#include <frontend/catalogue/EmbeddedCatalogue.hpp>
+#include <frontend/catalogue/ShellProperties.hpp>
+#include <frontend/check/Target.hpp>
+#include <frontend/syntax/Natives.hpp>
+#include <frontend/syntax/Parser.hpp>
 
 namespace endo::frontend
 {
 
+using typedtree::MarkKind;
+using typedtree::Type;
+using typedtree::TypeId;
+
 static_assert(TypeLimitCount <= 8, "a mask has a bit for each limit");
 
-FunctionLimits limitsFrom(EmbeddedLimits const& limits)
+namespace
 {
-    auto const limitsIn = [](std::uint8_t mask) {
-        auto found = std::vector<TypeLimit> {};
-        for (auto const bit: std::views::iota(std::size_t { 0 }, TypeLimitCount))
-            if (((mask >> bit) & 0b1) != 0)
-                found.push_back(static_cast<TypeLimit>(bit));
-        return found;
+    /// @return The entries of a table that a range names.
+    template <typename Entry>
+    [[nodiscard]] std::span<Entry const> entriesOf(std::span<Entry const> table, EmbeddedRange range)
+    {
+        return table.subspan(range.first, range.count);
+    }
+
+    /// Makes a type of its name and the numbers of EmbeddedType::parts.
+    using TypeMaker = Type (*)(std::string_view, std::span<std::uint32_t const>);
+
+    /// Makes a type that has only parts, a fixed number of them.
+    template <typename Made, std::size_t... Index>
+    [[nodiscard]] Type madeOfParts(std::span<std::uint32_t const> parts, std::index_sequence<Index...>)
+    {
+        return Made { TypeId { parts[Index] }... };
+    }
+
+    template <typename Made, std::size_t Count>
+    constexpr auto OfParts = TypeMaker { [](std::string_view, std::span<std::uint32_t const> parts) {
+        return madeOfParts<Made>(parts, std::make_index_sequence<Count> {});
+    } };
+
+    [[nodiscard]] std::vector<TypeId> idsOf(std::span<std::uint32_t const> parts)
+    {
+        return parts | std::views::transform([](std::uint32_t part) { return TypeId { part }; })
+               | std::ranges::to<std::vector>();
+    }
+
+    /// One for each alternative of Type, in their order.
+    constexpr auto TypeMakers = std::to_array<TypeMaker>({
+        [](std::string_view, std::span<std::uint32_t const> parts) -> Type {
+            return typedtree::PrimitiveType { static_cast<typedtree::Primitive>(parts.front()) };
+        },
+        [](std::string_view, std::span<std::uint32_t const> parts) -> Type {
+            return typedtree::TypeVariable { parts.front() };
+        },
+        OfParts<typedtree::FunctionType, 2>,
+        OfParts<typedtree::ListType, 1>,
+        OfParts<typedtree::OptionType, 1>,
+        OfParts<typedtree::ResultType, 2>,
+        [](std::string_view, std::span<std::uint32_t const> parts) -> Type {
+            return typedtree::TupleType { idsOf(parts) };
+        },
+        OfParts<typedtree::RefType, 1>,
+        OfParts<typedtree::LazyType, 1>,
+        OfParts<typedtree::SeqType, 1>,
+        [](std::string_view name, std::span<std::uint32_t const> parts) -> Type {
+            return typedtree::NamedType { .module = std::string { BuiltinModule },
+                                          .name = std::string { name },
+                                          .arguments = idsOf(parts) };
+        },
+    });
+    static_assert(TypeMakers.size() == std::variant_size_v<Type>, "each kind of type has a row");
+
+    /// @return The numbers of EmbeddedType::parts.
+    [[nodiscard]] std::vector<std::uint32_t> numbersOf(Type const& type)
+    {
+        if (auto const* const primitive = std::get_if<typedtree::PrimitiveType>(&type))
+            return { std::to_underlying(primitive->primitive) };
+        if (auto const* const variable = std::get_if<typedtree::TypeVariable>(&type))
+            return { variable->index };
+        return typedtree::partsOf(type)
+               | std::views::transform([](TypeId part) { return std::to_underlying(part); })
+               | std::ranges::to<std::vector>();
+    }
+
+    [[nodiscard]] std::vector<TypeLimit> limitsIn(std::uint8_t mask)
+    {
+        return std::views::iota(std::size_t { 0 }, TypeLimitCount)
+               | std::views::filter([&](std::size_t bit) { return ((mask >> bit) & 0b1) != 0; })
+               | std::views::transform([](std::size_t bit) { return static_cast<TypeLimit>(bit); })
+               | std::ranges::to<std::vector>();
+    }
+
+    /// @return A text as a string literal, with a line of the source for each of its lines that is not empty.
+    [[nodiscard]] std::string literalOf(std::string_view text)
+    {
+        auto literal = std::string { "\"" };
+        auto isAtLineStart = false;
+        for (auto const character: text)
+        {
+            if (std::exchange(isAtLineStart, character == '\n') && character != '\n')
+                literal += "\"\n        \"";
+            if (character == '\n')
+                literal += "\\n";
+            else if (character == '"' || character == '\\')
+                literal += { '\\', character };
+            else
+                literal += character;
+        }
+        return literal + '"';
+    }
+
+    /// @return See EmbeddedDeclarations::text.
+    [[nodiscard]] std::string declarationsIn(LibraryFile const& file)
+    {
+        auto diagnostics = Diagnostics { file.name };
+        auto ranges = std::vector<SourceRange> {};
+        auto const addTypes = [&](std::span<syntax::StmtPtr const> statements) {
+            for (auto const& statement: statements)
+                if (std::holds_alternative<syntax::TypeDecl>(statement->node))
+                    ranges.push_back(statement->range);
+        };
+        if (file.name.ends_with(NativesExtension))
+        {
+            auto const natives = syntax::parseNatives(file.content, file.name, diagnostics);
+            addTypes(natives.types);
+            std::ranges::transform(
+                natives.closedTypes, std::back_inserter(ranges), &syntax::ClosedType::range);
+        }
+        else
+        {
+            addTypes(syntax::parse(file.content, file.name, diagnostics).statements);
+        }
+
+        auto text = std::string {};
+        auto lastEnd = std::size_t { 0 };
+        for (auto const& [index, line]: file.content | std::views::split('\n') | std::views::enumerate)
+        {
+            if (std::ranges::any_of(ranges, [&](SourceRange const& range) {
+                    return std::cmp_less_equal(range.line, index + 1)
+                           && std::cmp_greater_equal(range.endLine, index + 1);
+                }))
+            {
+                text.append_range(line);
+                lastEnd = text.size() + 1;
+            }
+            text += '\n';
+        }
+        return text.substr(0, lastEnd);
+    }
+
+    /// Writes the entries of a table one after another.
+    class TableWriter
+    {
+      public:
+        /// @param type The type of the entries.
+        /// @param name The name of the table.
+        TableWriter(std::string_view type, std::string_view name): _type { type }, _name { name } {}
+
+        /// @param entry An expression of the type of the entries.
+        void add(std::string_view entry)
+        {
+            std::format_to(std::back_inserter(_rows), "    {},\n", entry);
+            ++_count;
+        }
+
+        /// Adds an entry for each element of a range.
+        /// @param write Returns the expression for an element.
+        /// @return Where they are, as an expression.
+        template <std::ranges::input_range Range, typename Write>
+        [[nodiscard]] std::string addAll(Range&& elements, Write const& write)
+        {
+            auto const first = _count;
+            for (auto const& element: std::forward<Range>(elements))
+                add(write(element));
+            return std::format("{{ .first = {}, .count = {} }}", first, _count - first);
+        }
+
+        /// @return The definition of the table.
+        [[nodiscard]] std::string definition() const
+        {
+            return std::format(
+                "constexpr auto {} = std::array<{}, {}> {{\n{}}};\n\n", _name, _type, _count, _rows);
+        }
+
+      private:
+        std::string_view _type;
+        std::string_view _name;
+        std::string _rows;
+        std::size_t _count = 0;
     };
-    auto result = FunctionLimits {};
-    for (auto const& row: limits.rows)
-        result.emplace(
-            row.name,
-            BodyFacts { .variables = limits.masks.subspan(row.first, row.variables)
-                                     | std::views::transform(limitsIn) | std::ranges::to<std::vector>(),
-                        .sources = { .hasNew = row.hasNew,
-                                     .isUnsure = row.isUnsure,
-                                     .owner = {}, // The library has no values that must be closed.
-                                     .parameters = limits.kept.subspan(row.firstKept, row.parameters)
-                                                   | std::ranges::to<std::vector>(),
-                                     .stored = limits.stored.subspan(row.firstKept, row.parameters)
-                                               | std::ranges::to<std::vector>() } });
-    return result;
+
+    /// @return A value of an enum as an expression.
+    template <typename Enum>
+    [[nodiscard]] std::string valueOf(std::string_view type, Enum value)
+    {
+        return std::format("static_cast<{}>({})", type, std::to_underlying(value));
+    }
+
+    /// Writes the tables of a catalogue.
+    class CatalogueWriter
+    {
+      public:
+        void add(LibraryFile const& file)
+        {
+            _declarations.add(std::format("EmbeddedDeclarations {{ .file = {}, .text =\n        {} }}",
+                                          literalOf(file.name),
+                                          literalOf(declarationsIn(file))));
+        }
+
+        /// @return What the tables have no place for, if there is something.
+        [[nodiscard]] std::optional<std::string> add(CatalogueFunction const& function)
+        {
+            auto const& [name, type, effects, arity, isNative, sources, marks, visibility] = function;
+            if (effects.shown || effects.hasUnknownName
+                || std::ranges::any_of(effects.arrows, &LatentEffects::hasUnknownName))
+                return std::format("the effects of '{}' have something that no head can state", name);
+            if (!sources.owner.empty())
+                return std::format("'{}' gives the value of '{}'", name, sources.owner);
+            if (isForeign(type))
+                return foreignTypeOf(name);
+            _functions.add(std::format(
+                "EmbeddedFunction {{ .name = {}, .type = {}, .arrows = {}, .arity = {}, .isNative = {}, "
+                ".hasNew = {}, .isUnsure = {}, .kept = {}, .stored = {}, .marks = {}, .visibility = {} }}",
+                literalOf(name),
+                scheme(type),
+                _arrows.addAll(effects.arrows, [&](LatentEffects const& arrow) { return arrowOf(arrow); }),
+                arity,
+                isNative,
+                sources.hasNew,
+                sources.isUnsure,
+                _kept.addAll(sources.parameters, [](Kept each) { return valueOf("Kept", each); }),
+                _stored.addAll(sources.stored,
+                               [](StoredArgument const& each) {
+                                   return std::format(
+                                       "StoredArgument {{ .canBeStored = {}, .lentTo = {:#b} }}",
+                                       each.canBeStored,
+                                       each.lentTo);
+                               }),
+                _marks.addAll(marks, [](MarkKind each) { return valueOf("MarkKind", each); }),
+                valueOf("Visibility", visibility)));
+            return std::nullopt;
+        }
+
+        /// @return What the tables have no place for, if there is something.
+        [[nodiscard]] std::optional<std::string> add(CatalogueProperty const& property)
+        {
+            if (isForeign(property.type))
+                return foreignTypeOf(property.property.name);
+            _properties.add(std::format("EmbeddedScheme {}", scheme(property.type)));
+            return std::nullopt;
+        }
+
+        /// @return The whole source.
+        [[nodiscard]] std::string source() const
+        {
+            auto definitions = std::string {};
+            for (auto const* const table: { &_declarations,
+                                            &_functions,
+                                            &_properties,
+                                            &_types,
+                                            &_arrows,
+                                            &_limits,
+                                            &_numbers,
+                                            &_kept,
+                                            &_stored,
+                                            &_marks })
+                definitions += table->definition();
+            return std::format(
+                "// Generated by endo-write-catalogue. Do not edit.\n"
+                "#include <array>\n"
+                "#include <cstdint>\n"
+                "\n"
+                "#include <frontend/catalogue/EmbeddedCatalogue.hpp>\n"
+                "\n"
+                "namespace\n"
+                "{{\n"
+                "using namespace endo::frontend;\n"
+                "using endo::frontend::syntax::Visibility;\n"
+                "using endo::typedtree::Effect;\n"
+                "using endo::typedtree::MarkKind;\n"
+                "\n"
+                "{}"
+                "}} // namespace\n"
+                "\n"
+                "endo::frontend::EmbeddedCatalogue endo::frontend::embeddedCatalogue() noexcept\n"
+                "{{\n"
+                "    return {{ .declarations = Declarations,\n"
+                "             .functions = Functions,\n"
+                "             .properties = Properties,\n"
+                "             .types = Types,\n"
+                "             .arrows = Arrows,\n"
+                "             .limits = Limits,\n"
+                "             .numbers = Numbers,\n"
+                "             .kept = KeptParameters,\n"
+                "             .stored = StoredParameters,\n"
+                "             .marks = Marks }};\n"
+                "}}\n",
+                definitions);
+        }
+
+      private:
+        [[nodiscard]] static auto typesIn(Scheme const& scheme)
+        {
+            return std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(scheme.types.size()))
+                   | std::views::transform(
+                       [&](uint32_t id) -> Type const& { return scheme.types[TypeId { id }]; });
+        }
+
+        /// @return Whether a type has a name that no library file gives it.
+        [[nodiscard]] static bool isForeign(Scheme const& scheme)
+        {
+            return std::ranges::any_of(typesIn(scheme), [](Type const& type) {
+                auto const* const named = std::get_if<typedtree::NamedType>(&type);
+                return named != nullptr && named->module != BuiltinModule;
+            });
+        }
+
+        [[nodiscard]] static std::string foreignTypeOf(std::string_view name)
+        {
+            return std::format("the type of '{}' names one of another module", name);
+        }
+
+        [[nodiscard]] std::string numbers(std::span<std::uint32_t const> values)
+        {
+            return _numbers.addAll(values, [](std::uint32_t value) { return std::format("{}", value); });
+        }
+
+        [[nodiscard]] std::string typeOf(Type const& type)
+        {
+            auto const* const named = std::get_if<typedtree::NamedType>(&type);
+            return std::format("EmbeddedType {{ .kind = {}, .name = {}, .parts = {} }}",
+                               type.index(),
+                               literalOf(named == nullptr ? std::string_view {} : named->name),
+                               numbers(numbersOf(type)));
+        }
+
+        [[nodiscard]] std::string scheme(Scheme const& scheme)
+        {
+            return std::format("{{ .types = {}, .type = {}, .variables = {} }}",
+                               _types.addAll(typesIn(scheme), [&](Type const& type) { return typeOf(type); }),
+                               std::to_underlying(scheme.type),
+                               _limits.addAll(scheme.variables, [](std::vector<TypeLimit> const& limits) {
+                                   auto mask = 0U;
+                                   for (auto const limit: limits)
+                                       mask |= 1U << std::to_underlying(limit);
+                                   return std::format("0b{:0{}b}", mask, TypeLimitCount);
+                               }));
+        }
+
+        [[nodiscard]] std::string arrowOf(LatentEffects const& arrow)
+        {
+            auto own = std::string {};
+            for (auto const& info: typedtree::EffectInfos)
+                if (arrow.own.contains(info.effect))
+                    own += std::format("{}, ", valueOf("Effect", info.effect));
+            return std::format(
+                "EmbeddedArrow {{ .own = {{ {}}}, .ofParameters = {} }}", own, numbers(arrow.ofParameters));
+        }
+
+        TableWriter _declarations { "EmbeddedDeclarations", "Declarations" };
+        TableWriter _functions { "EmbeddedFunction", "Functions" };
+        TableWriter _properties { "EmbeddedScheme", "Properties" };
+        TableWriter _types { "EmbeddedType", "Types" };
+        TableWriter _arrows { "EmbeddedArrow", "Arrows" };
+        TableWriter _limits { "std::uint8_t", "Limits" };
+        TableWriter _numbers { "std::uint32_t", "Numbers" };
+        TableWriter _kept { "Kept", "KeptParameters" };
+        TableWriter _stored { "StoredArgument", "StoredParameters" };
+        TableWriter _marks { "MarkKind", "Marks" };
+    };
+} // namespace
+
+Scheme schemeFrom(EmbeddedCatalogue const& catalogue, EmbeddedScheme const& scheme)
+{
+    auto types = typedtree::TypeTable {};
+    for (auto const& [kind, name, parts]: entriesOf(catalogue.types, scheme.types))
+        std::ignore = types.intern(TypeMakers.at(kind)(name, entriesOf(catalogue.numbers, parts)));
+    return { .types = std::move(types),
+             .type = TypeId { scheme.type },
+             .variables = entriesOf(catalogue.limits, scheme.variables) | std::views::transform(limitsIn)
+                          | std::ranges::to<std::vector>() };
 }
 
-std::string sourceOf(FunctionLimits const& limits)
+CatalogueFunction functionFrom(EmbeddedCatalogue const& catalogue, EmbeddedFunction const& function)
 {
-    auto rows = std::string {};
-    auto masks = std::string {};
-    auto kept = std::string {};
-    auto stored = std::string {};
-    auto count = std::size_t { 0 };
-    auto keptCount = std::size_t { 0 };
-    for (auto const& [name, facts]: limits)
+    auto const arrowFrom = [&](EmbeddedArrow const& arrow) {
+        return LatentEffects { .own = arrow.own,
+                               .ofParameters = entriesOf(catalogue.numbers, arrow.ofParameters)
+                                               | std::ranges::to<std::vector>() };
+    };
+    return {
+        .name = std::string { function.name },
+        .type = schemeFrom(catalogue, function.type),
+        .effects = { .arrows = entriesOf(catalogue.arrows, function.arrows) | std::views::transform(arrowFrom)
+                               | std::ranges::to<std::vector>(),
+                     .shown = {} },
+        .arity = function.arity,
+        .isNative = function.isNative,
+        .sources = { .hasNew = function.hasNew,
+                     .isUnsure = function.isUnsure,
+                     .owner = {}, // The library has no values that must be closed.
+                     .parameters = entriesOf(catalogue.kept, function.kept) | std::ranges::to<std::vector>(),
+                     .stored =
+                         entriesOf(catalogue.stored, function.stored) | std::ranges::to<std::vector>() },
+        .marks = entriesOf(catalogue.marks, function.marks) | std::ranges::to<std::vector>(),
+        .visibility = function.visibility,
+    };
+}
+
+std::expected<std::string, std::string> sourceOf(Catalogue const& catalogue,
+                                                 std::span<LibraryFile const> files)
+{
+    auto writer = CatalogueWriter {};
+    for (auto const& file: files)
+        writer.add(file);
+    for (auto const& function: catalogue.functions())
+        if (auto problem = writer.add(function))
+            return std::unexpected { *std::move(problem) };
+    for (auto const& property: ShellProperties)
     {
-        auto const& [variables, sources] = facts;
-        rows += std::format("    LimitsRow {{ .name = \"{}\", .first = {}, .variables = {}, .hasNew = {}, "
-                            ".isUnsure = {}, .firstKept = {}, .parameters = {} }},\n",
-                            name,
-                            count,
-                            variables.size(),
-                            sources.hasNew,
-                            sources.isUnsure,
-                            keptCount,
-                            sources.parameters.size());
-        for (auto const each: sources.parameters)
-            kept += std::format("    static_cast<Kept>({}), // {}\n", std::to_underlying(each), name);
-        for (auto const& each: sources.stored)
-            stored += std::format("    StoredArgument {{ .canBeStored = {}, .lentTo = {:#b} }}, // {}\n",
-                                  each.canBeStored,
-                                  each.lentTo,
-                                  name);
-        keptCount += sources.parameters.size();
-        for (auto const& variable: variables)
-        {
-            auto mask = 0U;
-            for (auto const limit: variable)
-                mask |= 1U << std::to_underlying(limit);
-            masks += std::format("    0b{:0{}b}, // {}\n", mask, TypeLimitCount, name);
-        }
-        count += variables.size();
+        auto const* const known = catalogue.findProperty(property.name);
+        if (known == nullptr)
+            return std::unexpected { std::format("the catalogue has no property '{}'", property.name) };
+        if (auto problem = writer.add(*known))
+            return std::unexpected { *std::move(problem) };
     }
-    return std::format(
-        "// Generated by endo-write-limits. Do not edit.\n"
-        "#include <array>\n"
-        "#include <cstdint>\n"
-        "\n"
-        "#include <frontend/catalogue/EmbeddedLimits.hpp>\n"
-        "\n"
-        "namespace\n"
-        "{{\n"
-        "using endo::frontend::Kept;\n"
-        "using endo::frontend::LimitsRow;\n"
-        "using endo::frontend::StoredArgument;\n"
-        "\n"
-        "constexpr auto Rows = std::array<LimitsRow, {}> {{\n"
-        "{}"
-        "}};\n"
-        "\n"
-        "constexpr auto Masks = std::array<std::uint8_t, {}> {{\n"
-        "{}"
-        "}};\n"
-        "\n"
-        "constexpr auto KeptParameters = std::array<Kept, {}> {{\n"
-        "{}"
-        "}};\n"
-        "\n"
-        "constexpr auto StoredParameters = std::array<StoredArgument, {}> {{\n"
-        "{}"
-        "}};\n"
-        "}} // namespace\n"
-        "\n"
-        "endo::frontend::EmbeddedLimits endo::frontend::embeddedLimits() noexcept\n"
-        "{{\n"
-        "    return {{ .rows = Rows, .masks = Masks, .kept = KeptParameters, .stored = StoredParameters }};\n"
-        "}}\n",
-        limits.size(),
-        rows,
-        count,
-        masks,
-        keptCount,
-        kept,
-        keptCount,
-        stored);
+    return writer.source();
 }
 
 } // namespace endo::frontend

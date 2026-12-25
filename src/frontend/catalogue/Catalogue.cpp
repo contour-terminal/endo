@@ -21,7 +21,7 @@
 #include <vector>
 
 #include <frontend/catalogue/Catalogue.hpp>
-#include <frontend/catalogue/EmbeddedLimits.hpp>
+#include <frontend/catalogue/EmbeddedCatalogue.hpp>
 #include <frontend/check/FileKind.hpp>
 #include <frontend/check/Library.hpp>
 #include <frontend/check/RepeatedNames.hpp>
@@ -38,8 +38,6 @@ using typedtree::TypeId;
 
 namespace
 {
-    constexpr auto NativesExtension = std::string_view { ".endoi" };
-
     /// The file whose names stand for themselves.
     constexpr auto PreludeName = std::string_view { "Prelude" };
 
@@ -230,11 +228,32 @@ class Catalogue::Loader
             addProperty(shell, property, value);
         sources.push_back(std::move(shell));
 
-        auto errors = std::vector<Diagnostic> {};
-        for (auto const& source: sources)
-            std::ranges::copy(source.diagnostics.all(), std::back_inserter(errors));
-        if (!errors.empty())
+        if (auto errors = errorsIn(sources); !errors.empty())
             return std::unexpected { std::move(errors) };
+        _catalogue._ownedKinds = closedKinds();
+        return std::move(_catalogue);
+    }
+
+    /// @param embedded See Catalogue::restore().
+    [[nodiscard]] std::expected<Catalogue, std::vector<Diagnostic>> restore(EmbeddedCatalogue const& embedded)
+    {
+        // Only the types are read, since they are syntax trees also in the catalogue.
+        auto sources = std::vector<Source> {};
+        for (auto const& [file, text]: embedded.declarations)
+            sources.push_back(parsed({ .name = std::string { file }, .content = std::string { text } }));
+        for (auto& source: sources)
+            addTypes(source);
+        checkTypeDecls();
+        if (auto errors = errorsIn(sources); !errors.empty())
+            return std::unexpected { std::move(errors) };
+
+        for (auto const& function: embedded.functions)
+            _catalogue._functions.try_emplace(
+                _catalogue._functions.end(), std::string { function.name }, functionFrom(embedded, function));
+        for (auto const& [property, type]: std::views::zip(ShellProperties, embedded.properties))
+            _catalogue._properties.try_emplace(
+                std::string { property.name },
+                CatalogueProperty { .property = property, .type = schemeFrom(embedded, type) });
         _catalogue._ownedKinds = closedKinds();
         return std::move(_catalogue);
     }
@@ -248,6 +267,14 @@ class Catalogue::Loader
         syntax::NativesFile natives;             ///< The declarations of the runtime.
         std::vector<syntax::StmtPtr> statements; ///< The statements in Endo.
     };
+
+    [[nodiscard]] static std::vector<Diagnostic> errorsIn(std::span<Source const> sources)
+    {
+        auto errors = std::vector<Diagnostic> {};
+        for (auto const& source: sources)
+            std::ranges::copy(source.diagnostics.all(), std::back_inserter(errors));
+        return errors;
+    }
 
     /// What introduces a type variable.
     enum class VariableRule : uint8_t
@@ -858,6 +885,12 @@ std::expected<Catalogue, std::vector<Diagnostic>> Catalogue::load(std::span<Libr
     return Loader { limits, missing }.load(files, properties);
 }
 
+std::expected<Catalogue, std::vector<Diagnostic>> Catalogue::restore(EmbeddedCatalogue const& embedded)
+{
+    auto const noLimits = FunctionLimits {};
+    return Loader { noLimits, MissingLimits::Allowed }.restore(embedded);
+}
+
 std::string libraryNameOf(std::string_view file, std::string_view name)
 {
     return qualified(moduleOf(file), name);
@@ -865,17 +898,13 @@ std::string libraryNameOf(std::string_view file, std::string_view name)
 
 Catalogue const& Catalogue::builtIn()
 {
-    // To check the library takes several times as long as to load it, and this happens at every start.
-    static auto const loaded = [] {
-        auto const limits = embeddedLimits();
-        // endo-write-limits has loaded the same files with the same limits, so there is no error.
-        return limits.rows.empty()
-                   ? std::optional<Catalogue> {}
-                   : Catalogue::load(
-                         embeddedLibraryFiles(), limitsFrom(limits), ShellProperties, MissingLimits::Refused)
-                         .value();
+    static auto const restored = [] {
+        auto const embedded = embeddedCatalogue();
+        // endo-write-catalogue has made it of a catalogue without errors, and a test compares the two.
+        return embedded.functions.empty() ? std::optional<Catalogue> {}
+                                          : Catalogue::restore(embedded).value();
     }();
-    return loaded ? *loaded : builtInLibrary().catalogue;
+    return restored ? *restored : builtInLibrary().catalogue;
 }
 
 CatalogueFunction const* Catalogue::findFunction(std::string_view name) const

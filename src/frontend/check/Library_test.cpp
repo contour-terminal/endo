@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <expected>
 #include <format>
 #include <ranges>
 #include <string>
@@ -13,7 +15,8 @@
 #include <variant>
 #include <vector>
 
-#include <frontend/catalogue/EmbeddedLimits.hpp>
+#include <frontend/catalogue/EmbeddedCatalogue.hpp>
+#include <frontend/catalogue/ShellProperties.hpp>
 #include <frontend/check/Exhaustiveness.hpp>
 #include <frontend/check/Library.hpp>
 #include <frontend/check/Rules.hpp>
@@ -113,27 +116,147 @@ TEST_CASE("Library: what the port relies on")
     }
 }
 
-TEST_CASE("Library: the limits that the build has written are those of the bodies")
+namespace
 {
-    auto const& library = builtInLibrary();
-    auto const embedded = embeddedLimits();
-    if (embedded.rows.empty())
-        SKIP("a cross-compiled build finds the limits out itself");
-    CHECK(limitsFrom(embedded) == library.limits);
-    auto const types = [](Catalogue const& catalogue) {
-        auto text = std::string {};
-        for (auto const& function: catalogue.functions())
-            text += std::format("{}: {}\n", function.name, toString(function.type));
-        return text;
-    };
-    CHECK(types(Catalogue::builtIn()) == types(library.catalogue));
 
-    // A function without an entry is never one without limits.
-    auto limits = library.limits;
+/// @return All places in a syntax tree, in the order of the text.
+std::vector<SourceRange> placesIn(syntax::TypeDecl const& declaration)
+{
+    auto places = std::vector { declaration.name.range };
+    auto const add = [&](this auto const& self, auto const& node) -> void {
+        places.push_back(node.range);
+        syntax::forEachChild(node, self);
+    };
+    syntax::forEachChild(declaration, add);
+    return places;
+}
+
+/// @return A declaration as text.
+std::string textOf(syntax::TypeDecl const& declaration)
+{
+    auto names = std::string { declaration.name.name };
+    if (auto const* const record = std::get_if<syntax::RecordDecl>(&declaration.definition))
+        for (auto const& field: record->fields)
+            names += std::format("; {}", field.name);
+    if (auto const* const choice = std::get_if<syntax::UnionDecl>(&declaration.definition))
+        for (auto const& each: choice->cases)
+            names += std::format(" | {}", each.name.name);
+    return names;
+}
+
+/// Checks that two tables have the same types with the same ids.
+void checkSame(endo::typedtree::TypeTable const& left, endo::typedtree::TypeTable const& right)
+{
+    REQUIRE(left.size() == right.size());
+    for (auto const number: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(left.size())))
+        CHECK(left[endo::typedtree::TypeId { number }] == right[endo::typedtree::TypeId { number }]);
+}
+
+// The names of all members stand in these functions, so that a new one cannot be forgotten.
+
+void checkSame(Scheme const& left, Scheme const& right)
+{
+    auto const& [types, type, variables] = left;
+    checkSame(types, right.types);
+    CHECK(type == right.type);
+    CHECK(variables == right.variables);
+}
+
+void checkSame(CatalogueFunction const& left, CatalogueFunction const& right)
+{
+    auto const& [name, type, effects, arity, isNative, sources, marks, visibility] = left;
+    CAPTURE(name);
+    CHECK(name == right.name);
+    checkSame(type, right.type);
+    CHECK(effects == right.effects);
+    CHECK(arity == right.arity);
+    CHECK(isNative == right.isNative);
+    CHECK(sources == right.sources);
+    CHECK(marks == right.marks);
+    CHECK(visibility == right.visibility);
+}
+
+void checkSame(CatalogueType const& left, CatalogueType const& right)
+{
+    auto const& [name, declaration, closedBy, types, fields] = left;
+    CAPTURE(name);
+    CHECK(name == right.name);
+    REQUIRE((declaration == nullptr) == (right.declaration == nullptr));
+    if (declaration != nullptr)
+    {
+        CHECK(textOf(*declaration) == textOf(*right.declaration));
+        CHECK(placesIn(*declaration) == placesIn(*right.declaration));
+    }
+    CHECK(closedBy == right.closedBy);
+    checkSame(types, right.types);
+    CHECK(fields == right.fields);
+}
+
+void checkSame(CatalogueProperty const& left, CatalogueProperty const& right)
+{
+    auto const& [property, type] = left;
+    CAPTURE(property.name);
+    CHECK(property.name == right.property.name);
+    CHECK(property.type == right.property.type);
+    CHECK(property.form == right.property.form);
+    checkSame(type, right.type);
+}
+
+/// Checks that two lists have the same entries.
+template <typename Entries>
+void checkAll(Entries const& left, Entries const& right)
+{
+    REQUIRE(std::ranges::distance(left) == std::ranges::distance(right));
+    for (auto const& [one, other]: std::views::zip(left, right))
+        checkSame(one, other);
+}
+
+} // namespace
+
+TEST_CASE("Library: the catalogue that the build has written is that of the library")
+{
+    auto const embedded = embeddedCatalogue();
+    if (embedded.functions.empty())
+        SKIP("a cross-compiled build reads the library itself");
+    auto const& library = builtInLibrary();
+    auto const restored = Catalogue::restore(embedded);
+    if (!restored)
+        CHECK_THAT(messages(restored.error()), Equals(""));
+    REQUIRE(restored.has_value());
+    for (auto const* const each: { &*restored, &Catalogue::builtIn() })
+    {
+        checkAll(each->functions(), library.catalogue.functions());
+        checkAll(each->types(), library.catalogue.types());
+        checkAll(each->properties(), library.catalogue.properties());
+    }
+    auto const handle = endo::typedtree::Type { endo::typedtree::NamedType {
+        .module = std::string { BuiltinModule }, .name = "FileHandle", .arguments = {} } };
+    REQUIRE(restored->ownedKinds().find(handle) != nullptr);
+    CHECK(restored->ownedKinds().find(handle)->finishedBy == "File.close");
+}
+
+TEST_CASE("Library: a function without known limits is never one without limits")
+{
+    auto limits = builtInLibrary().limits;
     REQUIRE(limits.erase("sort") == 1);
     auto const refused = Catalogue::load(embeddedLibraryFiles(), limits, {}, MissingLimits::Refused);
     REQUIRE_FALSE(refused.has_value());
     CHECK_THAT(refused.error().front().message, Equals("the limits of 'sort' are not known"));
+}
+
+TEST_CASE("Library: the source of the catalogue has only what its tables can hold")
+{
+    auto const& library = builtInLibrary();
+    auto const files = embeddedLibraryFiles();
+    auto const source = sourceOf(library.catalogue, files);
+    REQUIRE(source.has_value());
+    CHECK(source == sourceOf(library.catalogue, files));
+    // Not one of the properties of the shell
+    auto const without = Catalogue::load(files, library.limits);
+    REQUIRE(without.has_value());
+    CHECK(sourceOf(*without, files)
+          == std::unexpected {
+              std::format("the catalogue has no property '{}'", ShellProperties.front().name) });
 }
 
 TEST_CASE("Library: the limits follow from the bodies")
