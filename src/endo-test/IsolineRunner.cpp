@@ -695,7 +695,7 @@ namespace
                                         program::EmbeddedLibrary::instance(),
                                         effects,
                                         codegen::InterruptChecks::InLongRuns,
-                                        { .demand = {}, .solver = verifier::openInstalledSolver });
+                                        { .choice = {}, .solver = verifier::openInstalledSolver });
         if (!program)
             return resultOf(test, *std::move(source), std::move(program).error());
         if (expectsErrors(test))

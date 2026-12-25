@@ -237,7 +237,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Index const& node, Posit
 {
     auto const list = lower(*node.base);
     auto const index = lower(*node.index);
-    return add(typedtree::IndexExpr {}, typeOf(expr), expr.range, { list, index });
+    return withKnown(add(typedtree::IndexExpr {}, typeOf(expr), expr.range, { list, index }), expr.id);
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Field const& node, Position position)
@@ -249,7 +249,7 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Field const& node, Posit
         return readProperty(expr, *target, position);
     if (target != nullptr || _file.members.contains(expr.id))
         return finish(functionOf(expr), typeOf(expr), expr.range, position);
-    return member(lower(*node.base), node.name, typeOf(expr), expr.range);
+    return withKnown(member(lower(*node.base), node.name, typeOf(expr), expr.range), expr.id);
 }
 
 ExprId Lowerer::member(ExprId value, std::string const& name, TypeId type, SourceRange range)
@@ -353,10 +353,11 @@ std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms, P
     for (auto const& arm: arms)
     {
         auto const parts = pattern(*arm.pattern);
-        auto const guard = arm.guard ? std::optional { lower(*arm.guard) } : std::nullopt;
+        auto const guard =
+            arm.guard ? std::optional { behindKnown(*arm.pattern, lower(*arm.guard)) } : std::nullopt;
         auto const body = finishing(
             namesOf(*arm.pattern), typeOf(*arm.body), arm.body->range, position, [&](Position inner) {
-                return closing(*arm.body, cleanupOf(arm), inner);
+                return behindKnown(*arm.pattern, closing(*arm.body, cleanupOf(arm), inner));
             });
         result.push_back({ .pattern = parts, .guard = guard, .body = body });
     }

@@ -412,6 +412,7 @@ if(ENDO_TESTING)
         "engine-unproven|src/shell/engine/testdata/not-proven-by-default.endo|0|^3\n$|read|--unproven"
         "engine-without-proof|src/shell/engine/testdata/without-proof.endo|0|^3\n$|read"
         "engine-proven|tests/clauses/requires_proof.endo|0|^3\nNone\n$|read|--proven"
+        "engine-omits-proven-checks|tests/clauses/requires_proof.endo|0|^3\nNone\n$|read|--omit-proven-checks"
         "engine-arguments|src/shell/engine/testdata/arguments.tree|0|first.*second one|read"
         "engine-errors-after-output|src/shell/engine/testdata/errors-after-output.tree|1|^a\n[^\n]*cannot set[^\n]*\nb\n[^\n]*3:9: check failed: division by zero|read"
         "engine-user-variable|src/shell/engine/testdata/user-variable.endo|0|^Ok \\(\\)\n$|read"

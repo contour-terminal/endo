@@ -79,30 +79,35 @@ namespace
         return reasons;
     }
 
+    /// Proves what needs a proof.
     /// @param files The files of a program, each with a tree. Gets the errors about what is not proven.
-    /// @return Why the program must not run; nothing if all that needs a proof has one.
-    [[nodiscard]] std::optional<Rejection> whatIsNotProven(std::vector<frontend::CheckResult>& files,
-                                                           frontend::EffectChecks effects,
-                                                           ProofRequest const& request)
+    /// @return For each file what is proven in it, or why the program must not run. A file that needs no
+    /// proof has
+    ///         none.
+    [[nodiscard]] std::expected<std::vector<typedtree::ProofTable>, Rejection> provenIn(
+        std::vector<frontend::CheckResult>& files,
+        frontend::EffectChecks effects,
+        ProofRequest const& request)
     {
+        auto tables = std::vector<typedtree::ProofTable>(files.size());
         auto const subjects = files | std::views::transform([](frontend::CheckResult const& file) {
                                   return proving::ProgramFile { .modules = { file.module },
                                                                 .proof = file.proof,
                                                                 .tree = file.tree };
                               })
                               | std::ranges::to<std::vector>();
-        auto const needed = proving::needProof(subjects, request.demand);
+        auto const needed = proving::needProof(subjects, request.choice.demand);
         auto const first = std::ranges::find(needed, true);
         if (first == needed.end())
-            return {};
+            return tables;
         auto const isWaivable =
-            request.demand == proving::ProofDemand::UnlessWaived
+            request.choice.demand == proving::ProofDemand::UnlessWaived
             && std::ranges::none_of(proving::needProof(subjects, proving::ProofDemand::WhereAsked),
                                     std::identity {});
         auto const rejected = [&](std::vector<Diagnostic> reasons) {
-            return Rejection { .kind = RejectionKind::NotProven,
-                               .diagnostics = std::move(reasons),
-                               .isWaivable = isWaivable };
+            return std::unexpected { Rejection { .kind = RejectionKind::NotProven,
+                                                 .diagnostics = std::move(reasons),
+                                                 .isWaivable = isWaivable } };
         };
         auto const failed = [&](std::string_view reason) {
             auto const& file = files[static_cast<std::size_t>(first - needed.begin())];
@@ -133,15 +138,17 @@ namespace
             if (!needed[index])
                 continue;
             // One that keeps proofs starts only now.
-            if (auto const counts =
-                    proving::addProofErrors(file, modules, **solver, proving::Assumptions::Refused);
-                !counts)
+            auto counts = proving::addProofErrors(file, modules, **solver, proving::Assumptions::Refused);
+            if (!counts)
                 return failed(counts.error() == verifier::SolverError::NotUnderstood
                                   ? "the solver gave no answer that endo understands"
                                   : NoSolver);
             std::ranges::copy_if(file.diagnostics, std::back_inserter(unproven), isError);
+            tables[index] = std::move(counts->table);
         }
-        return unproven.empty() ? std::nullopt : std::optional { rejected(std::move(unproven)) };
+        if (!unproven.empty())
+            return rejected(std::move(unproven));
+        return tables;
     }
 
     /// The error of the code generator about a file.
@@ -194,15 +201,16 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
         return std::unexpected { Rejection { .kind = RejectionKind::NotSupported,
                                              .diagnostics = std::move(missing) } };
 
-    if (auto unproven = whatIsNotProven(files, effects, proofs))
-        return std::unexpected { *std::move(unproven) };
+    auto const proven = provenIn(files, effects, proofs);
+    if (!proven)
+        return std::unexpected { proven.error() };
 
-    // The proven checks stay in the program too: a mistake of the verifier then ends it, and does nothing
-    // worse.
+    auto const omitsChecks = proofs.choice.checks == proving::ProvenChecks::Omitted;
     auto compiled = std::vector<codegen::CompiledModule> {};
-    for (auto const& file: files)
+    for (auto const& [file, table]: std::views::zip(files, *proven))
     {
-        auto module = codegen::compile(*file.tree, {}, interrupts);
+        auto module =
+            codegen::compile(*file.tree, omitsChecks ? table : typedtree::ProofTable {}, interrupts);
         if (!module)
             return std::unexpected { rejectionOf(std::move(module).error(), file.file) };
         // The code generator only knows the name of the file, not the folders in front of it.

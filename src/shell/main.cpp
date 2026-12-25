@@ -103,8 +103,9 @@ struct ParsedArgs
 #endif
     std::optional<std::string> logFile;        ///< Log file path for protocol messages (DAP, etc.).
     std::vector<std::string_view> modulePaths; ///< Additional module search paths (--module-path).
-    /// What a script has to be proven for before it runs (--proven, --unproven).
-    endo::engine::ProofDemand proofs = endo::engine::ProofDemand::UnlessWaived;
+    /// What a script has to be proven for before it runs (--proven, --unproven),
+    /// and what becomes of the proven checks (--omit-proven-checks).
+    endo::engine::ProofChoice proofs { .demand = endo::engine::ProofDemand::UnlessWaived };
     bool noProfile = false;      ///< Skip loading init.endo profile.
     std::string_view outputFile; ///< -o/--output: compile to .wasm/.wat instead of executing.
     bool optimizeOutput = false; ///< -O: optimize the compiled output module.
@@ -181,10 +182,12 @@ int runShell(ParsedArgs const& parsed)
     auto const isPrompt =
         parsed.readsLines || !parsed.command.empty()
         || (parsed.scriptFile.empty() && core::platform::isTerminal(core::platform::standardInput()));
-    if (parsed.proofs == endo::engine::ProofDemand::WholeProgram && isPrompt)
+    auto const isWhole = parsed.proofs.demand == endo::engine::ProofDemand::WholeProgram;
+    if (isPrompt && (isWhole || parsed.proofs.checks == endo::engine::ProvenChecks::Omitted))
     {
         std::print(stderr,
-                   "endo: '--proven' needs a script, since the prompt runs commands without a proof\n");
+                   "endo: '{}' needs a script, since the prompt runs commands without a proof\n",
+                   isWhole ? "--proven" : "--omit-proven-checks");
         return EXIT_FAILURE;
     }
     if (parsed.readsLines)
@@ -258,11 +261,15 @@ ParsedArgs parseArguments(std::span<char const* const> args)
         }
         else if (arg == "--proven")
         {
-            result.proofs = endo::engine::ProofDemand::WholeProgram;
+            result.proofs.demand = endo::engine::ProofDemand::WholeProgram;
         }
         else if (arg == "--unproven")
         {
-            result.proofs = endo::engine::ProofDemand::WhereAsked;
+            result.proofs.demand = endo::engine::ProofDemand::WhereAsked;
+        }
+        else if (arg == "--omit-proven-checks")
+        {
+            result.proofs.checks = endo::engine::ProvenChecks::Omitted;
         }
         else if (auto modulePath = consumeOptionValue(arg, "--module-path", i, args))
         {

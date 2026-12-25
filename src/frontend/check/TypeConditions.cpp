@@ -316,8 +316,7 @@ namespace
                                     [](syntax::TypeParameter const& each) { return each.type != nullptr; }))
                 return functions;
             // Those of the fields come first, as their values are there before the whole one is.
-            if (type.parameters.empty())
-                addFields(type, functions);
+            addFields(type, functions);
             if (!type.condition || isLifted(type))
                 return functions;
             auto const range = type.condition->range;
@@ -337,7 +336,8 @@ namespace
             return functions;
         }
 
-        /// Adds the functions for the conditions in the types of fields and of the parts of cases.
+        /// Adds the functions for the conditions in the types of fields and of the parts of cases. None is
+        /// for a field whose type has a parameter of the whole type in it, so they are not generic.
         void addFields(syntax::TypeDecl& type, std::vector<syntax::StmtPtr>& functions)
         {
             auto const add = [&](std::string const& name, syntax::FieldDecl& field) {
@@ -359,7 +359,8 @@ namespace
                         add(std::format("{}.{}.{}", name, each.name.name, index), each.parts[index]);
         }
 
-        /// @return The same type once more, without its conditions; null if it is made of more than names.
+        /// @return The same type once more, without its conditions; null if it is made of more than names,
+        /// such as one with a type variable.
         [[nodiscard]] syntax::TypePtr copyOf(syntax::TypeExpr const& type)
         {
             if (auto const* const conditioned = std::get_if<syntax::ConditionedType>(&type.node))

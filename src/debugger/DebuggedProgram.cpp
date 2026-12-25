@@ -85,7 +85,7 @@ std::expected<std::unique_ptr<IDebugSession>, std::vector<std::string>> DebugLau
                                     program::EmbeddedLibrary::instance(),
                                     frontend::DefaultEffectChecks,
                                     codegen::InterruptChecks::Everywhere,
-                                    { .demand = {}, .solver = verifier::openInstalledSolver });
+                                    { .choice = {}, .solver = verifier::openInstalledSolver });
     if (!program)
         return std::unexpected { program.error().diagnostics | std::views::transform(program::toLine)
                                  | std::ranges::to<std::vector>() };
