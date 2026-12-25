@@ -144,7 +144,8 @@ std::string textOf(syntax::TypeDecl const& declaration)
     return names;
 }
 
-/// Checks that two tables have the same types with the same ids.
+/// Checks that two tables have the same types with the same ids. The types are compared as a whole, with
+/// `==`, since their text need not show all that they have.
 void checkSame(endo::typedtree::TypeTable const& left, endo::typedtree::TypeTable const& right)
 {
     REQUIRE(left.size() == right.size());
@@ -196,10 +197,33 @@ void checkSame(CatalogueProperty const& left, CatalogueProperty const& right)
 {
     auto const& [property, type] = left;
     CAPTURE(property.name);
-    CHECK(property.name == right.property.name);
-    CHECK(property.type == right.property.type);
-    CHECK(property.form == right.property.form);
+    auto const& [path, typeText, form, before, description] = property;
+    CHECK(path == right.property.name);
+    CHECK(typeText == right.property.type);
+    CHECK(form == right.property.form);
+    CHECK(before == right.property.before);
+    CHECK(description == right.property.description);
     checkSame(type, right.type);
+}
+
+/// Checks that two catalogues agree on who has to finish the values of each of their types.
+void checkSameKinds(Catalogue const& left, Catalogue const& right)
+{
+    for (auto const& type: left.types())
+    {
+        CAPTURE(type.name);
+        auto const named = endo::typedtree::Type { endo::typedtree::NamedType {
+            .module = std::string { BuiltinModule }, .name = type.name, .arguments = {} } };
+        auto const* const one = left.ownedKinds().find(named);
+        auto const* const other = right.ownedKinds().find(named);
+        REQUIRE((one == nullptr) == (other == nullptr));
+        if (one == nullptr)
+            continue;
+        auto const& [finishedBy, verb, participle] = *one;
+        CHECK(finishedBy == other->finishedBy);
+        CHECK(verb == other->verb);
+        CHECK(participle == other->participle);
+    }
 }
 
 /// Checks that two lists have the same entries.
@@ -228,11 +252,8 @@ TEST_CASE("Library: the catalogue that the build has written is that of the libr
         checkAll(each->functions(), library.catalogue.functions());
         checkAll(each->types(), library.catalogue.types());
         checkAll(each->properties(), library.catalogue.properties());
+        checkSameKinds(*each, library.catalogue);
     }
-    auto const handle = endo::typedtree::Type { endo::typedtree::NamedType {
-        .module = std::string { BuiltinModule }, .name = "FileHandle", .arguments = {} } };
-    REQUIRE(restored->ownedKinds().find(handle) != nullptr);
-    CHECK(restored->ownedKinds().find(handle)->finishedBy == "File.close");
 }
 
 TEST_CASE("Library: a function without known limits is never one without limits")

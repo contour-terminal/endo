@@ -82,17 +82,97 @@ namespace
     });
     static_assert(TypeMakers.size() == std::variant_size_v<Type>, "each kind of type has a row");
 
-    /// @return The numbers of EmbeddedType::parts.
-    [[nodiscard]] std::vector<std::uint32_t> numbersOf(Type const& type)
+    /// What an EmbeddedType says beside its kind.
+    struct TypeContents
     {
-        if (auto const* const primitive = std::get_if<typedtree::PrimitiveType>(&type))
-            return { std::to_underlying(primitive->primitive) };
-        if (auto const* const variable = std::get_if<typedtree::TypeVariable>(&type))
-            return { variable->index };
-        return typedtree::partsOf(type)
-               | std::views::transform([](TypeId part) { return std::to_underlying(part); })
+        std::string_view name;              ///< See EmbeddedType::name.
+        std::vector<std::uint32_t> numbers; ///< Those of EmbeddedType::parts.
+    };
+
+    /// @return Types as numbers.
+    template <typename... Ids>
+    [[nodiscard]] TypeContents contentsOf(Ids... ids)
+    {
+        return { .name = {}, .numbers = { std::to_underlying(ids)... } };
+    }
+
+    [[nodiscard]] std::vector<std::uint32_t> numbersOf(std::vector<TypeId> const& ids)
+    {
+        return ids | std::views::transform([](TypeId id) { return std::to_underlying(id); })
                | std::ranges::to<std::vector>();
     }
+
+    /// Takes a type apart. Each function names all members of its type: a new member that the tables do not
+    /// have would be lost in silence, but here it does not compile. Whoever adds one also changes TypeMakers.
+    struct TypeReader
+    {
+        TypeContents operator()(typedtree::PrimitiveType const& type) const
+        {
+            auto const& [primitive] = type;
+            return contentsOf(primitive);
+        }
+
+        TypeContents operator()(typedtree::TypeVariable const& type) const
+        {
+            auto const& [index] = type;
+            return { .name = {}, .numbers = { index } };
+        }
+
+        TypeContents operator()(typedtree::FunctionType const& type) const
+        {
+            auto const& [parameter, result] = type;
+            return contentsOf(parameter, result);
+        }
+
+        TypeContents operator()(typedtree::ListType const& type) const
+        {
+            auto const& [element] = type;
+            return contentsOf(element);
+        }
+
+        TypeContents operator()(typedtree::OptionType const& type) const
+        {
+            auto const& [value] = type;
+            return contentsOf(value);
+        }
+
+        TypeContents operator()(typedtree::ResultType const& type) const
+        {
+            auto const& [ok, error] = type;
+            return contentsOf(ok, error);
+        }
+
+        TypeContents operator()(typedtree::TupleType const& type) const
+        {
+            auto const& [elements] = type;
+            return { .name = {}, .numbers = numbersOf(elements) };
+        }
+
+        TypeContents operator()(typedtree::RefType const& type) const
+        {
+            auto const& [value] = type;
+            return contentsOf(value);
+        }
+
+        TypeContents operator()(typedtree::LazyType const& type) const
+        {
+            auto const& [value] = type;
+            return contentsOf(value);
+        }
+
+        TypeContents operator()(typedtree::SeqType const& type) const
+        {
+            auto const& [element] = type;
+            return contentsOf(element);
+        }
+
+        TypeContents operator()(typedtree::NamedType const& type) const
+        {
+            // CatalogueWriter refuses all modules but BuiltinModule.
+            [[maybe_unused]] auto const& [module, name, arguments] = type;
+            return { .name = name, .numbers = numbersOf(arguments) };
+        }
+    };
 
     [[nodiscard]] std::vector<TypeLimit> limitsIn(std::uint8_t mask)
     {
@@ -134,9 +214,10 @@ namespace
         if (file.name.ends_with(NativesExtension))
         {
             auto const natives = syntax::parseNatives(file.content, file.name, diagnostics);
-            addTypes(natives.types);
-            std::ranges::transform(
-                natives.closedTypes, std::back_inserter(ranges), &syntax::ClosedType::range);
+            // The values are in the other tables. A new kind of declaration does not compile here.
+            [[maybe_unused]] auto const& [values, closedTypes, types] = natives;
+            addTypes(types);
+            std::ranges::transform(closedTypes, std::back_inserter(ranges), &syntax::ClosedType::range);
         }
         else
         {
@@ -208,7 +289,7 @@ namespace
         return std::format("static_cast<{}>({})", type, std::to_underlying(value));
     }
 
-    /// Writes the tables of a catalogue.
+    /// Writes the tables of a catalogue. It takes everything apart by naming all members, as TypeReader does.
     class CatalogueWriter
     {
       public:
@@ -223,11 +304,12 @@ namespace
         [[nodiscard]] std::optional<std::string> add(CatalogueFunction const& function)
         {
             auto const& [name, type, effects, arity, isNative, sources, marks, visibility] = function;
-            if (effects.shown || effects.hasUnknownName
-                || std::ranges::any_of(effects.arrows, &LatentEffects::hasUnknownName))
+            auto const& [arrows, shown, hasUnknownName] = effects;
+            auto const& [hasNew, isUnsure, owner, parameters, stored] = sources;
+            if (shown || hasUnknownName || std::ranges::any_of(arrows, &LatentEffects::hasUnknownName))
                 return std::format("the effects of '{}' have something that no head can state", name);
-            if (!sources.owner.empty())
-                return std::format("'{}' gives the value of '{}'", name, sources.owner);
+            if (!owner.empty())
+                return std::format("'{}' gives the value of '{}'", name, owner);
             if (isForeign(type))
                 return foreignTypeOf(name);
             _functions.add(std::format(
@@ -235,18 +317,19 @@ namespace
                 ".hasNew = {}, .isUnsure = {}, .kept = {}, .stored = {}, .marks = {}, .visibility = {} }}",
                 literalOf(name),
                 scheme(type),
-                _arrows.addAll(effects.arrows, [&](LatentEffects const& arrow) { return arrowOf(arrow); }),
+                _arrows.addAll(arrows, [&](LatentEffects const& arrow) { return arrowOf(arrow); }),
                 arity,
                 isNative,
-                sources.hasNew,
-                sources.isUnsure,
-                _kept.addAll(sources.parameters, [](Kept each) { return valueOf("Kept", each); }),
-                _stored.addAll(sources.stored,
+                hasNew,
+                isUnsure,
+                _kept.addAll(parameters, [](Kept each) { return valueOf("Kept", each); }),
+                _stored.addAll(stored,
                                [](StoredArgument const& each) {
+                                   auto const& [canBeStored, lentTo] = each;
                                    return std::format(
                                        "StoredArgument {{ .canBeStored = {}, .lentTo = {:#b} }}",
-                                       each.canBeStored,
-                                       each.lentTo);
+                                       canBeStored,
+                                       lentTo);
                                }),
                 _marks.addAll(marks, [](MarkKind each) { return valueOf("MarkKind", each); }),
                 valueOf("Visibility", visibility)));
@@ -256,9 +339,10 @@ namespace
         /// @return What the tables have no place for, if there is something.
         [[nodiscard]] std::optional<std::string> add(CatalogueProperty const& property)
         {
-            if (isForeign(property.type))
-                return foreignTypeOf(property.property.name);
-            _properties.add(std::format("EmbeddedScheme {}", scheme(property.type)));
+            auto const& [row, type] = property;
+            if (isForeign(type))
+                return foreignTypeOf(row.name);
+            _properties.add(std::format("EmbeddedScheme {}", scheme(type)));
             return std::nullopt;
         }
 
@@ -311,17 +395,16 @@ namespace
         }
 
       private:
-        [[nodiscard]] static auto typesIn(Scheme const& scheme)
+        [[nodiscard]] static auto typesIn(typedtree::TypeTable const& table)
         {
-            return std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(scheme.types.size()))
-                   | std::views::transform(
-                       [&](uint32_t id) -> Type const& { return scheme.types[TypeId { id }]; });
+            return std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(table.size()))
+                   | std::views::transform([&](uint32_t id) -> Type const& { return table[TypeId { id }]; });
         }
 
         /// @return Whether a type has a name that no library file gives it.
         [[nodiscard]] static bool isForeign(Scheme const& scheme)
         {
-            return std::ranges::any_of(typesIn(scheme), [](Type const& type) {
+            return std::ranges::any_of(typesIn(scheme.types), [](Type const& type) {
                 auto const* const named = std::get_if<typedtree::NamedType>(&type);
                 return named != nullptr && named->module != BuiltinModule;
             });
@@ -339,19 +422,20 @@ namespace
 
         [[nodiscard]] std::string typeOf(Type const& type)
         {
-            auto const* const named = std::get_if<typedtree::NamedType>(&type);
+            auto const [name, parts] = std::visit(TypeReader {}, type);
             return std::format("EmbeddedType {{ .kind = {}, .name = {}, .parts = {} }}",
                                type.index(),
-                               literalOf(named == nullptr ? std::string_view {} : named->name),
-                               numbers(numbersOf(type)));
+                               literalOf(name),
+                               numbers(parts));
         }
 
         [[nodiscard]] std::string scheme(Scheme const& scheme)
         {
+            auto const& [table, type, variables] = scheme;
             return std::format("{{ .types = {}, .type = {}, .variables = {} }}",
-                               _types.addAll(typesIn(scheme), [&](Type const& type) { return typeOf(type); }),
-                               std::to_underlying(scheme.type),
-                               _limits.addAll(scheme.variables, [](std::vector<TypeLimit> const& limits) {
+                               _types.addAll(typesIn(table), [&](Type const& each) { return typeOf(each); }),
+                               std::to_underlying(type),
+                               _limits.addAll(variables, [](std::vector<TypeLimit> const& limits) {
                                    auto mask = 0U;
                                    for (auto const limit: limits)
                                        mask |= 1U << std::to_underlying(limit);
@@ -361,12 +445,14 @@ namespace
 
         [[nodiscard]] std::string arrowOf(LatentEffects const& arrow)
         {
+            // The last one is refused above.
+            [[maybe_unused]] auto const& [effects, ofParameters, hasUnknownName] = arrow;
             auto own = std::string {};
             for (auto const& info: typedtree::EffectInfos)
-                if (arrow.own.contains(info.effect))
+                if (effects.contains(info.effect))
                     own += std::format("{}, ", valueOf("Effect", info.effect));
             return std::format(
-                "EmbeddedArrow {{ .own = {{ {}}}, .ofParameters = {} }}", own, numbers(arrow.ofParameters));
+                "EmbeddedArrow {{ .own = {{ {}}}, .ofParameters = {} }}", own, numbers(ofParameters));
         }
 
         TableWriter _declarations { "EmbeddedDeclarations", "Declarations" };
