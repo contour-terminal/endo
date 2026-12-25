@@ -53,6 +53,12 @@ jobs:
           echo "site=$site" >> "$GITHUB_OUTPUT"
           echo "playground=$playground" >> "$GITHUB_OUTPUT"
           echo "site: $site, playground: $playground"
+      - name: Check the words that the simple highlighters know
+        if: steps.changes.outputs.playground == 'true'
+        run: |
+          python3 -m venv build/pygments
+          build/pygments/bin/pip install -q 'pygments>=2.18'
+          build/pygments/bin/python docs/pygments_endo/check_highlighting.py
       - name: Install CMake
         if: steps.changes.outputs.playground == 'true'
         uses: ssrobins/install-cmake@7962805d072a27da50450ea4fd71e7ba8e2c9eae # v1
