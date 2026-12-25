@@ -282,6 +282,28 @@ TEST_CASE("Debugger.shows_the_variables_of_each_frame")
     CHECK(variablesOf(debugged.session(), 0) == Shown { "top level", "first = 1", "result = 11" });
 }
 
+TEST_CASE("Debugger.shows_the_parameters_at_the_clauses_of_a_function")
+{
+    using Shown = std::vector<std::string>;
+    auto debugged = Debugged { R"(uses console
+
+let half (n: i64): i64
+    requires n >= 0
+    ensures result >= 0
+  =
+    let whole = n / 2
+    whole
+
+println (half 9)
+)" };
+    debugged.breakAt({ 4, 7 });
+    REQUIRE(debugged.session().start().has_value());
+    REQUIRE(debugged.events().nextStop());
+    CHECK(variablesOf(debugged.session(), 0) == Shown { "locals", "n = 9" });
+    CHECK(debugged.go(ResumeKind::Continue) == 7);
+    CHECK(variablesOf(debugged.session(), 0) == Shown { "locals", "n = 9" });
+}
+
 TEST_CASE("Debugger.variables_end_when_the_program_goes_on")
 {
     auto debugged = Debugged { std::string { WithVariables } };
