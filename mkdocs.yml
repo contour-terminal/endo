@@ -57,6 +57,13 @@ markdown_extensions:
       emoji_index: !!python/name:material.extensions.emoji.twemoji
       emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
+hooks:
+  - docs/highlight.py
+
+exclude_docs: |
+  /highlight.py
+  /assets/playground/blocks.mjs
+
 plugins:
   - search
   - minify:

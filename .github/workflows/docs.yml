@@ -53,6 +53,12 @@ jobs:
           echo "site=$site" >> "$GITHUB_OUTPUT"
           echo "playground=$playground" >> "$GITHUB_OUTPUT"
           echo "site: $site, playground: $playground"
+      - name: Check the words that the simple highlighters know
+        if: steps.changes.outputs.playground == 'true'
+        run: |
+          python3 -m venv build/pygments
+          build/pygments/bin/pip install -q 'pygments>=2.18'
+          build/pygments/bin/python docs/pygments_endo/check_highlighting.py
       - name: Install CMake
         if: steps.changes.outputs.playground == 'true'
         uses: ssrobins/install-cmake@7962805d072a27da50450ea4fd71e7ba8e2c9eae # v1
@@ -147,6 +153,12 @@ jobs:
         if: needs.playground.outputs.site == 'true'
         with:
           python-version: '3.12'
+      # The compiler of the playground colours the programs of all pages, see docs/highlight.py. What it holds needs
+      # exnref, which Node has without a flag from version 25 on.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: needs.playground.outputs.site == 'true' && needs.playground.outputs.playground == 'true'
+        with:
+          node-version: '26'
       - name: Install Python dependencies
         if: needs.playground.outputs.site == 'true'
         run: |

@@ -97,3 +97,8 @@ let global x = 1
 let mutable y = 2
 let passthrough f () = & vim
 return 0
+
+gc type Node = { mut next: option<Node> }
+own type Job closed by Job.finish = { name: str }
+let ring (node: Node): unit uses gc = node.next <- Some node
+let finish (job: own Job): unit = ignore job.name
