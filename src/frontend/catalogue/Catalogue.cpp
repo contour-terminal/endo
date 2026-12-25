@@ -209,7 +209,12 @@ class Catalogue::Loader
   public:
     /// @param limits See Catalogue::load(); must outlive this object.
     /// @param missing See there, too.
-    Loader(FunctionLimits const& limits, MissingLimits missing): _limits { limits }, _missing { missing } {}
+    /// @param privates See there, too.
+    Loader(FunctionLimits const& limits, MissingLimits missing, PrivateFunctions privates):
+        _limits { limits }, _missing { missing }
+    {
+        _catalogue._privates = privates;
+    }
 
     [[nodiscard]] std::expected<Catalogue, std::vector<Diagnostic>> load(
         std::span<LibraryFile const> files, std::span<ShellProperty const> properties)
@@ -873,10 +878,7 @@ std::expected<Catalogue, std::vector<Diagnostic>> Catalogue::load(std::span<Libr
                                                                   MissingLimits missing,
                                                                   PrivateFunctions privates)
 {
-    return Loader { limits, missing }.load(files, properties).transform([&](Catalogue catalogue) {
-        catalogue._privates = privates;
-        return catalogue;
-    });
+    return Loader { limits, missing, privates }.load(files, properties);
 }
 
 std::string libraryNameOf(std::string_view file, std::string_view name)

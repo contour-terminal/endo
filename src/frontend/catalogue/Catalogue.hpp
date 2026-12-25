@@ -147,7 +147,7 @@ class Catalogue
     [[nodiscard]] bool hasModule(std::string_view name) const;
 
   private:
-    PrivateFunctions _privates {}; ///< Who can name the private functions.
+    PrivateFunctions _privates = PrivateFunctions::Hidden; ///< Who can name the private functions.
     class Loader;
 
     Catalogue() = default;
