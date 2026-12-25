@@ -5,6 +5,8 @@
 
 #include <array>
 #include <filesystem>
+#include <format>
+#include <fstream>
 #include <optional>
 #include <ranges>
 #include <string>
@@ -65,22 +67,32 @@ constexpr auto PathSeparator = ':';
     return lines;
 }
 
-/// @return A small program of the system's that exits 0, to copy where PATH does not reach.
-[[nodiscard]] std::filesystem::path systemProgramThatSucceeds()
+/// Puts a small program that exits 0 into a directory.
+/// @param directory Where to.
+/// @param name What to call it, without an extension.
+/// @return Its path, or nothing where the system has none to copy.
+[[nodiscard]] std::optional<std::filesystem::path> putProgramThatSucceeds(
+    std::filesystem::path const& directory, std::string_view name)
 {
 #if defined(_WIN32)
     auto buffer = std::array<wchar_t, MAX_PATH> {};
     auto const length = GetSystemDirectoryW(buffer.data(), static_cast<UINT>(buffer.size()));
-    return std::filesystem::path(std::wstring_view(buffer.data(), length)) / "hostname.exe";
+    auto const original = std::filesystem::path(std::wstring_view(buffer.data(), length)) / "hostname.exe";
+    if (!std::filesystem::exists(original))
+        return std::nullopt;
+    auto program = directory / std::format("{}.exe", name);
+    std::filesystem::copy_file(original, program);
 #else
-    for (auto const* candidate: { "/bin/true", "/usr/bin/true" })
-        if (std::filesystem::exists(candidate))
-            return candidate;
-    return {};
+    // No copy of `true`: on some systems, one program is many commands, and looks at its name to know which.
+    auto program = directory / name;
+    std::ofstream { program } << "#!/bin/sh\nexit 0\n";
 #endif
+    std::filesystem::permissions(
+        program, std::filesystem::perms::owner_exec, std::filesystem::perm_options::add);
+    return program;
 }
 
-/// A fresh directory holding a copy of @ref systemProgramThatSucceeds under a name nothing else has,
+/// A fresh directory holding what @ref putProgramThatSucceeds makes, under a name nothing else has,
 /// removed again with the case.
 class ProbeDirectory
 {
@@ -91,14 +103,7 @@ class ProbeDirectory
     {
         std::filesystem::remove_all(_directory);
         std::filesystem::create_directories(_directory);
-        auto const original = systemProgramThatSucceeds();
-        if (original.empty() || !std::filesystem::exists(original))
-            return;
-        auto const copy = _directory / (std::string(ProbeName) + original.extension().string());
-        std::filesystem::copy_file(original, copy);
-        std::filesystem::permissions(
-            copy, std::filesystem::perms::owner_exec, std::filesystem::perm_options::add);
-        _probe = copy;
+        _probe = putProgramThatSucceeds(_directory, ProbeName);
     }
 
     ~ProbeDirectory()
@@ -114,7 +119,7 @@ class ProbeDirectory
 
     [[nodiscard]] std::filesystem::path const& path() const noexcept { return _directory; }
 
-    /// @return The copied program, or nothing where the system has none to copy.
+    /// @return The program, or nothing where the system has none to copy.
     [[nodiscard]] std::optional<std::filesystem::path> const& probe() const noexcept { return _probe; }
 
   private:

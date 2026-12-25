@@ -442,9 +442,9 @@ endif()
 CPMAddPackage(
     NAME core-cpp
     GITHUB_REPOSITORY contour-terminal/core-cpp
-    # v0.27.0 and core-cpp#157, which keeps typed-ahead input; back to a tag with the next release.
-    GIT_TAG 29f2a37367052a6c0e6abc9abb64fff7332fed32
-    VERSION 0.27.0
+    # v0.28.0 and core-cpp#163, which reads directories without glibc; back to a tag with the next release.
+    GIT_TAG d99aea84c5db5780f268cb9b1c7e74eba7c5bc12
+    VERSION 0.28.0
     EXCLUDE_FROM_ALL YES
     SYSTEM YES
     OPTIONS
@@ -482,7 +482,8 @@ if(EMSCRIPTEN)
     set(ENDO_ISOLINE_LIBRARY isoline::binary)
     set(_endo_isoline_binary_only ON)
 endif()
-set(_endo_isoline_commit 7ce85274ea2bef13bf521a297724890c6dba1316)
+# 7ce85274ea2b and isoline#544, without which a program does not link against musl.
+set(_endo_isoline_commit fbcec01c3c612eab4f8b55f693aeeae17801d558)
 # Isoline has to know about the sanitizer itself: it reserves more stack per nested call and tells
 # the sanitizer about its stack switches. So enable_sanitizers() is not applied to its targets.
 set(_endo_isoline_sanitize "")
@@ -494,7 +495,7 @@ endif()
 CPMAddPackage(
     NAME isoline
     URL https://github.com/contour-terminal/isoline/archive/${_endo_isoline_commit}.tar.gz
-    URL_HASH SHA256=b7b1e38119eec84fa5d636300d33710747cc5073562aefe14645d542d6af312c
+    URL_HASH SHA256=66680527ba3a82c8588521af95f6b9ce25838ac06ee1f39011b8787e24265844
     EXCLUDE_FROM_ALL YES
     SYSTEM YES
     OPTIONS

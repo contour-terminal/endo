@@ -6,7 +6,9 @@ include(CheckCXXSourceCompiles)
 
 ## @brief Checks that the system has the required static libraries installed.
 ##
-## Verifies that a trivial C++ program can be linked with -static. If this fails,
+## Verifies that a trivial C++ program can be linked with -static. What we give to others is built on Alpine Linux,
+## with musl: a static glibc is under the LGPL, whose duties we could not fulfil with one executable.
+## If this fails,
 ## it means the system is missing static C/C++ runtime libraries (e.g. glibc-static,
 ## libstdc++-static on Fedora, or libc6-dev on Ubuntu/Debian).
 function(check_static_system_requirements)
@@ -48,5 +50,6 @@ function(enable_static_linking target)
                             "Sanitizers require shared runtime libraries.")
     endif()
 
-    target_link_options(${target} PRIVATE -static)
+    # musl gives a thread a stack of only 128 KiB, unless the executable asks for more. With glibc it is 8 MiB.
+    target_link_options(${target} PRIVATE -static -Wl,-z,stack-size=8388608)
 endfunction()
