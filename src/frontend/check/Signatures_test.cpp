@@ -191,7 +191,7 @@ TEST_CASE("Signatures: each kind of definition", "[frontend][signatures]")
         // Whose text is made cannot hold a ref. Values that can be compared hold none anyway.
         { .source = "let show (x: 'a) (y: 'b): str = toText y\n",
           .text = "\nval show<'b: refFree> : (x: 'a) -> (y: 'b) -> str\n" },
-        { .source = "let later x = fun () -> x\n",
+        { .source = "let later (x: 'a): unit -> 'a = fun () -> x\n",
           .text = "\nval later<'a: crosses> : (x: 'a) -> unit -> 'a\n" },
         { .source = "let show (x: 'a) (y: 'a): str = if x == y then toText y else \"\"\n",
           .text = "\nval show<'a: comparable> : (x: 'a) -> (y: 'a) -> str\n" },

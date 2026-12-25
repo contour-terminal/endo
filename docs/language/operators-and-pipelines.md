@@ -104,8 +104,8 @@ words
     |> println
 # => QUICK-BROWN
 
-println (words |> length |> (_ * 2))
-# => 8
+println (words |> length |> (_ > 3))
+# => true
 ```
 
 - `x |> f` is `f x`. If the function has other arguments, the value becomes the last one: `text |> split " "` is

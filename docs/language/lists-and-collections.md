@@ -104,8 +104,8 @@ let xs = [3; 1; 2; 3]
 println (xs |> filter (_ > 1) |> map (fun x -> x * 10))
 # => [30; 20; 30]
 
-println (sum xs, xs |> fold "" (fun text x -> text + toText x))
-# => (9, "3123")
+println (checkedSum xs, xs |> fold "" (fun text x -> text + toText x))
+# => (Some 9, "3123")
 
 println (sort xs, sortBy (fun x -> -x) xs, reverse xs, distinct xs)
 # => ([1; 2; 3; 3], [3; 3; 2; 1], [3; 2; 1; 3], [3; 1; 2])

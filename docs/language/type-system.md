@@ -375,8 +375,8 @@ println (swap { first = 1; second = "one" })
 
 let twice f x = f (f x)
 
-println (twice (fun s -> s + "!") "hey", twice (_ * 2) 5)
-# => ("hey!!", 20)
+println (twice (fun s -> s + "!") "hey", twice (_ / 2) 20)
+# => ("hey!!", 5)
 ```
 
 - `'a` stands for any type. Every use of `'a` in a signature is the same type.

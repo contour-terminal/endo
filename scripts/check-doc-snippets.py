@@ -13,6 +13,9 @@ checked only. A block marked ```endo-prompt is typed at the prompt; it is counte
 
 A block whose first line is `# file: Name.endo` is a module: the later blocks of the same page can import
 it. A block behind the line `<!-- endo-no-check -->` is left out.
+
+A block behind a line such as `<!-- tests/docs/patterns.endo -->` shows that file, which a test runs. Here it has to be
+proven, since `endo FILE` runs nothing else, unless it says `without proof`.
 """
 
 import argparse
@@ -30,6 +33,9 @@ NO_CHECK = "<!-- endo-no-check -->"
 EXPECTED = "# =>"
 MODULE = "# file:"
 SNIPPET = "snippet.endo"  # The name of each file that is checked; a module cannot have it.
+SHOWN_FILE = re.compile(r"^<!-- (tests/\S+\.endo) -->$", re.MULTILINE)
+UNPROVEN = "\nwithout proof\n"
+MISTAKE = "\n# expect-error"  # In the head of a test that shows a mistake.
 FENCE = re.compile(r"^(\s*)```([\w-]*)\s*$")
 NOT_SUPPORTED = "not supported yet"
 TIMEOUT = 180  # Seconds for one call of endo.
@@ -147,6 +153,22 @@ def try_snippet(snippet: Snippet, endo: Path, run_arguments: list[str]) -> tuple
         return "run", ""
 
 
+def shown_files(pages: list[Path]) -> list[Path]:
+    """The files that the pages show and that have to be proven, each once."""
+    names = {name for page in pages for name in SHOWN_FILE.findall(page.read_text(encoding="utf-8"))}
+    files = [ROOT / name for name in sorted(names)]
+    texts = [file.read_text(encoding="utf-8") if file.is_file() else "" for file in files]
+    return [file for file, text in zip(files, texts) if UNPROVEN not in text and MISTAKE not in text]
+
+
+def why_not_proven(file: Path, endo: Path) -> str:
+    """Returns why a file would not run; empty if it does."""
+    checked = call([str(endo), "check", "--prove", str(file)], ROOT)
+    if checked is None:
+        return "timeout"
+    return "" if checked.returncode == 0 else checked.stderr.strip() or f"exit code {checked.returncode}"
+
+
 def find_endo() -> Path | None:
     name = "endo.exe" if os.name == "nt" else "endo"
     return next((path for path in sorted(ROOT.glob(f"build/*/src/shell/{name}")) if path.is_file()), None)
@@ -168,7 +190,8 @@ def main() -> int:
 
     snippets = []
     prompt = left_out = modules = 0
-    for page in arguments.files or all_pages():
+    pages = arguments.files or all_pages()
+    for page in pages:
         defined: dict[str, str] = {}
         more = MORE_LANGUAGES.get(page.name, ())
         for line, language, source, is_left_out in blocks(page):
@@ -198,7 +221,13 @@ def main() -> int:
             elif arguments.verbose:
                 print(f"{shown(snippet.page)}:{snippet.line}: {result}")
 
-    print(f"{len(snippets)} snippets: {counts['run']} run, {counts['checked']} checked only, "
+        samples = shown_files(pages)
+        for sample, why in zip(samples, pool.map(lambda sample: why_not_proven(sample, endo), samples)):
+            if why:
+                counts["wrong"] += 1
+                print(f"{shown(sample)}: " + why.replace("\n", "\n    "))
+
+    print(f"{len(samples)} files that pages show; {len(snippets)} snippets: {counts['run']} run, {counts['checked']} checked only, "
           f"{counts['wrong']} wrong, {left_out} left out, {modules} modules; {prompt} prompt blocks not checked")
     return 1 if counts["wrong"] and not arguments.allow_failures else 0
 

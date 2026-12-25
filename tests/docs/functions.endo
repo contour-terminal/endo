@@ -1,18 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # description: Functions with parameters, without any, and inside of others
-# expect: 7.0
+# expect: 6
 # expect: hello
-# expect: 25
+# expect: false
 # expect:
 # mode: check
 
 uses console
 
-let area (width: f64) (height: f64): f64 = width * height
+let area (width: i32) (height: i32): i64 = i64 width * i64 height
 
-println (area 2.0 3.5)
-# => 7.0
+println (area 2 3)
+# => 6
 
 let greeting () = "hello"
 
@@ -20,9 +20,9 @@ println (greeting ())
 
 # => hello
 
-let hypotenuseSquared a b =
-    let square x = x * x
-    square a + square b
+let isLonger a b =
+    let square (x: i16) = i64 x * i64 x
+    square a > square b
 
-println (hypotenuseSquared 3 4)
-# => 25
+println (isLonger 3 4)
+# => false

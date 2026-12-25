@@ -73,10 +73,10 @@ let twice (f: i64 -> unit): unit =
     f 1
     f 2
 
-let quiet (f: i64 -> i64 uses none): i64 = f 1
+let quiet (f: i64 -> i64 uses none): i64 = f 10
 
 twice println
-println (quiet (fun n -> n + 10))
+println (quiet (fun n -> n / 2))
 ```
 
 - `twice` says nothing about `f`. So the effects of what it gets count for whoever calls `twice`: here the script prints.
