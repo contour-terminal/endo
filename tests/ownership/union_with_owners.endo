@@ -12,7 +12,9 @@ own type T closed by T.close = { n: i64 }
 module T =
     let close (t: own T): unit = println $"close {t.n}"
 
-own type Connection closed by Connection.close = | Open of T | Closed
+own type Connection closed by Connection.close =
+    | Open of T
+    | Closed
 
 module Connection =
     let close (connection: own Connection): unit =

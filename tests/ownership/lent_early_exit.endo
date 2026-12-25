@@ -7,7 +7,9 @@
 
 uses console
 
-let half (n: i64): option<i64> = if n % 2 == 0 then Some (n / 2) else None
+let half (n: i64): option<i64> =
+    if n % 2 == 0 then Some (n / 2)
+    else None
 
 let count (calls: mut i64) (n: i64): option<i64> =
     calls <- calls + 1

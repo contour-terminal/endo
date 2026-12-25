@@ -26,7 +26,9 @@ let make (n: i64): T = { n = n }
 let look (t: T): i64 = t.n
 let take (t: own T): unit = println $"take {t.n}"
 
-let find (n: i64): option<T> = if n > 0 then Some (make n) else None
+let find (n: i64): option<T> =
+    if n > 0 then Some (make n)
+    else None
 
 let arm (n: i64): unit =
     match find n with

@@ -21,7 +21,9 @@ let make (n: i64): T = { n = n }
 let look (t: T): i64 = t.n
 let take (t: own T): unit = println $"take {t.n}"
 
-let half (n: i64): option<i64> = if n % 2 == 0 then Some n else None
+let half (n: i64): option<i64> =
+    if n % 2 == 0 then Some n
+    else None
 
 let f (n: i64): option<i64> =
     let t = make n
