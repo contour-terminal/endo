@@ -12,6 +12,7 @@
 #include <utility>
 
 #include <frontend/check/Lending.hpp>
+#include <frontend/check/Library.hpp>
 #include <frontend/check/Reports.hpp>
 #include <frontend/check/TestInference.hpp>
 
@@ -51,12 +52,15 @@ constexpr auto Module = std::string_view { "own type T = { mut n: i64; s: str; i
     for (auto const& each: inferred.diagnostics)
         text += std::format("not inferred: {}\n", each.message);
     auto reports = Reports {};
-    findLendingMistakes({ .file = inferred.file,
-                          .catalogue = Catalogue::builtIn(),
-                          .imported = imported,
-                          .part = nullptr,
-                          .ownership = nullptr },
-                        reports);
+    auto others = Reports {};
+    auto input = RuleInput { .file = inferred.file,
+                             .catalogue = builtInLibrary().catalogue,
+                             .imported = imported,
+                             .part = nullptr,
+                             .ownership = nullptr };
+    auto const ownership = findOwnership(input, others);
+    input.ownership = &ownership;
+    findLendingMistakes(input, reports);
     auto diagnostics = Diagnostics { "t.endo" };
     std::move(reports).moveTo(diagnostics);
     for (auto const& each: diagnostics.all())
@@ -115,6 +119,16 @@ TEST_CASE("Lending: programs that are right")
         "let f () = withNew (fun t -> ignore (look t))",
         "let f () = withNew (fun (t: own T) -> take t)",
         "let f (t: T) = run (fun () -> ignore (look t))",
+        // Generic functions that only look
+        "let f (ts: list<T>) = length ts",
+        "let f (ts: list<T>) = ts |> each (fun t -> ignore (look t))",
+        "let f (ts: list<T>) = ts |> each (fun t -> ignore (look t))\nlet g (ts: own list<T>) =\n    f ts\n  "
+        "  ts",
+        "let f (ts: list<T>) = fold 0 (fun sum t -> sum + look t) ts",
+        "let f (ts: list<T>) = map look ts",
+        "let count (xs: list<'a>): i64 = length xs\nlet f (ts: list<T>) = count ts",
+        "let wrap (x: own 'a): option<'a> = Some x\nlet f (t: own T) = wrap t",
+        "let f (xs: list<str>) = map Some xs",
         // What nobody owns
         "let f (s: str) =\n    let a = s\n    let b = s\n    (a, b, s)",
         "let f (xs: list<i64>) = xs @ xs",
@@ -187,6 +201,13 @@ TEST_CASE("Lending: programs that are refused")
         // Ways out
         { "let f (t: own T) =\n    try\n        take t\n    finally\n        ignore (look t)",
           "5: 't' was handed over in line 5" },
+        // Generic functions that keep
+        { "let id x = x\nlet f (t: T) = id t", "2: the function can keep this value" },
+        { "let f (ts: list<T>) = filter (fun t -> look t > 0) ts", "1: the function can keep this value" },
+        { "let f (ts: list<T>) = map (fun t -> t) ts", "1: 't' is only lent to this function" },
+        { "let f (ts: list<T>) = map Some ts", "1: this function can keep what it gets" },
+        { "let wrap (x: own 'a) = (x, x)", "1: 'x' was handed over in line 3" },
+        { "let f (t: T) = two t", "1: this waits for one more argument" },
         // Functions that can run more than once
         { "let f (t: own T) = run (fun () -> take t)", "1: 't' is from outside of this function" },
         { "let f (t: own T) = lazy (take t)", "1: 't' is from outside of this function" },

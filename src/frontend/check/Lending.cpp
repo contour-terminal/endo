@@ -53,6 +53,8 @@ namespace
         LentPlace place; ///< Itself, or for a name in a pattern the part of the value that it stands for.
         std::size_t depth {};   ///< In how many functions it is.
         bool canChange = false; ///< Whether it can be written: a `let mut` or a `mut` parameter.
+        /// Whether it is a parameter with `own`. Then a value whose type is a variable counts as owned, too.
+        bool isTaken = false;
     };
 
     /// A name, field or element in the program.
@@ -124,8 +126,15 @@ namespace
     {
       public:
         LendingWalk(RuleInput const& input, Reports& reports):
+            _input { input },
             _file { input.file },
             _owned { input.file, input.imported, OwnTypes { input }, HeldTypes::Content::AlsoLater },
+            _open { input.file,
+                    input.imported,
+                    [](typedtree::Type const& type) {
+                        return std::holds_alternative<typedtree::TypeVariable>(type);
+                    },
+                    HeldTypes::Content::AlsoLater },
             _reports { reports }
         {
         }
@@ -190,6 +199,93 @@ namespace
         {
             auto const type = _file.typeOf.find(node);
             return type != _file.typeOf.end() && _owned.holds(type->second);
+        }
+
+        /// @return Whether a place has one owner: by its type, or since a function takes it that does not
+        /// know the
+        ///         type.
+        [[nodiscard]] bool hasOneOwner(syntax::NodeId node, Place const& place)
+        {
+            if (isOwned(node))
+                return true;
+            auto const type = _file.typeOf.find(node);
+            return place.holder != nullptr && place.holder->isTaken && type != _file.typeOf.end()
+                   && _open.canHold(type->second);
+        }
+
+        /// @return What is known about the arguments of a function with a name; null if that is nothing.
+        [[nodiscard]] ResultSources const* sourcesOf(Target const& function) const
+        {
+            if (auto const* const builtin = std::get_if<BuiltinRef>(&function))
+            {
+                auto const* const known = _input.catalogue.findFunction(builtin->name);
+                return known == nullptr ? nullptr : &known->sources;
+            }
+            if (auto const* const import = std::get_if<ImportRef>(&function))
+            {
+                for (auto const* const module: reachableModules(_input.imported))
+                    if (module->name == import->module)
+                        if (auto const value = module->values.find(import->name);
+                            value != module->values.end())
+                            return &value->second.sources;
+                return nullptr;
+            }
+            auto node = std::optional<syntax::NodeId> {};
+            if (auto const* const local = std::get_if<LocalRef>(&function))
+                node = functionNode(local->local);
+            else if (auto const* const topLevel = std::get_if<TopLevelRef>(&function))
+                node = _file.resolved.bindings.at(std::to_underlying(topLevel->binding)).node;
+            if (!node || _input.ownership == nullptr)
+                return nullptr;
+            auto const known = _input.ownership->functions.find(*node);
+            return known == _input.ownership->functions.end() ? nullptr : &known->second;
+        }
+
+        [[nodiscard]] std::optional<syntax::NodeId> functionNode(typedtree::LocalId local) const
+        {
+            auto const known = _functions.find(local);
+            return known == _functions.end() ? std::nullopt : std::optional { known->second };
+        }
+
+        /// @return Whether a function only looks at an argument, or gives it only to a function that it is
+        /// given
+        ///         too, which is looked at by itself.
+        [[nodiscard]] static bool onlyLooks(ResultSources const* sources, std::size_t argument)
+        {
+            if (sources == nullptr || sources->isUnsure || argument >= sources->parameters.size()
+                || argument >= sources->stored.size())
+                return false;
+            auto const kept = sources->parameters[argument];
+            return (kept == Kept::Never || kept == Kept::Nothing || kept == Kept::ByFunction)
+                   && !sources->stored[argument].canBeStored;
+        }
+
+        /// @return Whether a use of something generic stands for one with owned values.
+        [[nodiscard]] bool isForOwned(syntax::NodeId use)
+        {
+            auto const arguments = _file.typeArguments.find(use);
+            return arguments != _file.typeArguments.end()
+                   && std::ranges::any_of(arguments->second,
+                                          [&](typedtree::TypeId type) { return _owned.holds(type); });
+        }
+
+        /// A generic function is passed on as a value, so nobody sees any more what it does with an owned
+        /// one.
+        void checkFunctionValue(syntax::Expr const& expr)
+        {
+            auto const target = _file.resolved.targets.find(expr.id);
+            if (target == _file.resolved.targets.end() || !isForOwned(expr.id))
+                return;
+            auto const* const sources = sourcesOf(target->second);
+            auto const count = sources == nullptr ? std::size_t { 0 } : sources->parameters.size();
+            auto const isFine =
+                count > 0
+                && std::ranges::all_of(std::views::iota(std::size_t { 0 }, count),
+                                       [&](std::size_t each) { return onlyLooks(sources, each); });
+            if (!isFine)
+                error(expr.range,
+                      "this function can keep what it gets, and the value has one owner",
+                      "write a 'fun' that says what to do with each value");
         }
 
         [[nodiscard]] std::optional<LentName> nameOf(syntax::NodeId node) const
@@ -436,7 +532,8 @@ namespace
                        { .holding = holding,
                          .place = {},
                          .depth = _depth,
-                         .canChange = holding == Holding::Changes },
+                         .canChange = holding == Holding::Changes,
+                         .isTaken = holding == Holding::Owns },
                        false);
             }
             body();
@@ -472,19 +569,50 @@ namespace
             return result;
         }
 
-        void apply(Application const& application)
+        /// Checks that an owned value is only looked at by the function that it is lent to.
+        /// @param argument The value.
+        /// @param whole The call.
+        /// @param isLookedAt Whether the function itself only looks.
+        void checkLoan(syntax::Expr const& argument, syntax::Expr const& whole, bool isLookedAt)
+        {
+            auto const type = _file.typeOf.find(whole.id);
+            auto const isPartial =
+                type != _file.typeOf.end()
+                && std::holds_alternative<typedtree::FunctionType>(_file.types[type->second]);
+            if (isPartial)
+                error(argument.range,
+                      "this waits for one more argument, and until then it would keep the value",
+                      "give all arguments, or write a 'fun' with the whole call");
+            else if (!isLookedAt)
+                error(argument.range,
+                      "the function can keep this value, which has one owner",
+                      "take the value apart yourself, or use a function that only looks at it");
+        }
+
+        /// @param whole The expression with the call.
+        void apply(Application const& application, syntax::Expr const& whole)
         {
             auto const& callee = withoutParens(*application.callee);
             auto const loans = _paths.loans();
             auto const isCase = caseOf(_file, callee) != nullptr;
-            if (!isCase)
+            // What a function with a name does with its arguments is looked at below.
+            if (!isCase && !std::holds_alternative<syntax::Name>(callee.node))
                 through(callee, Want::Look);
+            else if (auto const place = placeOf(callee))
+                report(_paths.look(place->place), callee);
+            auto const function = _file.resolved.targets.find(callee.id);
+            auto const* const sources =
+                function == _file.resolved.targets.end() ? nullptr : sourcesOf(function->second);
+            auto const isGeneric = !isCase && isForOwned(callee.id);
             auto const modes = _file.passing.find(callee.id);
             for (auto const& [index, argument]:
                  std::views::zip(std::views::iota(std::size_t { 0 }), application.arguments))
             {
                 auto const hasMode = modes != _file.passing.end() && index < modes->second.size();
-                give(*argument, isCase ? Passing::Take : hasMode ? modes->second[index] : Passing::Look);
+                auto const mode = isCase ? Passing::Take : hasMode ? modes->second[index] : Passing::Look;
+                if (mode == Passing::Look && isOwned(argument->id))
+                    checkLoan(*argument, whole, !isGeneric || onlyLooks(sources, index));
+                give(*argument, mode);
             }
             _paths.end(loans);
             auto const target = _file.resolved.targets.find(callee.id);
@@ -704,15 +832,17 @@ namespace
             if (auto const place = placeOf(expr))
             {
                 lookAtIndices(*place);
-                if (want == Want::Keep && isOwned(expr.id))
+                if (want == Want::Keep && hasOneOwner(expr.id, *place))
                     handOver(expr, *place);
                 else
                     report(_paths.look(place->place), expr);
+                checkFunctionValue(expr);
                 return;
             }
+            checkFunctionValue(expr);
             if (auto const application = applicationOf(expr))
             {
-                apply(*application);
+                apply(*application, expr);
                 return;
             }
             std::visit(
@@ -784,6 +914,9 @@ namespace
         {
             if (!binding.parameters.empty())
             {
+                if (auto const name = nameOf(binding.target->id))
+                    if (auto const* const local = std::get_if<typedtree::LocalId>(&*name))
+                        _functions.insert_or_assign(*local, binding.target->id);
                 function(binding.parameters, [&] { through(*binding.body, Want::Keep); });
                 return;
             }
@@ -831,13 +964,16 @@ namespace
 
         // }}}
 
+        RuleInput const& _input;
         TypedFile const& _file;
         HeldTypes _owned; ///< Finds values of an `own type`.
+        HeldTypes _open;  ///< Finds values whose type is a variable.
         Reports& _reports;
         LendingPaths _paths; ///< The state at the current place.
         std::map<LentName, Holder> _holders;
-        std::map<LentName, std::string> _texts; ///< The names as they are written.
-        std::vector<Loop> _loops;               ///< The loops around the current place.
+        std::map<typedtree::LocalId, syntax::NodeId> _functions; ///< The local functions, by their patterns.
+        std::map<LentName, std::string> _texts;                  ///< The names as they are written.
+        std::vector<Loop> _loops;                                ///< The loops around the current place.
         std::vector<LendingPaths> _failures; ///< For each `try … with` around it, the ways that fail in it.
         std::vector<LendingPaths> _cleanups; ///< For each `try … finally`, all that is handed over in it.
         std::size_t _depth = 0;              ///< In how many functions the current place is.
