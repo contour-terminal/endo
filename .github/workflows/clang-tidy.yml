@@ -77,6 +77,12 @@ jobs:
           echo "AI agent features disabled at configure time; skipping them in clang-tidy"
           AGENT_EXCLUDES=(':!src/agent/*' ':!src/shell/agent/*')
         fi
+        # The playground is built only with Emscripten, whose headers are not here.
+        PLAYGROUND_EXCLUDES=()
+        if ! grep -sq "src/playground/Bridge.cpp" build/compile_commands.json; then
+          echo "The playground is not built here; skipping it in clang-tidy"
+          PLAYGROUND_EXCLUDES=(':!src/playground/*')
+        fi
         # Headers for tests have no command of their own in the compile database, and the one guessed for
         # them does not know Catch2. The build with clang-tidy checks them through the tests.
         mapfile -t TEST_HEADERS < <(git grep -l '#include <catch2/' -- 'src/*.hpp' | sed 's/^/:!/')
@@ -88,6 +94,7 @@ jobs:
             "${TEST_HEADERS[@]}" \
             "${CRASH_EXCLUDES[@]}" \
             "${AGENT_EXCLUDES[@]}" \
+            "${PLAYGROUND_EXCLUDES[@]}" \
           | python3 "$CLANG_TIDY_DIFF" \
               -p1 \
               -path build \

@@ -87,14 +87,14 @@ class EffectWalk
     /// A name whose uses share its sets: a local one, or a function in its own group.
     struct SharedName
     {
-        ShapeId shape { PlainShape };              ///< Its type.
-        std::vector<uint32_t> variables;           ///< The numbers of its type variables.
-        DefinitionKind kind {};                    ///< What it is.
-        std::optional<uint32_t> fixedArguments;    ///< See ResolvedBinding::fixedArguments.
-        std::optional<CellId> cell {};             ///< The ref that a `let r = ref …` has made.
-        std::string name {};                       ///< Its name, for messages.
-        std::optional<syntax::NodeId> function {}; ///< A local function, by its pattern.
-        std::optional<EffectNode> values {};       ///< See Held::values, once something keeps it.
+        ShapeId shape { PlainShape };           ///< Its type.
+        std::vector<uint32_t> variables;        ///< The numbers of its type variables.
+        DefinitionKind kind {};                 ///< What it is.
+        std::optional<uint32_t> fixedArguments; ///< See ResolvedBinding::fixedArguments.
+        std::optional<CellId> cell;             ///< The ref that a `let r = ref …` has made.
+        std::string name;                       ///< Its name, for messages.
+        std::optional<syntax::NodeId> function; ///< A local function, by its pattern.
+        std::optional<EffectNode> values;       ///< See Held::values, once something keeps it.
         std::size_t home = 1; ///< How many bodies are around its definition; those further inside hold it.
     };
 
@@ -113,8 +113,8 @@ class EffectWalk
         DefinitionKind kind {};                   ///< What it is.
         std::optional<uint32_t> fixedArguments;   ///< See ResolvedBinding::fixedArguments.
         std::optional<syntax::NodeId> definition; ///< Its NamePattern, if it is in this file.
-        std::vector<uint32_t> shown {};           ///< See EffectScheme::shown.
-        std::vector<uint32_t> kept {};            ///< See EffectScheme::kept.
+        std::vector<uint32_t> shown;              ///< See EffectScheme::shown.
+        std::vector<uint32_t> kept;               ///< See EffectScheme::kept.
     };
 
     /// The locals of a function at the top level, or those outside of all functions.
@@ -142,18 +142,18 @@ class EffectWalk
         CauseKind kind {};      ///< Ref, Variable or Keeps.
         std::string name;       ///< Its name.
         Level level {};         ///< Where it is defined.
-        Variables variables {}; ///< Those in the type of something that is kept.
+        Variables variables;    ///< Those in the type of something that is kept.
     };
 
     /// Something that a function keeps, or a `lazy` or `seq`.
     struct Held
     {
-        ShapeId shape { PlainShape };             ///< Its type.
-        std::optional<CauseKind> ref {};          ///< Ref if it is one, Keeps if it can hold one.
-        std::optional<typedtree::TypeId> type {}; ///< Its type in the file.
+        ShapeId shape { PlainShape };          ///< Its type.
+        std::optional<CauseKind> ref;          ///< Ref if it is one, Keeps if it can hold one.
+        std::optional<typedtree::TypeId> type; ///< Its type in the file.
         /// Goes wherever it is kept, if its type has variables. See Cell.
-        std::optional<EffectNode> values {};
-        std::string name {};  ///< Its name, for messages.
+        std::optional<EffectNode> values;
+        std::string name;     ///< Its name, for messages.
         SourceRange range {}; ///< Where it stands.
     };
 

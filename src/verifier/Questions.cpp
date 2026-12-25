@@ -112,8 +112,8 @@ namespace
         /// Where a clause in front of the `decreases` uses the function itself, which nothing can prove to
         /// end.
         std::optional<SourceRange> usedBefore;
-        std::vector<TermId> guesses {};           ///< What the guesses in `repetition` are at the start.
-        std::optional<std::size_t> repetition {}; ///< Where it is among Questions::repetitions.
+        std::vector<TermId> guesses;           ///< What the guesses in `repetition` are at the start.
+        std::optional<std::size_t> repetition; ///< Where it is among Questions::repetitions.
 
         [[nodiscard]] bool isGroupOf(Callee const& callee) const
         {
@@ -348,10 +348,10 @@ namespace
                 { ArithOp::Mul, "fp.mul RNE" },
                 { ArithOp::Div, "fp.div RNE" },
             });
-            auto const name = std::ranges::find(Names, op, &std::pair<ArithOp, std::string_view>::first);
-            return name == Names.end()
-                       ? unknown(type)
-                       : terms().theory(std::string { name->second }, sortOf(type), { left, right });
+            for (auto const& [known, name]: Names)
+                if (known == op)
+                    return terms().theory(std::string { name }, sortOf(type), { left, right });
+            return unknown(type);
         }
 
         /// @param value A float.
@@ -1102,7 +1102,9 @@ namespace
             for (auto const* const need: contractOf(*callee).needs)
                 askCaller(*callee, *need, std::nullopt, place);
             if (auto* const running = runningGroupOf(*callee); running != nullptr && running->mark)
+            {
                 askMeasure(*running->mark, std::nullopt, place);
+            }
             else if (running != nullptr)
             {
                 running->usedBefore = place;
@@ -2249,7 +2251,7 @@ namespace
             // The function is called when all others are there. To evaluate it changes nothing.
             auto values = std::vector<TermId>(expr.children.size());
             for (auto const& [index, child]: std::views::enumerate(expr.children))
-                if (static_cast<std::size_t>(index) != row->function)
+                if (std::cmp_not_equal(index, row->function))
                     values[static_cast<std::size_t>(index)] = evaluate(child);
             auto const list = values[row->list];
             auto const index = terms().unknown(Sort::Integer);
