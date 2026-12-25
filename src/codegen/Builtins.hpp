@@ -17,6 +17,8 @@ enum class BuiltinHome : uint8_t
     /// In runtime.wat. Its implementation takes the arguments in the representation of their declared types,
     /// so a generic one takes boxes. It cannot have marks.
     RuntimeModule,
+    /// In buffers.wat, which is only loaded for programs that use one of them; else as RuntimeModule.
+    BuffersModule,
     /// In C++, as a host function with the name of the built-in; see runtime/NativeFunctions.hpp. It takes
     /// and returns the values of declared types and cannot have marks.
     Host,

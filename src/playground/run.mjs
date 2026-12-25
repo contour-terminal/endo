@@ -106,10 +106,11 @@ export class Playground {
     #compiler;
     #values;
     #runtimeModule;
+    #parts; ///< The other modules of the runtime, by name. Only programs that import from them need them.
     #forms;
     #functions; ///< The host functions, by name.
     #write = () => {};
-    #threads; ///< What `Thread` works with: the runtime module, the modules by number, the works, and the locks.
+    #threads; ///< What `Thread` works with: the module for threads, the modules by number, the works, and the locks.
     #poll = () => {};
     #file = ''; ///< The name of the program, for messages.
     #reason = ''; ///< Why a host function has stopped the program.
@@ -126,6 +127,9 @@ export class Playground {
         const host = JSON.parse(compiler.UTF8ToString(compiler._endo_host()));
         const runtime = playground.#bytesAt(host.runtime).slice();
         playground.#runtimeModule = await WebAssembly.compile(runtime);
+        playground.#parts = {};
+        for (const name of ['memory', 'buffers', 'threads'])
+            playground.#parts[name] = await WebAssembly.compile(playground.#bytesAt(host[name]).slice());
         playground.#forms = host.forms;
         playground.#functions = playground.#makeFunctions(host);
         return playground;
@@ -196,7 +200,17 @@ export class Playground {
         // A runtime module of its own for each run, so nothing is left of an earlier program.
         const runtime = await this.#startRuntime();
         const instances = { runtime, host: this.#functions };
-        this.#threads = { runtime, modules: [], works: [], locks: [], held: [] };
+        const importsFrom = (name) => compiled.some((module) =>
+            WebAssembly.Module.imports(module).some((each) => each.module === name));
+        if (importsFrom('buffers')) {
+            // There is one thread, so nothing is shared.
+            const memory = new WebAssembly.Memory({ initial: 1, maximum: 65536 });
+            instances.memory = (await WebAssembly.instantiate(this.#parts.memory, { host: { memory } })).exports;
+            instances.buffers = (await WebAssembly.instantiate(this.#parts.buffers, instances)).exports;
+        }
+        if (importsFrom('threads'))
+            instances.threads = (await WebAssembly.instantiate(this.#parts.threads, instances)).exports;
+        this.#threads = { copies: instances.threads, modules: [], works: [], locks: [], held: [] };
         let ending = [0, 0, 0];
         try {
             for (const [number, module] of compiled.entries()) {
@@ -305,10 +319,10 @@ export class Playground {
             },
             thread_give: (work, values) => this.#threads.works[work].calls.push(values),
             thread_take: (work) => {
-                const { runtime, works } = this.#threads;
+                const { copies, works } = this.#threads;
                 const known = works[work];
                 known.function ??= known.make();
-                return [0, 0, 0, runtime.call_copied(known.function, known.calls.shift(), known.kinds)];
+                return [0, 0, 0, copies.call_copied(known.function, known.calls.shift(), known.kinds)];
             },
             // Whoever takes a lock gives it back before anybody else runs. So one that is taken is taken by its holder.
             lock_make: (content, level) => BigInt(this.#threads.locks.push({ content, level, broken: false }) - 1),
@@ -334,10 +348,10 @@ export class Playground {
             },
             // Makes all calls that wait, so none has to wait for a free thread.
             thread_wait: (work) => {
-                const { runtime, works } = this.#threads;
+                const { copies, works } = this.#threads;
                 const known = works[work];
                 known.function ??= known.make();
-                while (known.calls.length > 0) runtime.call_copied(known.function, known.calls.shift(), known.kinds);
+                while (known.calls.length > 0) copies.call_copied(known.function, known.calls.shift(), known.kinds);
                 return [0, 0, 0];
             },
             thread_finish: (work) => { this.#threads.works[work] = null; },

@@ -1,4 +1,5 @@
 Buffer.append: none
+Buffer.free: none
 Buffer.itemAt: none
 Buffer.length: none
 Buffer.make: none

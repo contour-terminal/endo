@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstdint>
 #include <expected>
+#include <optional>
+#include <string_view>
 
 #include <isoline/api/Engine.hpp>
 #include <isoline/api/Module.hpp>
@@ -35,5 +38,27 @@ struct SharedRuntime
 /// @return The module, valid until the process ends.
 [[nodiscard]] SharedRuntime const& sharedRuntime(
     isoline::api::ExecutionEngine kind, isoline::api::DebugCode debugCode = isoline::api::DebugCode::Omitted);
+
+/// The modules beside the runtime module, which are only loaded for programs that need them.
+enum class RuntimePart : uint8_t
+{
+    Memory,  ///< memoryModule()
+    Buffers, ///< buffersModule()
+    Threads, ///< threadsModule()
+};
+
+/// @param name The name under which modules import from it, such as "threads".
+/// @return The part with that name, if there is one.
+[[nodiscard]] std::optional<RuntimePart> runtimePartNamed(std::string_view name) noexcept;
+
+/// Finds such a module, which the first caller loads. Any thread may call this.
+/// @param part Which one.
+/// @param kind The kind of engine.
+/// @param debugCode See sharedRuntime().
+/// @return The module, valid until the process ends; or why it cannot be loaded.
+[[nodiscard]] std::expected<isoline::api::Module, isoline::api::LoadError> const& sharedPart(
+    RuntimePart part,
+    isoline::api::ExecutionEngine kind,
+    isoline::api::DebugCode debugCode = isoline::api::DebugCode::Omitted);
 
 } // namespace endo::runtime

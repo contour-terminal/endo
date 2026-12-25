@@ -230,10 +230,11 @@ class Catalogue::Loader
         for (auto& source: sources)
         {
             for (auto const& type: source.natives.closedTypes)
-                checkClosing(source, type.name, type.closedBy, FinishingRules::Resources);
+                checkClosing(source, type.name, 0, type.closedBy, FinishingRules::Resources);
             for (auto const& type: source.natives.hiddenTypes)
                 if (type.closedBy)
-                    checkClosing(source, type.name, *type.closedBy, FinishingRules::Ownership);
+                    checkClosing(
+                        source, type.name, type.parameters.size(), *type.closedBy, FinishingRules::Ownership);
         }
         for (auto const& [property, value]: std::views::zip(properties, shell.natives.values))
             addProperty(shell, property, value);
@@ -589,16 +590,28 @@ class Catalogue::Loader
         return OwnedKinds { std::move(kinds) };
     }
 
+    /// @return A type as it is written with all its parameters, such as `Buffer<'a>`.
+    [[nodiscard]] static std::string withParameters(std::string const& name, std::size_t parameters)
+    {
+        auto text = name;
+        for (auto const index: std::views::iota(std::size_t { 0 }, parameters))
+            text += std::format("{}'{}", index == 0 ? "<" : ", ", static_cast<char>('a' + index));
+        return parameters == 0 ? text : text + ">";
+    }
+
     /// Reports a type whose closing function cannot close it.
     /// @param type The name of the type.
+    /// @param parameters Its parameters. The function must have the same.
     /// @param closedBy The name of the function.
     /// @param rules Which rules the type follows. An owner hands its value over to the function.
     void checkClosing(Source& source,
                       syntax::Identifier const& type,
+                      std::size_t parameters,
                       syntax::Identifier const& closedBy,
                       FinishingRules rules) const
     {
-        auto const taken = rules == FinishingRules::Ownership ? std::format("own {}", type.name) : type.name;
+        auto const written = withParameters(type.name, parameters);
+        auto const taken = rules == FinishingRules::Ownership ? std::format("own {}", written) : written;
         auto const expected =
             std::array { std::format("{} -> unit", taken), std::format("{} -> result<unit, Error>", taken) };
         auto const* const function = _catalogue.findFunction(closedBy.name);

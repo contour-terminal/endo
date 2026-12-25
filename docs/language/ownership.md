@@ -57,6 +57,8 @@ memory is given back. That function takes one argument with `own`, and gives `un
 - A value that is given away on some ways only is closed on the others.
 - A value inside of a list, option, tuple or record that is only being made is lost if a check fails just then. The program
   ends in that case, and the system closes what it had open.
+- A value that a call makes only for another one to look at, as in `size (open "a")`, ends when that call is over, also if
+  the call fails. Everywhere else, it needs a name.
 - Only the file that declares a type with `closed by` can take a value apart, as `send` does. Then nothing is left to
   close.
 
@@ -140,6 +142,9 @@ println (Buffer.get numbers 7)
 
 No index can go wrong, so a program with buffers needs no proof about them.
 
+Numbers and `bool` take only as many bytes as their type needs, so 1,000,000 values of type `u8` fit into 1 MB. Their
+memory is used again as soon as the owner of the buffer ends. `Buffer.free buffer` ends one earlier.
+
 ## Not Available Yet
 
 - Lending a variable at the top level of a module, or at the prompt, for a change, or giving it another value if that has
@@ -148,7 +153,7 @@ No index can go wrong, so a program with buffers needs no proof about them.
 - A condition (`when`) on an arm that takes a value out of a new one. Test it in the arm, with `if`.
 - Giving a value with one owner on from a `finally`, or from the condition of an arm.
 - Handing over, at the prompt, a value that an earlier line has made. Do both in one function.
-- Properties that use a value with one owner, and types with parameters and `closed by`.
+- Properties that use a value with one owner, and types of your own with parameters and `closed by`.
 - A `Buffer` of values with one owner.
 - A lambda that changes a `let mut` of the function around it. Give the value along as a parameter with `mut`, or use a
   `ref`.

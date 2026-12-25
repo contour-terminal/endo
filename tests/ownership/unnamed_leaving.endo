@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a value without a name ends too if the call, or another argument, stops the program
+# expect: make 1
+# expect: make 2
+# expect: end 2
+# expect: end 1
+# expect-exit: 1
+# mode: check
+
+uses console
+
+own type T closed by T.close = { n: i64 }
+
+module T =
+    let close (t: own T): unit = println $"end {t.n}"
+
+let make (n: i64): T =
+    println $"make {n}"
+    { n = n }
+
+let at (xs: list<i64>) (n: i64): i64 = xs[n]
+let three (a: T) (b: T) (n: i64): unit = println (a.n + b.n + n)
+
+three (make 1) (make 2) (at [] 9)

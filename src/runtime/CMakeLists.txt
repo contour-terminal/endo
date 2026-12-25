@@ -35,11 +35,16 @@ endfunction()
 ## Assembles the WebAssembly text file @p wat to @p output, a `.wasm` or a C++ source in the build folder.
 function(endo_assemble_wat wat output)
     endo_find_assembler(tool)
+    # Browsers have shared memory only for some pages, and the playground has one thread.
+    set(options)
+    if(EMSCRIPTEN)
+        set(options --unshared)
+    endif()
     # A target named in COMMAND or DEPENDS stands for its executable, so a changed tool runs again.
     add_custom_command(
         OUTPUT "${output}"
-        COMMAND "${tool}" "${wat}" "${output}"
-        DEPENDS "${wat}" "${tool}"
+        COMMAND "${tool}" "${wat}" "${output}" ${options}
+        DEPENDS "${wat}" "${tool}" "${CMAKE_SOURCE_DIR}/src/runtime/module/types.wat"
         COMMENT "Assembling ${wat}"
         VERBATIM
     )
@@ -82,6 +87,12 @@ if(ENDO_USE_ISOLINE AND NOT CMAKE_CROSSCOMPILING)
             add_test(NAME endo-assemble-wat-${name}-fails COMMAND ${command})
             set_tests_properties(endo-assemble-wat-${name}-fails PROPERTIES WILL_FAIL ON)
         endforeach()
+        # As for the playground, see endo_assemble_wat().
+        foreach(name memory buffers)
+            add_test(NAME endo-assemble-wat-unshared-${name}
+                COMMAND endo-assemble-wat "${CMAKE_CURRENT_SOURCE_DIR}/module/${name}.wat"
+                    "${CMAKE_CURRENT_BINARY_DIR}/${name}.unshared.wasm" --unshared)
+        endforeach()
         # The page of the playground loads such a file.
         add_test(NAME endo-assemble-wat-writes-wasm
             COMMAND endo-assemble-wat "${CMAKE_SOURCE_DIR}/src/playground/values.wat"
@@ -101,6 +112,9 @@ add_library(endo-runtime-module STATIC
 target_include_directories(endo-runtime-module PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(endo-runtime-module PUBLIC core::platform)
 endo_embed_wat(endo-runtime-module module/runtime.wat)
+endo_embed_wat(endo-runtime-module module/threads.wat)
+endo_embed_wat(endo-runtime-module module/memory.wat)
+endo_embed_wat(endo-runtime-module module/buffers.wat)
 enable_sanitizers(endo-runtime-module)
 enable_clang_tidy(endo-runtime-module)
 
@@ -150,6 +164,8 @@ if(ENDO_USE_ISOLINE)
         ModuleOrder.cpp
         ModuleOrder.hpp
         NativeFunctions.cpp
+        ProgramMemory.cpp
+        ProgramMemory.hpp
         NativeFunctions.hpp
         Session.cpp
         Session.hpp
@@ -204,6 +220,21 @@ std::span<std::byte const> endo::runtime::precompiledRuntimeModule() noexcept
     return {};
 }
 
+std::span<std::byte const> endo::runtime::precompiledThreadsModule() noexcept
+{
+    return {};
+}
+
+std::span<std::byte const> endo::runtime::precompiledMemoryModule() noexcept
+{
+    return {};
+}
+
+std::span<std::byte const> endo::runtime::precompiledBuffersModule() noexcept
+{
+    return {};
+}
+
 endo::runtime::Precompilation endo::runtime::precompilation() noexcept
 {
     return Precompilation::CrossCompiled;
@@ -225,7 +256,7 @@ endo::runtime::Precompilation endo::runtime::precompilation() noexcept
             OUTPUT "${precompiled}"
             COMMAND endo-precompile "${precompiled}"
             DEPENDS endo-precompile
-            COMMENT "Compiling runtime.wat to machine code"
+            COMMENT "Compiling the modules of the runtime to machine code"
             VERBATIM
         )
         set_source_files_properties("${precompiled}" PROPERTIES SKIP_LINTING ON)
@@ -246,6 +277,7 @@ if(ENDO_TESTING)
         Bigint_test.cpp
         Interrupts_test.cpp
         Locks_test.cpp
+        MemoryModule_test.cpp
         Isoline_test.cpp
         RuntimeModule_test.cpp
         Session_test.cpp

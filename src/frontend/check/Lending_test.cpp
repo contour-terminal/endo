@@ -367,7 +367,7 @@ TEST_CASE("Lending: programs that are refused")
         { "let id (x: 'a): 'a = x\nlet get (): 'a -> 'a = id\nlet f (ts: own list<T>) = map (get ()) ts",
           "3: nobody sees what the function that this gives does" },
         // What nobody would close
-        { "let f () = lookC (makeC 1)", "1: nobody closes this value" },
+        { "let f () = (makeC 1).c", "1: nobody closes this value" },
         { "let f (o: own option<C>) = ()", "1: this holds a value that has to be closed" },
         { "let f (o: option<C>) =\n    match Some (makeC 1) with\n    | Some _ -> ()\n    | None -> ()",
           "3: a value that has to be closed gets lost here" },

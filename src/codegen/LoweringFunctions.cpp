@@ -130,7 +130,9 @@ namespace
         return signatureOf(module, *used).and_then([&](CallTarget target) {
             if (builtin->home == BuiltinHome::Host)
                 return lowerHostCall(lowering, expr, builtin->name, target);
-            target.function = module.runtimeFunction(builtin->import);
+            target.function = builtin->home == BuiltinHome::BuffersModule
+                                  ? module.buffersFunction(builtin->import)
+                                  : module.runtimeFunction(builtin->import);
             return lowerCall(lowering, expr, position, target);
         });
     }

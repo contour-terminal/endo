@@ -23,12 +23,14 @@
 #include <isoline/api/CallError.hpp>
 #include <isoline/api/Engine.hpp>
 #include <isoline/api/Extern.hpp>
+#include <isoline/api/Imports.hpp>
 #include <isoline/api/Module.hpp>
 #include <isoline/api/Store.hpp>
 #include <isoline/api/TypedCall.hpp>
 #include <runtime/EngineConfig.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/NativeFunctions.hpp>
+#include <runtime/ProgramMemory.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <runtime/Session.hpp>
 #include <runtime/SessionHost.hpp>
@@ -326,7 +328,9 @@ struct Session::State
     std::optional<api::TypedCall<void()>> recover; ///< Its `recover`; the same.
     std::optional<api::Function> enterKept;        ///< Its `enter_kept`; the same.
     std::optional<api::Function> takeLastWords;    ///< Its `take_last_words`; the same.
-    std::optional<api::Function> enterCopied;      ///< Its `enter_copied`; the same.
+    std::map<RuntimePart, api::Instance> parts;    ///< Those that some module has needed.
+    std::shared_ptr<ProgramMemory> memory;         ///< For all threads of the program. Never null.
+    std::optional<api::Function> enterCopied;      ///< Its `enter_copied`.
     api::DebugCode debugCode {};                   ///< Whether a debugger can stop its programs.
 
     std::map<std::string, api::Instance, std::less<>> named; ///< What modules can import from, by name.
@@ -412,6 +416,10 @@ struct Session::State
     /// @return Nothing, or what the runtime module lacks.
     [[nodiscard]] std::expected<void, std::string> connectRuntime();
 
+    /// Makes an instance of a part of the runtime, if there is none yet.
+    /// @return The instance; null if there cannot be one.
+    [[nodiscard]] api::Instance const* connect(RuntimePart part);
+
     /// Turns the results of `enter` into an ending.
     [[nodiscard]] std::expected<Ending, std::string> endingOf(
         std::tuple<int32_t, int32_t, int32_t> const& results);
@@ -470,6 +478,8 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .recover = std::nullopt,
         .enterKept = std::nullopt,
         .takeLastWords = std::nullopt,
+        .parts = {},
+        .memory = std::make_shared<ProgramMemory>(),
         .enterCopied = std::nullopt,
         .debugCode = debugCodeFor(options),
     });
@@ -569,7 +579,6 @@ std::expected<void, std::string> Session::State::connectRuntime()
              std::pair { std::string_view { "call_described" }, &calls.callDescribed },
              std::pair { std::string_view { "obey" }, &calls.obey },
              std::pair { std::string_view { "phase" }, &calls.phase },
-             std::pair { std::string_view { "call_copied" }, &calls.callCopied },
          })
     {
         auto const function = runtime->function(name);
@@ -583,9 +592,6 @@ std::expected<void, std::string> Session::State::connectRuntime()
     takeLastWords = runtime->function("take_last_words");
     if (!takeLastWords)
         return lacks("take_last_words");
-    enterCopied = runtime->function("enter_copied");
-    if (!enterCopied)
-        return lacks("enter_copied");
 
     auto const define = runtime->function("define_descriptor");
     if (!define)
@@ -610,6 +616,43 @@ std::expected<void, std::string> Session::State::connectRuntime()
     return {};
 }
 
+api::Instance const* Session::State::connect(RuntimePart part)
+{
+    if (auto const known = parts.find(part); known != parts.end())
+        return &known->second;
+    auto const& module = sharedPart(part, executionEngine(kind), debugCode);
+    if (!module)
+        return nullptr;
+    auto instance = std::optional<api::Instance> {};
+    if (part == RuntimePart::Memory)
+    {
+        // A shared memory belongs to no store, so it is imported by its name.
+        auto const shared = memory->get(engine);
+        if (!shared)
+            return nullptr;
+        auto imports = api::Imports {};
+        imports.define(std::string { HostName }, "memory", *shared);
+        if (auto made = store->instantiate(*module, imports))
+            instance = *std::move(made);
+    }
+    else if (auto const imports = link(*module, 0))
+    {
+        if (auto made = store->instantiateByPosition(*module, *imports))
+            instance = *std::move(made);
+    }
+    if (!instance)
+        return nullptr;
+    if (part == RuntimePart::Threads)
+    {
+        auto const call = instance->function("call_copied");
+        enterCopied = instance->function("enter_copied");
+        if (!call || !enterCopied)
+            return nullptr;
+        hostSide->calls.callCopied = call->address();
+    }
+    return &parts.emplace(part, *std::move(instance)).first->second;
+}
+
 std::optional<api::Extern> Session::State::resolve(api::ImportDescription const& import, std::size_t number)
 {
     if (import.module == HostName)
@@ -629,6 +672,11 @@ std::optional<api::Extern> Session::State::resolve(api::ImportDescription const&
     }
     if (import.module == RuntimeName)
         return runtime ? exportOf(*runtime, import.name, import.type) : std::nullopt;
+    if (auto const part = runtimePartNamed(import.module))
+    {
+        auto const* const instance = connect(*part);
+        return instance != nullptr ? exportOf(*instance, import.name, import.type) : std::nullopt;
+    }
     auto const other = named.find(import.module);
     return other != named.end() ? exportOf(other->second, import.name, import.type) : std::nullopt;
 }
@@ -1097,8 +1145,9 @@ class SessionWorker final: public ThreadWorker
   public:
     /// @param host Where to write.
     /// @param locks Those of the session that the calls come from.
-    SessionWorker(SessionHost& host, std::shared_ptr<Locks> locks):
-        _host { host }, _locks { std::move(locks) }
+    /// @param memory That of the same session.
+    SessionWorker(SessionHost& host, std::shared_ptr<Locks> locks, std::shared_ptr<ProgramMemory> memory):
+        _host { host }, _locks { std::move(locks) }, _memory { std::move(memory) }
     {
     }
 
@@ -1113,6 +1162,7 @@ class SessionWorker final: public ThreadWorker
         _session.emplace(*std::move(session));
         // Nothing has made a lock yet: modules cannot.
         _session->session._state->hostSide->locks = _locks;
+        _session->session._state->memory = _memory;
         return true;
     }
 
@@ -1127,20 +1177,21 @@ class SessionWorker final: public ThreadWorker
   private:
     ThreadHost _host;
     std::shared_ptr<Locks> _locks;
+    std::shared_ptr<ProgramMemory> _memory;
     std::optional<ThreadSession> _session;
 };
 
 void Session::provideThreads(std::function<std::expected<ThreadSession, std::string>(Host&)> make)
 {
-    _state->hostSide->threads.provideWorkers(
-        [makeSession = std::move(make),
-         &outside = _state->hostSide->host,
-         locks = _state->hostSide->locks]() -> std::unique_ptr<ThreadWorker> {
-            auto worker = std::make_unique<SessionWorker>(outside, locks);
-            if (!worker->start(makeSession))
-                return nullptr;
-            return worker;
-        });
+    _state->hostSide->threads.provideWorkers([makeSession = std::move(make),
+                                              &outside = _state->hostSide->host,
+                                              locks = _state->hostSide->locks,
+                                              memory = _state->memory]() -> std::unique_ptr<ThreadWorker> {
+        auto worker = std::make_unique<SessionWorker>(outside, locks, memory);
+        if (!worker->start(makeSession))
+            return nullptr;
+        return worker;
+    });
 }
 
 Session::Session(std::unique_ptr<State> state) noexcept: _state { std::move(state) }

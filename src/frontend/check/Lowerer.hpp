@@ -1064,7 +1064,9 @@ class Lowerer
     std::unordered_map<ExprId, LentArgument>
         _lent;                                 ///< The lent arguments of calls that are not finished yet.
     std::unordered_map<ExprId, Flag> _pending; ///< Values that are handed over once all others are computed.
-    std::optional<syntax::NodeId> _partAtHand; ///< The part that lowerPart() is at.
+    /// Values without a name that a call only looks at, see OwnerEnds::unnamed.
+    std::set<ExprId> _unnamed;
+    std::optional<syntax::NodeId> _partAtHand;       ///< The part that lowerPart() is at.
     std::unordered_map<syntax::NodeId, Flag> _flags; ///< By the pattern of the name.
     uint32_t _topFlagCount =
         0; ///< How many flags are at the top level. They stand behind all other values there.

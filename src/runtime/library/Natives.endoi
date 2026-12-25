@@ -90,7 +90,7 @@ type FileHandle closed by File.close
 
 /// Values in a row, which can be changed in place. `Buffer.append` and access by index take the same time however many
 /// there are, where a `list` has to be walked through. Each buffer has one owner, so nobody else sees a change.
-own type Buffer<'a>
+own type Buffer<'a> closed by Buffer.free
 
 /// A port of this computer that takes HTTP requests.
 own type Server closed by Server.close
@@ -481,10 +481,13 @@ val charRange : str -> str -> list<str>
 val File.open : str -> str -> result<FileHandle, str> uses fs.read, fs.write gives new
 
 /// A buffer with the same value `count` times; an empty one if `count` is below 1.
-val Buffer.make : i64 -> 'a -> Buffer<'a> keeps
+val Buffer.make : i64 -> 'a -> Buffer<'a> gives new keeps
+
+/// Ends a buffer before the end of its name. Nobody has to call it.
+val Buffer.free : own Buffer<'a> -> unit
 
 /// A buffer with the elements of a list.
-val Buffer.ofList : list<'a> -> Buffer<'a> keeps
+val Buffer.ofList : list<'a> -> Buffer<'a> gives new keeps
 
 /// The elements of a buffer as a list, which does not change with it.
 val Buffer.toList : Buffer<'a> -> list<'a>
