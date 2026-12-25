@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A value that was handed over is closed although a call fails, whether its own has started or not
+# expect: true
+# expect:
+# expect-exit: 1
+# mode: check
+
+uses console, diverge, shared 0, threads
+
+let made = Lock.make 0
+let closed = Lock.make 0
+
+own type Job closed by Job.finish = { n: i64 }
+
+module Job =
+    let finish (job: own Job): unit =
+        Lock.change closed (fun (n: mut i64) -> n <- n + (if job.n > 0 then 1 else 0))
+
+let next (): option<Job> =
+    let n =
+        Lock.change made (fun (last: mut i64) ->
+            last <- last + 1
+            last)
+    Some { n = n }
+
+try
+    Thread.serve 8 next (fun (job: own Job) -> if job.n >= 100 then println (1 / (job.n - job.n)))
+finally
+    println (Lock.read made (fun n -> n) == Lock.read closed (fun n -> n))

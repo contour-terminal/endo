@@ -16,6 +16,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -116,6 +117,13 @@ namespace
         std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> findCommand;
         std::function<codegen::TableDescription const*(int32_t module, int32_t table)> findTable;
         std::optional<commands::Services> commands;
+        MadeFunction madeFunction; ///< See HostServices.
+        HeldLocks heldLocks;       ///< See HostServices.
+        /// Those of the first session if this one is for another thread. Changed only before anything runs.
+        std::shared_ptr<Locks> locks = std::make_shared<Locks>();
+        std::function<std::optional<ThreadPlace>(int32_t module, int32_t place)> findThreadPlace;
+        /// As many as there are processors, with the thread of the session.
+        Threads threads { std::max(std::thread::hardware_concurrency(), 1U) - 1 };
     };
 
     /// What a session keeps of a module, for failure messages and to run commands. There is one for each
@@ -184,6 +192,12 @@ namespace
                 counting.push_back(typedtree::BindingId { number });
         }
         return counting;
+    }
+
+    /// What a module exports a function for threads as.
+    std::string threadPlaceName(int32_t place)
+    {
+        return std::format("thread#{}", place);
     }
 
     /// The mark @p mark of the module @p module among @p records; null if there is none.
@@ -312,10 +326,13 @@ struct Session::State
     std::optional<api::TypedCall<void()>> recover; ///< Its `recover`; the same.
     std::optional<api::Function> enterKept;        ///< Its `enter_kept`; the same.
     std::optional<api::Function> takeLastWords;    ///< Its `take_last_words`; the same.
+    std::optional<api::Function> enterCopied;      ///< Its `enter_copied`; the same.
     api::DebugCode debugCode {};                   ///< Whether a debugger can stop its programs.
 
-    std::map<std::string, api::Instance, std::less<>> named;      ///< What modules can import from, by name.
-    std::vector<ModuleRecord> records;                            ///< By module number.
+    std::map<std::string, api::Instance, std::less<>> named; ///< What modules can import from, by name.
+    std::vector<ModuleRecord> records;                       ///< By module number.
+    /// The modules with functions that go to threads, by module number.
+    std::map<int32_t, api::Instance> withThreads;
     std::optional<std::vector<typedtree::BindingId>> definitions; ///< See Session::definitions().
     std::string runningFile; ///< The file of the module that was run last; empty for a typed line.
     std::string message; ///< Of the `Error` that left the statements of the last prompt command, if one did.
@@ -367,6 +384,21 @@ struct Session::State
         std::chrono::milliseconds limit,
         std::string const& arguments,
         std::function<void(ValueReader const&, api::Value const&)> const& read);
+
+    /// Keeps a module if it has functions that go to threads.
+    /// @param number Its number.
+    void noteThreads(api::Instance const& instance, std::size_t number)
+    {
+        if (instance.function(threadPlaceName(0)))
+            withThreads.emplace(static_cast<int32_t>(number), instance);
+    }
+
+    /// See HostServices::findThreadPlace.
+    [[nodiscard]] std::optional<ThreadPlace> findThreadPlace(int32_t module, int32_t place) const;
+
+    /// See Session::callCopied().
+    [[nodiscard]] ThreadEnding callCopied(std::shared_ptr<ThreadFunction const> const& function,
+                                          std::string const& argument);
 
     /// Prepares for a program: nothing of the one before counts any more.
     /// @param limit How long it may run, if there is a limit.
@@ -438,6 +470,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .recover = std::nullopt,
         .enterKept = std::nullopt,
         .takeLastWords = std::nullopt,
+        .enterCopied = std::nullopt,
         .debugCode = debugCodeFor(options),
     });
 
@@ -459,6 +492,9 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
     state->hostSide->findTable = [known = &state->records](int32_t number, int32_t table) {
         return findIn(*known, &ModuleRecord::tables, number, table);
     };
+    state->hostSide->findThreadPlace = [known = state.get()](int32_t number, int32_t place) {
+        return known->findThreadPlace(number, place);
+    };
     auto const services = HostServices {
         .store = *state->store,
         .host = state->hostSide->host,
@@ -476,6 +512,11 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .shellFunctions = state->hostSide->shellFunctions,
         .findTable = state->hostSide->findTable,
         .findCommand = state->hostSide->findCommand,
+        .threads = state->hostSide->threads,
+        .locks = state->hostSide->locks,
+        .heldLocks = state->hostSide->heldLocks,
+        .madeFunction = state->hostSide->madeFunction,
+        .findThreadPlace = state->hostSide->findThreadPlace,
         .commands = state->hostSide->commands,
     };
     auto functions = endo::runtime::hostFunctions();
@@ -528,6 +569,7 @@ std::expected<void, std::string> Session::State::connectRuntime()
              std::pair { std::string_view { "call_described" }, &calls.callDescribed },
              std::pair { std::string_view { "obey" }, &calls.obey },
              std::pair { std::string_view { "phase" }, &calls.phase },
+             std::pair { std::string_view { "call_copied" }, &calls.callCopied },
          })
     {
         auto const function = runtime->function(name);
@@ -541,6 +583,9 @@ std::expected<void, std::string> Session::State::connectRuntime()
     takeLastWords = runtime->function("take_last_words");
     if (!takeLastWords)
         return lacks("take_last_words");
+    enterCopied = runtime->function("enter_copied");
+    if (!enterCopied)
+        return lacks("enter_copied");
 
     auto const define = runtime->function("define_descriptor");
     if (!define)
@@ -661,6 +706,7 @@ std::expected<Ending, std::string> Session::State::run(codegen::CompiledModule m
             return Abandoned { .reason = describeTrap(api::Trap { api::TrapCode::AllocationLimitExceeded }) };
         return std::unexpected { describeRefusal(*loaded, instance.error()) };
     }
+    noteThreads(*instance, number);
     auto ending = enterProgram(instance->function(MainName).value(),
                                module.name.empty() ? Messages::Printed : Messages::Kept);
     if (module.session)
@@ -896,6 +942,8 @@ std::expected<void, std::string> Session::State::resetRuntime()
 std::expected<Ending, std::string> Session::State::recoverFrom(api::CallError const& error,
                                                                natives::Files::Handle firstFile)
 {
+    // Nobody else gives them back, and those who wait for one have to learn it.
+    hostSide->locks->breakFrom(hostSide->heldLocks);
     // No cleanup has run, so nobody else closes them.
     if (hostSide->library)
         hostSide->library->files.closeFrom(firstFile);
@@ -920,6 +968,179 @@ std::expected<Ending, std::string> Session::State::recoverFrom(api::CallError co
                           },
                       },
                       error.detail);
+}
+
+std::optional<ThreadPlace> Session::State::findThreadPlace(int32_t module, int32_t place) const
+{
+    auto const found = withThreads.find(module);
+    if (found == withThreads.end())
+        return std::nullopt;
+    auto const name = threadPlaceName(place);
+    auto const make = found->second.function(name);
+    auto const kinds = found->second.global(name + "#kinds");
+    if (!make || !kinds)
+        return std::nullopt;
+    auto const value = store->globalValue(*kinds);
+    if (!value)
+        return std::nullopt;
+    return ThreadPlace { .make = *make, .kinds = *value };
+}
+
+ThreadEnding Session::State::callCopied(std::shared_ptr<ThreadFunction const> const& function,
+                                        std::string const& argument)
+{
+    auto const wrong = [](std::string complaint) {
+        return ThreadEnding { .kind = EndingKind::Foreign, .complaint = std::move(complaint) };
+    };
+    auto const failed = [&](api::CallError const& error) {
+        auto const firstFile = nextFile();
+        auto const* const trap = std::get_if<api::Trap>(&error.detail);
+        auto const ending = recoverFrom(error, firstFile);
+        if (trap != nullptr)
+            return ThreadEnding { .kind = EndingKind::Foreign, .trap = trap->code };
+        return wrong(ending ? "a thread ended in an unknown way" : ending.error());
+    };
+    auto const running = Setting { isRunning };
+    if (auto const ready = prepare(); !ready)
+        return wrong(ready.error());
+    auto const scope = api::RootScope { *store };
+    try
+    {
+        auto const place = findThreadPlace(function->module, function->place);
+        if (!place)
+            return wrong("a thread does not have the function that it is to run");
+        auto& made = hostSide->madeFunction;
+        if (made.function != function)
+        {
+            auto value = std::array { api::Value { api::Ref {} } };
+            auto const called = store->call(
+                place->make, std::array { api::Value { makeBytes(*store, function->held) } }, value);
+            if (!called && std::holds_alternative<api::UncaughtException>(called.error().detail))
+            {
+                std::ignore = resetRuntime();
+                return ThreadEnding { .kind = EndingKind::Cancelled };
+            }
+            if (!called)
+                return failed(called.error());
+            auto kept = store->own(std::get<api::Ref>(value[0]));
+            if (!kept)
+                throw std::bad_alloc {};
+            made = { .function = function, .value = *std::move(kept) };
+        }
+        auto results = std::array {
+            api::Value { api::I32 {} },
+            api::Value { api::I32 {} },
+            api::Value { api::I32 {} },
+            api::Value { api::Ref {} },
+        };
+        auto const callee = made.value->ref();
+        if (auto const called = store->call(*enterCopied,
+                                            std::array { api::Value { callee },
+                                                         api::Value { makeBytes(*store, argument) },
+                                                         place->kinds },
+                                            results);
+            !called)
+            return failed(called.error());
+        auto const number = [&](std::size_t index) {
+            return static_cast<int32_t>(std::get<api::I32>(results.at(index)).bits);
+        };
+        auto ending = ThreadEnding { .kind = static_cast<EndingKind>(number(0)),
+                                     .first = number(1),
+                                     .second = number(2) };
+        if (ending.kind == EndingKind::Returned)
+            ending.result = readText(*store, std::get<api::Ref>(results[3])).value_or(std::string {});
+        return ending;
+    }
+    catch (std::bad_alloc const&)
+    {
+        return ThreadEnding { .kind = EndingKind::Foreign, .trap = api::TrapCode::AllocationLimitExceeded };
+    }
+}
+
+ThreadEnding Session::callCopied(std::shared_ptr<ThreadFunction const> const& function,
+                                 std::string const& argument)
+{
+    return _state->callCopied(function, argument);
+}
+
+/// The surroundings of a session on another thread: what it prints goes to those of the first one, and Ctrl-C
+/// is what stops the call.
+class ThreadHost final: public Host
+{
+  public:
+    explicit ThreadHost(SessionHost& host): _host { host } {}
+
+    /// To be called before each call.
+    /// @param isStopped See ThreadWorker::call(). Outlives the call.
+    void begin(std::atomic<bool> const& isStopped) noexcept { _isStopped = &isStopped; }
+
+    [[nodiscard]] platform::WriteResult write(Stream stream, std::string_view text) noexcept override
+    {
+        return _host.write(stream, text);
+    }
+
+    [[nodiscard]] platform::WriteResult flush() noexcept override { return _host.flush(); }
+
+    [[nodiscard]] CtrlC takeInterrupt() noexcept override
+    {
+        return _isStopped != nullptr && *_isStopped ? CtrlC::NotNeeded : CtrlC::NotPressed;
+    }
+
+  private:
+    SessionHost& _host;
+    std::atomic<bool> const* _isStopped = nullptr;
+};
+
+/// Runs calls with a session of its own.
+class SessionWorker final: public ThreadWorker
+{
+  public:
+    /// @param host Where to write.
+    /// @param locks Those of the session that the calls come from.
+    SessionWorker(SessionHost& host, std::shared_ptr<Locks> locks):
+        _host { host }, _locks { std::move(locks) }
+    {
+    }
+
+    /// Has to be called once before call().
+    /// @param make See Session::provideThreads().
+    /// @return Whether there is a session now.
+    [[nodiscard]] bool start(std::function<std::expected<ThreadSession, std::string>(Host&)> const& make)
+    {
+        auto session = make(_host);
+        if (!session)
+            return false;
+        _session.emplace(*std::move(session));
+        // Nothing has made a lock yet: modules cannot.
+        _session->session._state->hostSide->locks = _locks;
+        return true;
+    }
+
+    [[nodiscard]] ThreadEnding call(std::shared_ptr<ThreadFunction const> const& function,
+                                    std::string const& argument,
+                                    std::atomic<bool> const& isStopped) override
+    {
+        _host.begin(isStopped);
+        return _session->session.callCopied(function, argument);
+    }
+
+  private:
+    ThreadHost _host;
+    std::shared_ptr<Locks> _locks;
+    std::optional<ThreadSession> _session;
+};
+
+void Session::provideThreads(std::function<std::expected<ThreadSession, std::string>(Host&)> make)
+{
+    _state->hostSide->threads.provideWorkers(
+        [makeSession = std::move(make),
+         &outside = _state->hostSide->host,
+         locks = _state->hostSide->locks]() -> std::unique_ptr<ThreadWorker> {
+            auto worker = std::make_unique<SessionWorker>(outside, locks);
+            if (!worker->start(makeSession))
+                return nullptr;
+            return worker;
+        });
 }
 
 Session::Session(std::unique_ptr<State> state) noexcept: _state { std::move(state) }
@@ -1083,11 +1304,13 @@ std::expected<api::Instance, std::string> Session::instantiateBeside(SharedModul
                               .marks = compiled.marks,
                               .commands = compiled.commands,
                               .tables = compiled.tables });
-    return state.store->instantiateByPosition(*loaded, *imports)
-        .transform_error([&](api::InstantiateError const& error) {
-            return std::holds_alternative<api::CallError>(error) ? std::string { "out of memory" }
-                                                                 : describeRefusal(*loaded, error);
-        });
+    auto instance = state.store->instantiateByPosition(*loaded, *imports);
+    if (!instance)
+        return std::unexpected { std::holds_alternative<api::CallError>(instance.error())
+                                     ? std::string { "out of memory" }
+                                     : describeRefusal(*loaded, instance.error()) };
+    state.noteThreads(*instance, number);
+    return *std::move(instance);
 }
 
 std::string Session::reasonOf(api::CallError const& error) const

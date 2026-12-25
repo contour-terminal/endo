@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A value can be deeper than any stack
+# expect: 200000
+# expect: 20000100000
+# expect:
+# mode: check
+
+uses console, threads
+
+type Tree =
+    | Leaf
+    | Node of Tree * i64 * Tree
+
+let deep (n: i64): Tree = [1..n] |> fold Leaf (fun tree i -> Node (tree, i, Leaf))
+
+let rec depthOf (tree: Tree) (n: i64): i64 =
+    match tree with
+    | Leaf -> n
+    | Node (left, _, _) -> depthOf left (n + 1)
+
+[200000] |> Thread.map deep |> each (fun tree -> println (depthOf tree 0))
+[[1..200000]] |> Thread.map sum |> each println

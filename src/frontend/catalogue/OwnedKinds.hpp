@@ -2,18 +2,27 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <frontend/check/Target.hpp>
 #include <typedtree/Types.hpp>
 
 namespace endo::frontend
 {
+
+/// Which rules say who finishes a value.
+enum class FinishingRules : uint8_t
+{
+    Ownership, ///< Those of `own type`: always its owner.
+    Resources, ///< Those of an open file, which others can keep: see findOwnership().
+};
 
 /// A kind of value that has an owner, who has to finish it.
 struct OwnedKind
@@ -22,6 +31,7 @@ struct OwnedKind
     Target function;             ///< The same function.
     std::string_view verb;       ///< For messages: "close".
     std::string_view participle; ///< "closed".
+    FinishingRules rules {};     ///< Which rules it follows.
 };
 
 /// Knows the kinds: each type of the catalogue that is `closed by` a function, and in a file also those that
@@ -54,6 +64,26 @@ class OwnedKinds
     void add(std::string const& module, std::string const& name, OwnedKind kind)
     {
         _kinds[module].insert_or_assign(name, std::move(kind));
+    }
+
+    /// @return All kinds. They stay where they are when this object is moved.
+    [[nodiscard]] std::vector<std::reference_wrapper<OwnedKind const>> all() const
+    {
+        auto kinds = std::vector<std::reference_wrapper<OwnedKind const>> {};
+        for (auto const& ofModule: _kinds | std::views::values)
+            for (auto const& kind: ofModule | std::views::values)
+                kinds.emplace_back(kind);
+        return kinds;
+    }
+
+    /// @return Those that follow the rules for resources.
+    [[nodiscard]] OwnedKinds resources() const
+    {
+        auto kinds = _kinds;
+        for (auto& ofModule: kinds | std::views::values)
+            std::erase_if(ofModule,
+                          [](auto const& each) { return each.second.rules != FinishingRules::Resources; });
+        return OwnedKinds { std::move(kinds) };
     }
 
     /// @return Whether a function finishes the values of a kind.

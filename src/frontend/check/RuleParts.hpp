@@ -67,6 +67,9 @@ void checkCollectedTypes(RuleInput const& input, Reports& reports);
 /// Reports each value parameter of a type, such as the `'n` of `Below<'n>`, that nothing around it gives.
 void checkValueParameters(RuleInput const& input, Reports& reports);
 
+/// Reports what a function on another thread cannot get, use or give: all of that is copied.
+void checkThreads(RuleInput const& input, Reports& reports);
+
 /// Refuses the words for owners and lending, which nothing checks yet.
 void checkLending(RuleInput const& input, Reports& reports);
 /// The function that gives, in an `ensures`, what a value was when the function was called.

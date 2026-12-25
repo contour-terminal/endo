@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# A small web server that answers on several threads. Start it, perhaps with another port, and open http://127.0.0.1:8080/world:
+#
+#     endo examples/web_server.endo 8080
+
+uses console, diverge, net, shared 0, threads
+
+let zero: bigint = 0
+let served = Lock.make zero
+
+let page (path: str): str =
+    let number =
+        Lock.change served (fun (count: mut bigint) ->
+            count <- count + 1
+            count)
+    $"Hello {path}, you are number {number}\n"
+
+let answer (client: own Connection): unit =
+    match Connection.path client with
+    | Ok path -> ignore (Connection.answer client (page path))
+    | Error reason -> println $"no request: {reason}"
+
+let serve (port: i64): result<unit, str> =
+    let server = (Server.listen port)?
+    println $"http://127.0.0.1:{Server.port server}/"
+    Thread.serve 8 (fun () -> Server.next server) answer
+    Ok ()
+
+let start (): result<unit, str> =
+    let port = (parseI64 (args |> head |> Option.defaultValue "8080"))?
+    serve port
+
+match start () with
+| Ok () -> ()
+| Error reason -> println reason

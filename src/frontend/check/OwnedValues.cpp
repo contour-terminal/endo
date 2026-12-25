@@ -42,7 +42,7 @@ bool isCode(typedtree::Type const& type)
 OwnedValues::OwnedValues(RuleInput const& input):
     _catalogue { input.catalogue },
     _file { input.file },
-    _kinds { input.catalogue.ownedKinds() },
+    _kinds { input.catalogue.resourceKinds() },
     _held { input.file, input.imported, oneOf(_kinds, false), HeldTypes::Content::AlsoLater },
     _code { input.file, input.imported, &isCode, HeldTypes::Content::AlsoLater },
     _codeOrOpen { input.file, input.imported, &isCodeOrOpen, HeldTypes::Content::AlsoLater },

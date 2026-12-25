@@ -6,9 +6,11 @@
 #   val name : type gives new                  a function whose result holds new values that must be closed
 #   val name : type keeps                      a function that still has its arguments when it has returned
 #   val name : type keeps nothing              one that takes code, but only runs it
+#   val name : type keeps nothing crosses      one that runs it on other threads, too
 #   val private name : type                    one that only the lowering calls. Programs cannot name it.
 #   type Name closed by function               a type without visible parts, whose values must be closed
 #   own type Name<'a>                          a type without visible parts, each of whose values has one owner
+#   shared type Name<'a>                       a type without visible parts, whose values several threads can use
 #   type Name = …                              any type declaration of the language
 #
 # Limits of a type variable: `comparable`, `ordered` and `functionFree` as for functions written in Endo;
@@ -89,6 +91,16 @@ type FileHandle closed by File.close
 /// Values in a row, which can be changed in place. `Buffer.append` and access by index take the same time however many
 /// there are, where a `list` has to be walked through. Each buffer has one owner, so nobody else sees a change.
 own type Buffer<'a>
+
+/// A port of this computer that takes HTTP requests.
+own type Server closed by Server.close
+
+/// A client that waits for its answer. It can be handed over to another thread.
+own type Connection closed by Connection.close
+
+/// A value that several threads can change, one after the other. Each lock has a level: whoever holds one can only take
+/// another with a higher level, so that threads never wait for each other in a circle.
+shared type Lock<'a>
 
 # The types of the properties of the shell, see src/frontend/catalogue/ShellProperties.hpp. The cases hold
 # nothing, and a program always writes them with the type in front: `Prompt.Layout.TwoLine`. The shell gets the
@@ -233,6 +245,28 @@ val fetch : str -> result<str, str> uses net, fs.write, random
 /// time. Returns 0 after an interruption, or 1 at once if the port is outside of 1 to 65535 or cannot be
 /// opened.
 val httpServe : i64 -> (str -> str) -> i64 uses net, console, diverge keeps nothing
+
+/// Opens a port of this computer, at 127.0.0.1, for HTTP requests. With 0, it is one that is free.
+val Server.listen : i64 -> result<Server, str> uses net gives new
+
+/// The port that a server has.
+val Server.port : Server -> i64
+
+/// Waits for the next client. It does not wait for the request, so a slow client keeps nobody else waiting if the
+/// connection goes to another thread, as with `Thread.serve`. It always gives one.
+val Server.next : Server -> option<Connection> uses net, diverge gives new
+
+/// Closes a port. That happens by itself at the end of a server.
+val Server.close : own Server -> unit uses net
+
+/// The path that a client asks for. Waits up to 10 seconds for the request.
+val Connection.path : Connection -> result<str, str> uses net
+
+/// Sends a client the body of its answer. There can be only one.
+val Connection.answer : own Connection -> str -> result<unit, str> uses net
+
+/// Closes a connection. That happens by itself at its end.
+val Connection.close : own Connection -> unit uses net
 
 # --- Text ---
 
@@ -590,6 +624,38 @@ val DateTime.now : unit -> DateTime uses clock
 
 /// The time so many seconds after the start of 1970.
 val DateTime.fromEpoch : i64 -> DateTime
+
+# --- Threads ---
+
+/// Runs two functions at the same time and gives both results. What they use and give is copied. If all processors are
+/// busy, one runs after the other.
+val Thread.both : (unit -> 'a) -> (unit -> 'b) -> ('a, 'b) uses threads keeps nothing crosses
+
+/// Calls a function for each element, several at the same time: function, list. The results are in the order of the list.
+/// What the function gets, uses and gives is copied.
+val Thread.map : ('a -> 'b) -> list<'a> -> list<'b> uses threads keeps nothing crosses
+
+/// Calls a function for each element, several at the same time and in no certain order: function, list. It returns when
+/// all calls have.
+val Thread.each : ('a -> unit) -> list<'a> -> unit uses threads keeps nothing crosses
+
+/// Handles values on several threads as they come: how many at once, where they come from, function. The second one is
+/// called here, again and again until it gives `None`. Each value is handed over to a call of the last one. It returns
+/// when all calls have.
+val Thread.serve : i64 -> (unit -> option<'a>) -> (own 'a -> unit) -> unit uses threads, diverge keeps nothing crosses
+
+/// A lock with the level 0 and what it guards.
+val Lock.make : 'a -> Lock<'a> uses shared
+
+/// A lock with a level and what it guards: level, value. A level that is no number from 0 to 4294967294 ends the program.
+val Lock.at : i64 -> 'a -> Lock<'a> uses shared
+
+/// Gives a function what a lock guards: lock, function. Nobody changes it meanwhile.
+val Lock.read : Lock<'a> -> ('a -> 'b) -> 'b uses shared keeps nothing
+
+/// Lets a function change what a lock guards: lock, function. All others wait until it returns. If it is stopped in the
+/// middle, the lock is broken: whoever takes it afterwards is stopped as well.
+val Lock.change : Lock<'a> -> (mut 'a -> 'b) -> 'b uses shared keeps nothing
 
 # --- Completion ---
 

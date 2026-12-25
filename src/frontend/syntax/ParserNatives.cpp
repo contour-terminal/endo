@@ -27,6 +27,8 @@ namespace
     constexpr auto KeepsWord = std::string_view { "keeps" };
     constexpr auto NewWord = std::string_view { "new" };
     constexpr auto NothingWord = std::string_view { "nothing" };
+    constexpr auto SharedWord = std::string_view { "shared" };
+    constexpr auto CrossesWord = std::string_view { "crosses" };
     constexpr auto ClosedWord = std::string_view { "closed" };
     constexpr auto ByWord = std::string_view { "by" };
 } // namespace
@@ -89,6 +91,11 @@ void Parser::parseNativeItem(NativesFile& file)
             file.hiddenTypes.push_back(parseHiddenType());
         }
     }
+    else if (peek().text == SharedWord && isFollowedBy(Follower::TypeWord))
+    {
+        file.hiddenTypes.push_back(parseHiddenType());
+        file.hiddenTypes.back().isOwned = false;
+    }
     else if (peek().word != Word::Type)
     {
         failExpected("'val' or 'type'");
@@ -143,6 +150,9 @@ NativeValue Parser::parseNativeValue()
             keeps = NativeKeeps::Nothing;
         }
     }
+    auto const crosses = peek().text == CrossesWord && !isBoundary(peek());
+    if (crosses)
+        take();
     return { .range = spanFrom(opening.range),
              .name = std::move(name),
              .parameters = std::move(parameters),
@@ -150,6 +160,7 @@ NativeValue Parser::parseNativeValue()
              .marks = std::move(marks),
              .givesNew = givesNew,
              .keeps = keeps,
+             .runsOn = crosses ? RunsOn::OtherThreads : RunsOn::ThisThread,
              .visibility = isPrivate ? Visibility::Private : Visibility::Plain };
 }
 
@@ -159,24 +170,36 @@ ClosedType Parser::parseClosedType()
     auto const start = peek().range;
     take();
     auto name = parseIdentifier("the name of the type");
+    auto closedBy = parseClosedBy();
+    return { .range = spanFrom(start), .name = std::move(name), .closedBy = std::move(closedBy) };
+}
+
+/// `closed by function`
+Identifier Parser::parseClosedBy()
+{
     take(); // the `closed`
     if (peek().text != ByWord)
         failExpected("'by' and the function that closes it");
     take();
-    auto closedBy = parseMemberName("the function that closes it");
-    return { .range = spanFrom(start), .name = std::move(name), .closedBy = std::move(closedBy) };
+    return parseMemberName("the function that closes it");
 }
 
-/// `own type Name<'a>`
+/// `own type Name<'a>` or `shared type Name<'a>`, also with `closed by function`
 HiddenType Parser::parseHiddenType()
 {
     auto const start = peek().range;
-    take(); // the `own`
+    take(); // the `own` or `shared`
     take(); // the `type`
     auto name = parseIdentifier("the name of the type");
     auto parameters =
         at(Token::Less) && !isBoundary(peek()) ? parseTypeParameters() : std::vector<TypeParameter> {};
-    return { .range = spanFrom(start), .name = std::move(name), .parameters = std::move(parameters) };
+    auto closedBy = std::optional<Identifier> {};
+    if (peek().text == ClosedWord && !isBoundary(peek()))
+        closedBy = parseClosedBy();
+    return { .range = spanFrom(start),
+             .name = std::move(name),
+             .parameters = std::move(parameters),
+             .closedBy = std::move(closedBy) };
 }
 
 /// `type Module.Name = …`; in other files a type has no module in its name.

@@ -34,6 +34,7 @@ add_library(endo-platform STATIC
     SystemInformation.hpp
     InstallPaths.hpp
     InstallPaths.cpp
+    LargeThread.cpp
     windows/CommandLine.hpp
     windows/CommandLine.cpp
     testing/MockProcessManager.hpp

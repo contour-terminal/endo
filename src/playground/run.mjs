@@ -109,6 +109,7 @@ export class Playground {
     #forms;
     #functions; ///< The host functions, by name.
     #write = () => {};
+    #threads; ///< What `Thread` works with: the runtime module, the modules by number, the works, and the locks.
     #poll = () => {};
     #file = ''; ///< The name of the program, for messages.
     #reason = ''; ///< Why a host function has stopped the program.
@@ -195,10 +196,12 @@ export class Playground {
         // A runtime module of its own for each run, so nothing is left of an earlier program.
         const runtime = await this.#startRuntime();
         const instances = { runtime, host: this.#functions };
+        this.#threads = { runtime, modules: [], works: [], locks: [], held: [] };
         let ending = [0, 0, 0];
         try {
             for (const [number, module] of compiled.entries()) {
                 const instance = await WebAssembly.instantiate(module, { module: { number }, ...instances });
+                this.#threads.modules.push(instance.exports);
                 ending = runtime.enter(instance.exports.main);
                 if (ending[0] !== 0) break;
                 const { name } = modules[number];
@@ -292,7 +295,57 @@ export class Playground {
             return result.size;
         };
 
+        // There is one thread, so whoever waits for a call makes it. The copies stay in one store.
+        const threads = {
+            thread_begin: (module, place, held) => {
+                const { modules, works } = this.#threads;
+                const [make, kinds] = [`thread#${place}`, `thread#${place}#kinds`].map((name) => modules[module][name]);
+                works.push({ make: () => make(held), kinds: kinds.value, calls: [] });
+                return works.length - 1;
+            },
+            thread_give: (work, values) => this.#threads.works[work].calls.push(values),
+            thread_take: (work) => {
+                const { runtime, works } = this.#threads;
+                const known = works[work];
+                known.function ??= known.make();
+                return [0, 0, 0, runtime.call_copied(known.function, known.calls.shift(), known.kinds)];
+            },
+            // Whoever takes a lock gives it back before anybody else runs. So one that is taken is taken by its holder.
+            lock_make: (content, level) => BigInt(this.#threads.locks.push({ content, level, broken: false }) - 1),
+            lock_take: (number) => {
+                const { locks, held } = this.#threads;
+                const lock = locks[number];
+                if (held.some(({ level }) => level >= lock.level)) return [2, lock.content];
+                if (lock.broken) return [1, lock.content];
+                held.push(lock);
+                return [0, lock.content];
+            },
+            lock_leave: (number) => {
+                const { locks, held } = this.#threads;
+                if (held.at(-1) === locks[number]) held.pop();
+            },
+            lock_change: (number, content) => {
+                this.#threads.locks[number].content = content;
+                this.#threads.held.pop();
+            },
+            lock_break: (number) => {
+                const { locks, held } = this.#threads;
+                if (held.at(-1) === locks[number]) held.pop().broken = true;
+            },
+            // Makes all calls that wait, so none has to wait for a free thread.
+            thread_wait: (work) => {
+                const { runtime, works } = this.#threads;
+                const known = works[work];
+                known.function ??= known.make();
+                while (known.calls.length > 0) runtime.call_copied(known.function, known.calls.shift(), known.kinds);
+                return [0, 0, 0];
+            },
+            thread_finish: (work) => { this.#threads.works[work] = null; },
+            thread_end: (work) => { this.#threads.works[work] = null; },
+        };
+
         const functions = {
+            ...threads,
             // Nobody asks the program to stop: the page ends the worker that it runs in.
             poll: () => {
                 this.#poll();

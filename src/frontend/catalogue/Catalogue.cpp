@@ -228,8 +228,13 @@ class Catalogue::Loader
         for (auto& source: sources)
             addFunctions(source);
         for (auto& source: sources)
+        {
             for (auto const& type: source.natives.closedTypes)
-                checkClosing(source, type);
+                checkClosing(source, type.name, type.closedBy, FinishingRules::Resources);
+            for (auto const& type: source.natives.hiddenTypes)
+                if (type.closedBy)
+                    checkClosing(source, type.name, *type.closedBy, FinishingRules::Ownership);
+        }
         for (auto const& [property, value]: std::views::zip(properties, shell.natives.values))
             addProperty(shell, property, value);
         sources.push_back(std::move(shell));
@@ -237,6 +242,7 @@ class Catalogue::Loader
         if (auto errors = errorsIn(sources); !errors.empty())
             return std::unexpected { std::move(errors) };
         _catalogue._ownedKinds = closedKinds();
+        _catalogue._resourceKinds = _catalogue._ownedKinds.resources();
         return std::move(_catalogue);
     }
 
@@ -261,6 +267,7 @@ class Catalogue::Loader
                 std::string { property.name },
                 CatalogueProperty { .property = property, .type = schemeFrom(embedded, type) });
         _catalogue._ownedKinds = closedKinds();
+        _catalogue._resourceKinds = _catalogue._ownedKinds.resources();
         return std::move(_catalogue);
     }
 
@@ -466,9 +473,9 @@ class Catalogue::Loader
                     type.name,
                     { .name = type.name.name,
                       .declaration = nullptr,
-                      .closedBy = {},
+                      .closedBy = type.closedBy ? type.closedBy->name : std::string {},
                       .parameters = static_cast<uint32_t>(type.parameters.size()),
-                      .isOwned = true });
+                      .isOwned = type.isOwned });
         for (auto& statement: source.natives.types)
             addTypeDecl(source, std::move(statement));
         for (auto& statement: source.statements)
@@ -576,26 +583,33 @@ class Catalogue::Loader
                     OwnedKind { .finishedBy = type.closedBy,
                                 .function = BuiltinRef { type.closedBy },
                                 .verb = "close",
-                                .participle = "closed" });
+                                .participle = "closed",
+                                .rules =
+                                    type.isOwned ? FinishingRules::Ownership : FinishingRules::Resources });
         return OwnedKinds { std::move(kinds) };
     }
 
     /// Reports a type whose closing function cannot close it.
-    void checkClosing(Source& source, syntax::ClosedType const& type) const
+    /// @param type The name of the type.
+    /// @param closedBy The name of the function.
+    /// @param rules Which rules the type follows. An owner hands its value over to the function.
+    void checkClosing(Source& source,
+                      syntax::Identifier const& type,
+                      syntax::Identifier const& closedBy,
+                      FinishingRules rules) const
     {
-        auto const expected = std::array { std::format("{} -> unit", type.name.name),
-                                           std::format("{} -> result<unit, Error>", type.name.name) };
-        auto const* const function = _catalogue.findFunction(type.closedBy.name);
+        auto const taken = rules == FinishingRules::Ownership ? std::format("own {}", type.name) : type.name;
+        auto const expected =
+            std::array { std::format("{} -> unit", taken), std::format("{} -> result<unit, Error>", taken) };
+        auto const* const function = _catalogue.findFunction(closedBy.name);
         if (function == nullptr)
-            source.diagnostics.error(type.closedBy.range,
-                                     std::format("there is no function '{}'", type.closedBy.name));
+            source.diagnostics.error(closedBy.range, std::format("there is no function '{}'", closedBy.name));
         else if (!std::ranges::contains(expected, toString(function->type)) || !function->marks.empty())
             source.diagnostics.error(
-                type.closedBy.range,
-                std::format("'{}' cannot close a '{}': it must have the type '{}' or '{}', "
-                            "and no marks",
-                            type.closedBy.name,
-                            type.name.name,
+                closedBy.range,
+                std::format("'{}' cannot close a '{}': it must have the type '{}' or '{}', and no marks",
+                            closedBy.name,
+                            type.name,
                             expected.front(),
                             expected.back()));
     }
@@ -671,7 +685,8 @@ class Catalogue::Loader
                       .isNative = true,
                       .sources = std::move(sources),
                       .marks = marksOf(source, value.marks),
-                      .visibility = value.visibility });
+                      .visibility = value.visibility,
+                      .runsOn = value.runsOn });
     }
 
     /// @return Whether no value of a type can hold an argument: it is a number, a text or the like.

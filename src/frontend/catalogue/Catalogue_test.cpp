@@ -525,7 +525,14 @@ TEST_CASE("Catalogue: a function that keeps another one has the effect state",
           "[frontend][catalogue][effects]")
 {
     // These call the function that they get, and forget it before they return.
-    constexpr auto OnlyCall = std::to_array<std::string_view>({ "httpServe", "time" });
+    constexpr auto OnlyCall = std::to_array<std::string_view>({ "httpServe",
+                                                                "time",
+                                                                "Lock.change",
+                                                                "Lock.read",
+                                                                "Thread.both",
+                                                                "Thread.each",
+                                                                "Thread.map",
+                                                                "Thread.serve" });
     auto keeping = std::vector<std::string_view> {};
     for (auto const& function: Catalogue::builtIn().functions())
     {
@@ -560,7 +567,8 @@ TEST_CASE("Catalogue: who gives a value to be closed has the effects of closing 
             givers.push_back(function.name);
         }
     }
-    CHECK(givers == std::vector<std::string_view> { "File.open" });
+    std::ranges::sort(givers);
+    CHECK(givers == std::vector<std::string_view> { "File.open", "Server.listen", "Server.next" });
 }
 
 TEST_CASE("Catalogue: the functions with a text behind them", "[frontend][catalogue]")

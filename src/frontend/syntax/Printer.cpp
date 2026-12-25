@@ -121,7 +121,7 @@ namespace
                 list("uses", uses.effects);
         }
 
-        void write(Effect const& effect) { write(effect.name); }
+        void write(Effect const& effect) { write(effect.text()); }
 
         void write(ConditionedType const& type) { list("where", type.base, type.condition); }
 

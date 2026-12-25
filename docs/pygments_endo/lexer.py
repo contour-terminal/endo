@@ -15,7 +15,7 @@ def _word(*names):
     return words(names, prefix=r"(?<![\w'])", suffix=r"(?![\w'])")
 
 
-_EFFECTS = r"(?:console|fs\.read|fs\.write|net|process|env|clock|random|state|diverge|gc|none)(?![\w.])"
+_EFFECTS = r"(?:console|fs\.read|fs\.write|net|process|env|clock|random|state|diverge|gc|threads|shared|none)(?![\w.])"
 
 #: What can stand behind a word that introduces a condition, on its line or the next.
 _OPERAND = r"(?=[ \t]+[\w(\"'$\[!-]|[ \t]*$)"
@@ -124,6 +124,8 @@ class EndoLexer(RegexLexer):
         ],
 
         "effects": [
+            # The level of a lock.
+            (r"(?<=shared)([ \t]+)([0-9]+)(?![\w.])", bygroups(Whitespace, Number.Integer)),
             (_EFFECTS, Name.Decorator),
             (r"([ \t]*)(,)([ \t]*)", bygroups(Whitespace, Punctuation, Whitespace)),
             (r"", Text, "#pop"),

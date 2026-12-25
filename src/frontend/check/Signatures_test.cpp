@@ -438,20 +438,21 @@ TEST_CASE("Signatures: effects that are not known are no 'none'", "[frontend][si
     file.typed.effects.reset();
     auto const text = signaturesOf(file);
     CHECK(text
-          == std::format("{}\n"
-                         "# Whether the code that runs at the import ends waits for a proof.\n\n"
-                         "val f : (g: unit -> i64 uses process, state, gc) -> (n: i64) -> i64 "
-                         "uses process, state, gc\n"
-                         "#   its effects are not known\n"
-                         "#   whether it ends waits for a proof\n"
-                         "val two : i64\n"
-                         "#   its effects are not known\n"
-                         "#   whether it ends waits for a proof\n"
-                         "val Two : i64\n"
-                         "#   its effects are not known\n"
-                         "#   get\n"
-                         "#   whether it ends waits for a proof\n",
-                         SignatureHeader));
+          == std::format(
+              "{}\n"
+              "# Whether the code that runs at the import ends waits for a proof.\n\n"
+              "val f : (g: unit -> i64 uses process, state, gc, threads, shared 0) -> (n: i64) -> i64 "
+              "uses process, state, gc, threads, shared 0\n"
+              "#   its effects are not known\n"
+              "#   whether it ends waits for a proof\n"
+              "val two : i64\n"
+              "#   its effects are not known\n"
+              "#   whether it ends waits for a proof\n"
+              "val Two : i64\n"
+              "#   its effects are not known\n"
+              "#   get\n"
+              "#   whether it ends waits for a proof\n",
+              SignatureHeader));
     CHECK(canBeRead(text));
 }
 

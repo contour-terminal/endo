@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: All threads share one environment, so none can change it
+# expect-error: 'Thread.both' runs this on other threads, so it cannot use state
+# mode: check
+
+uses console, env, state, threads
+
+println (Thread.both (fun () -> Env.set "A" "1") (fun () -> 2))

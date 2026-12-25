@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -110,6 +111,18 @@ struct Rejection
 /// @param program The program.
 /// @return How the last one that ran ended, or why it could not be run; see runtime::Session::run().
 [[nodiscard]] std::expected<runtime::Ending, std::string> run(runtime::Session& session, Program program);
+
+/// Makes a session without modules for another thread, see System::createThreadSession().
+using MakeThreadSession = std::function<std::expected<runtime::ThreadSession, std::string>(runtime::Host&)>;
+
+/// The same, but what the program does with `Thread` runs on several threads.
+/// @param session Where to run them.
+/// @param program The program.
+/// @param makeSession Makes a session for each thread. Any thread calls it, as long as @p session lives.
+/// @return See above.
+[[nodiscard]] std::expected<runtime::Ending, std::string> run(runtime::Session& session,
+                                                              Program program,
+                                                              MakeThreadSession makeSession);
 
 /// What a process that ran a program ends with.
 struct Exit

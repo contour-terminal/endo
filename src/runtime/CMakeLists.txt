@@ -145,6 +145,7 @@ if(ENDO_USE_ISOLINE)
         HostFunctions.cpp
         HostFunctions.hpp
         Interrupts.cpp
+        Locks.cpp
         Interrupts.hpp
         ModuleOrder.cpp
         ModuleOrder.hpp
@@ -153,6 +154,7 @@ if(ENDO_USE_ISOLINE)
         Session.cpp
         Session.hpp
         SessionHost.cpp
+        Threads.cpp
         SessionHost.hpp
         SharedModule.cpp
         SharedModule.hpp
@@ -174,6 +176,8 @@ if(ENDO_USE_ISOLINE)
         natives/Paths.hpp
         natives/Processes.cpp
         natives/Processes.hpp
+        natives/Connections.cpp
+        natives/Connections.hpp
         natives/RequestServer.cpp
         natives/RequestServer.hpp
         natives/System.hpp
@@ -241,9 +245,11 @@ if(ENDO_TESTING)
         test_main.cpp
         Bigint_test.cpp
         Interrupts_test.cpp
+        Locks_test.cpp
         Isoline_test.cpp
         RuntimeModule_test.cpp
         Session_test.cpp
+        Threads_test.cpp
         TestEngine.hpp
         natives/Calendar_test.cpp
         natives/Clock_test.cpp
@@ -254,6 +260,7 @@ if(ENDO_TESTING)
         natives/Markdown_test.cpp
         natives/Paths_test.cpp
         natives/Processes_test.cpp
+        natives/Connections_test.cpp
         natives/RequestServer_test.cpp
         natives/Text_test.cpp
     )

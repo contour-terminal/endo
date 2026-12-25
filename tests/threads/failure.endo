@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A failed check on a thread ends the program, and the others clean up
+# expect: cleaned
+# expect:
+# expect-exit: 1
+# mode: check
+
+uses console, clock, threads
+
+let work (n: i64): i64 =
+    if n == 1 then
+        try
+            sleep 60s
+        finally
+            println "cleaned"
+    100 / (n - 2)
+
+println (Thread.map work [1; 2])

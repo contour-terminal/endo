@@ -18,6 +18,7 @@ namespace
         &checkCapturedVariables, &checkPlaces,         &checkYields,       &checkRecursiveTypes,
         &checkExportedFunctions, &checkOptionValues,   &checkAliases,      &checkReservedNames,
         &checkCollectedTypes,    &checkConstantFloats, &checkLending,      &checkValueParameters,
+        &checkThreads,
     };
 } // namespace
 
@@ -30,7 +31,7 @@ typedtree::Type const* typeOfNode(TypedFile const& file, syntax::NodeId node)
 bool mustBeClosed(TypedFile const& file, typedtree::Type const& type)
 {
     auto const* const kind = file.ownedKinds.find(type);
-    return kind != nullptr && std::holds_alternative<BuiltinRef>(kind->function);
+    return kind != nullptr && kind->rules == FinishingRules::Resources;
 }
 
 Ownership checkRules(TypedFile const& file,

@@ -335,8 +335,8 @@
       }
     },
     "effects": {
-      "begin": "(?<![\\w'.])(uses)[ \\t]+(?=(console|fs\\.read|fs\\.write|net|process|env|clock|random|state|diverge|gc|none)(?![\\w.]))",
-      "end": "(?!\\G)(?![ \\t]*,)",
+      "begin": "(?<![\\w'.])(uses)[ \\t]+(?=(console|fs\\.read|fs\\.write|net|process|env|clock|random|state|diverge|gc|threads|shared|none)(?![\\w.]))",
+      "end": "(?!\\G)(?![ \\t]*,)(?!(?<=shared)[ \\t]+[0-9])",
       "beginCaptures": {
         "1": {
           "name": "keyword.other.uses.endo"
@@ -344,7 +344,11 @@
       },
       "patterns": [
         {
-          "match": "(,)[ \\t]*(?<![\\w.])(console|fs\\.read|fs\\.write|net|process|env|clock|random|state|diverge|gc|none)(?![\\w.])",
+          "name": "constant.numeric.level.endo",
+          "match": "(?<=shared)[ \\t]+[0-9]+(?![\\w.])"
+        },
+        {
+          "match": "(,)[ \\t]*(?<![\\w.])(console|fs\\.read|fs\\.write|net|process|env|clock|random|state|diverge|gc|threads|shared|none)(?![\\w.])",
           "captures": {
             "1": {
               "name": "punctuation.separator.endo"
@@ -356,7 +360,7 @@
         },
         {
           "name": "support.constant.effect.endo",
-          "match": "(?<![\\w.])(console|fs\\.read|fs\\.write|net|process|env|clock|random|state|diverge|gc|none)(?![\\w.])"
+          "match": "(?<![\\w.])(console|fs\\.read|fs\\.write|net|process|env|clock|random|state|diverge|gc|threads|shared|none)(?![\\w.])"
         }
       ]
     },

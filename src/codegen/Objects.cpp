@@ -206,6 +206,20 @@ std::vector<ObjectForm> formsOf(ModuleContext& module, TypeId id)
                       module.tree().types()[id]);
 }
 
+ObjectForm opaqueForm(ModuleContext& module, std::string_view name)
+{
+    // As objectForms() in runtime/Descriptions.cpp has it.
+    return ObjectForm {
+        .kind = ObjectKind::Opaque,
+        .module = std::string { BuiltinModule },
+        .typeName = std::string { name },
+        .fieldNames = { std::string {} },
+        .layout = layoutOf(
+            module,
+            { Representation { .layout = Layout::Unboxed, .value = wasm::I64, .runtimeType = "box_i64" } }),
+    };
+}
+
 // ---- Objects
 
 std::expected<void, CompileError> Objects::defineDeclared()
@@ -308,6 +322,29 @@ FunctionRef Objects::unpack(ObjectLayout const& layout)
     }
     code.emit(ArrayNewFixed, _module.runtimeType("values"), static_cast<uint32_t>(layout.fields.size()));
     return _unpack.emplace(std::move(key), code.ref()).first->second;
+}
+
+FunctionRef Objects::pack(ObjectLayout const& layout)
+{
+    auto key =
+        layout.fields | std::views::transform(&Representation::runtimeType) | std::ranges::to<std::vector>();
+    if (auto const known = _pack.find(key); known != _pack.end())
+        return known->second;
+
+    // Its parameters: the descriptor, the values, and where the first one stands.
+    auto& code = _module.builder().addFunction(_module.runtimeType("pack"), "pack");
+    code.emit(LocalGet, code.parameter(0));
+    for (auto const& [index, field]: std::views::zip(std::views::iota(0), layout.fields))
+    {
+        code.emit(LocalGet, code.parameter(1));
+        code.emit(LocalGet, code.parameter(2));
+        code.constI32(index);
+        code.emit(I32Add);
+        code.emit(ArrayGet, _module.runtimeType("arguments"));
+        changeRepresentation(_module, code, GenericField, field);
+    }
+    code.emit(StructNew, layout.type);
+    return _pack.emplace(std::move(key), code.ref()).first->second;
 }
 
 // ---- Reading

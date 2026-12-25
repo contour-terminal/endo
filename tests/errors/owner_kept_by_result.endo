@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function that comes back out of a lock cannot use a value with one owner
+# expect-error: and can still be there when that has ended
+# expect-error: and can still be there when that has ended
+# mode: check
+
+uses console, shared 0
+
+own type Job = { n: i64 }
+
+let total = Lock.make 0
+
+let later (): unit -> i64 =
+    let job: Job = { n = 7 }
+    Lock.read total (fun sum -> (fun () -> sum + job.n))
+
+println (later () ())

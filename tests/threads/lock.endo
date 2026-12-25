@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: No change of a lock is lost, and it guards any data
+# expect: 5050
+# expect: { count = 3; names = ["c"; "b"; "a"] }
+# expect:
+# mode: check
+
+uses console, shared 0, threads
+
+let total = Lock.make 0
+
+let add (n: i64): unit = Lock.change total (fun (sum: mut i64) -> sum <- sum + n)
+
+[1..100] |> Thread.each add
+println (Lock.read total (fun sum -> sum))
+
+type Stock = { count: i64; names: list<str> }
+
+let stock = Lock.make { count = 0; names = [] }
+
+let put (name: str): unit =
+    Lock.change stock (fun (s: mut Stock) -> s <- { count = s.count + 1; names = name :: s.names })
+
+["a"; "b"; "c"] |> each put
+println (Lock.read stock (fun s -> s))

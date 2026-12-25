@@ -34,8 +34,8 @@ namespace
                      controlRules, loopRules,   functionRules, commandRules };
 
     /// The rules of all groups of built-ins.
-    constexpr auto BuiltinRuleGroups =
-        std::array { numberBuiltins, stringBuiltins, dataBuiltins, libraryBuiltins, promptBuiltins };
+    constexpr auto BuiltinRuleGroups = std::array { numberBuiltins,  stringBuiltins, dataBuiltins,
+                                                    libraryBuiltins, promptBuiltins, threadBuiltins };
 
     using RuleTable = std::array<LowerFunction, std::variant_size_v<typedtree::ExprKind>>;
 

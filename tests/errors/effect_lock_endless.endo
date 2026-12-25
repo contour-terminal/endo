@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Who holds a lock has to give it back
+# expect-error: 'Lock.read' runs this while it holds the lock, so it must end, but it uses diverge
+# mode: check
+
+uses console, diverge, shared 0
+
+let counter = Lock.make 0
+
+let rec collatz (n: i64): i64
+    uses diverge
+  =
+    if n <= 1 then
+        0
+    else
+        if n % 2 == 0 then 1 + collatz (n / 2)
+        else 1 + collatz (3 * n + 1)
+
+println (Lock.read counter (fun c -> collatz (c + 27)))

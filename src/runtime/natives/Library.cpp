@@ -32,7 +32,8 @@ Library::Library(Dependencies const& dependencies):
                 .directory = dependencies.directory,
                 .random = random } },
     clock { dependencies.steady, dependencies.wall, dependencies.pauser },
-    server { dependencies.server }
+    server { dependencies.server },
+    connections { dependencies.connections }
 {
 }
 

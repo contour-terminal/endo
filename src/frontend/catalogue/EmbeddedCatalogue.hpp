@@ -71,6 +71,7 @@ struct EmbeddedFunction
     EmbeddedRange stored;             ///< In EmbeddedCatalogue::stored.
     EmbeddedRange marks;              ///< In EmbeddedCatalogue::marks.
     syntax::Visibility visibility {}; ///<
+    syntax::RunsOn runsOn {};         ///<
 };
 
 /// The declarations of the types in a library file.

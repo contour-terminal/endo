@@ -21,6 +21,12 @@ namespace
         CheckText { .check = RuntimeCheck::LazyNeedsItself, .text = "a lazy value needs its own value" },
         CheckText { .check = RuntimeCheck::ValueReleased,
                     .text = "a value is used that the shell has released" },
+        CheckText { .check = RuntimeCheck::LockBroken,
+                    .text = "a lock is broken, since a change to what it guards was stopped in the middle" },
+        CheckText { .check = RuntimeCheck::LockOrder,
+                    .text = "a lock is taken while another one with the same or a higher level is held" },
+        CheckText { .check = RuntimeCheck::LockLevel,
+                    .text = "the level of a lock is a number from 0 to 4294967294" },
     };
 } // namespace
 

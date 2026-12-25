@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a function that a lock runs can use a value with one owner, since it is gone before the value ends
+# expect: 7
+# expect:
+# mode: check
+
+uses console, shared 0
+
+own type Job closed by Job.finish = { n: i64 }
+
+module Job =
+    let finish (job: own Job): unit = ignore job.n
+
+let total = Lock.make 0
+
+let add (): unit =
+    let job: Job = { n = 7 }
+    Lock.change total (fun (sum: mut i64) -> sum <- sum + job.n)
+
+add ()
+println (Lock.read total (fun n -> n))

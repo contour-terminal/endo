@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Threads are an effect that a script has to state
+# expect-error: this script uses threads, since it calls 'Thread.map' in line 9
+# mode: check
+
+uses console
+
+println ([1; 2] |> Thread.map (fun n -> n + 1))

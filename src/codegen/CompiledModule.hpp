@@ -129,6 +129,7 @@ struct CompiledModule
     std::vector<CommandDescription> commands; ///< By the number that a program runs them with.
     std::vector<TableDescription> tables;     ///< By the number that a program shows them with.
     std::optional<SessionParts> session;      ///< Nothing for all but a session with a name.
+    bool usesThreads = false;                 ///< Whether functions of it go to other threads.
     DebugTables debug = {};                   ///< The variables, for a debugger. The library has none.
 };
 

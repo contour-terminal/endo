@@ -47,4 +47,16 @@ struct FileHandle
     int64_t number = 0; ///< A Files::Handle.
 };
 
+/// A port that takes requests.
+struct Server
+{
+    int64_t number = 0; ///< See Connections::listen().
+};
+
+/// A client that waits for its answer.
+struct Connection
+{
+    int64_t number = 0; ///< See Connections::next().
+};
+
 } // namespace endo::runtime::natives

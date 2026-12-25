@@ -1,0 +1,5 @@
+# What ThreadSanitizer is not to report: TSAN_OPTIONS=suppressions=<path of this file>.
+#
+# Z3 is a prebuilt library without instrumentation. It takes two locks of its own in both orders, all on one thread.
+# Only that kind of report is left out, and only where Z3 itself takes the lock.
+deadlock:libz3.so

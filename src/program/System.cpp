@@ -28,11 +28,12 @@ platform::ProcessManager& nativeProcesses()
 #endif
 }
 
-System::System(Surroundings surroundings):
+System::System(Surroundings surroundings, std::shared_ptr<runtime::natives::Connections> connections):
     _surroundings { std::move(surroundings) },
     _processList { platform::createNativeProcessProvider() },
     _entries { runtime::natives::nativeEntryReader() },
     _control { runtime::natives::nativeProcessControl() },
+    _connections { std::move(connections) },
     _library { {
         .variables = _surroundings.variables,
         .files = _surroundings.files,
@@ -43,6 +44,7 @@ System::System(Surroundings surroundings):
         .control = _surroundings.control != nullptr ? *_surroundings.control : *_control,
         .downloader = _downloader,
         .server = _server,
+        .connections = *_connections,
         .steady = core::platform::defaultSteadyClock(),
         .wall = core::platform::defaultSystemWallClock(),
         .pauser = _pauser,
@@ -56,8 +58,9 @@ System::System(Surroundings surroundings):
                      .errors = _surroundings.standard.errors },
     } }
 {
-    for (auto& language: _surroundings.languages)
-        std::ignore = _highlighters.registerLanguage(std::move(language));
+    // They stay in the surroundings, for createThreadSession().
+    for (auto const& language: _surroundings.languages)
+        std::ignore = _highlighters.registerLanguage(language);
 }
 
 std::expected<runtime::Session, std::string> System::createSession(runtime::Host& host,
@@ -73,6 +76,17 @@ std::expected<runtime::Session, std::string> System::createSession(runtime::Host
     options.properties = properties;
     options.debugger = debugger;
     return runtime::Session::create(options, host);
+}
+
+std::expected<runtime::ThreadSession, std::string> System::createThreadSession(runtime::Host& host) const
+{
+    auto surroundings = _surroundings;
+    // It can ask the terminal, which must not happen twice at the same time.
+    surroundings.terminal.sixel = {};
+    auto system = std::make_shared<System>(std::move(surroundings), _connections);
+    return system->createSession(host).transform([&](runtime::Session session) {
+        return runtime::ThreadSession { .system = system, .session = std::move(session) };
+    });
 }
 
 platform::ProcessProvider const& System::processList() const noexcept

@@ -614,14 +614,14 @@ namespace
             for (auto const& info: typedtree::EffectInfos)
                 if (needed.contains(info.effect) && !body.effects.own.contains(info.effect)
                     && isGuess(info.effect))
-                    needed = needed - EffectSet { info.effect };
+                    needed = needed.without(info.effect);
             for (auto const& info: typedtree::EffectInfos)
                 if (needed.contains(info.effect) && !body.effects.own.contains(info.effect))
                     if (auto const mistake = mistakeIn(body, info.effect);
                         mistake
                         && (!_mistakes.at(*mistake).canWiden
                             || (info.effect == Effect::Diverge && _endless.contains(*mistake))))
-                        needed = needed - EffectSet { info.effect };
+                        needed = needed.without(info.effect);
             auto const isOfOthers = body.effects.own.contains(Effect::Diverge)
                                     && !mayRepeatForever(declaration) && !mistakeIn(body, Effect::Diverge);
             // As long as anything may never end without saying so, a declaration can be about that.
@@ -1009,6 +1009,46 @@ namespace
             return std::format("'{}' keeps this, so it cannot be a function that uses state", taker);
         }
 
+        /// @param mismatch One whose kind is Thread.
+        [[nodiscard]] static std::string messageForThread(EffectMismatch const& mismatch)
+        {
+            using Reason = EffectMismatch::Reason;
+            if (mismatch.reason == Reason::Ref)
+                return std::format("'{}' runs this on other threads, so it cannot use the ref '{}'",
+                                   mismatch.taker,
+                                   mismatch.what);
+            if (mismatch.reason == Reason::Effects)
+                return std::format("'{}' runs this on other threads, so it cannot use state", mismatch.taker);
+            return std::format("'{}' runs this on other threads, but the effects of '{}' are not known",
+                               mismatch.taker,
+                               mismatch.what);
+        }
+
+        /// @param mismatch One whose kind is Lock.
+        [[nodiscard]] static std::string messageForLock(EffectMismatch const& mismatch)
+        {
+            if (mismatch.reason != EffectMismatch::Reason::Effects)
+                return std::format(
+                    "'{}' runs this while it holds the lock, but the effects of '{}' are not known",
+                    mismatch.taker,
+                    mismatch.what);
+            auto const tooMuch = tooMuchIn(mismatch);
+            if (tooMuch.contains(Effect::Threads))
+                return std::format("'{}' runs this while it holds the lock, so it cannot use threads, which "
+                                   "could wait for it",
+                                   mismatch.taker);
+            if (tooMuch.contains(Effect::Shared))
+                return std::format(
+                    "'{}' runs this while it holds the lock with level {}, so it cannot take one with "
+                    "level {}",
+                    mismatch.taker,
+                    mismatch.allowed.lowestLock().value_or(0) - 1,
+                    tooMuch.lowestLock().value_or(0));
+            return std::format("'{}' runs this while it holds the lock, so it must end, but it uses {}",
+                               mismatch.taker,
+                               inWords(tooMuch));
+        }
+
         [[nodiscard]] std::string messageFor(EffectMismatch const& mismatch) const
         {
             using Kind = EffectMismatch::Kind;
@@ -1025,6 +1065,10 @@ namespace
                                          mismatch.taker);
             if (mismatch.kind == Kind::Kept)
                 return messageForKept(mismatch);
+            if (mismatch.kind == Kind::Thread)
+                return messageForThread(mismatch);
+            if (mismatch.kind == Kind::Lock)
+                return messageForLock(mismatch);
             auto const tooMuch = tooMuchIn(mismatch);
             if (auto const word = wordFor(mismatch.kind); !word.empty())
             {
@@ -1071,6 +1115,12 @@ namespace
             using Reason = EffectMismatch::Reason;
             if (mismatch.kind == Kind::TooLarge)
                 return "write a type with a name of its own for its parts";
+            if (mismatch.kind == Kind::Lock)
+                return tooMuchIn(mismatch).contains(Effect::Shared)
+                           ? "give the lock that is taken second a higher level"
+                           : "do that before or after the lock is held";
+            if (mismatch.kind == Kind::Thread)
+                return "give out a result instead, and put the results together afterwards";
             if (mismatch.kind == Kind::Text
                 || (mismatch.kind == Kind::Kept && mismatch.reason == Reason::Ref))
                 return mismatch.what.empty() ? std::string {}

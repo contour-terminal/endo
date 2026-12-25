@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: What a thread uses from outside is copied, so it cannot have an owner
+# expect-error: 'Thread.serve' copies 'kept' to its threads, but that has a 'Job'
+# mode: check
+
+uses console, diverge, threads
+
+own type Job = { n: i64 }
+
+let next (): option<Job> = None
+
+let run (): unit =
+    let kept: Job = { n = 1 }
+    Thread.serve 2 next (fun (job: own Job) -> println (job.n + kept.n))
+
+run ()

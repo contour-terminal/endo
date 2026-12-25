@@ -100,5 +100,5 @@ return 0
 
 gc type Node = { mut next: option<Node> }
 own type Job closed by Job.finish = { name: str }
-let ring (node: Node): unit uses gc = node.next <- Some node
+let ring (node: Node): unit uses gc, threads, shared 10 = node.next <- Some node
 let finish (job: own Job): unit = ignore job.name

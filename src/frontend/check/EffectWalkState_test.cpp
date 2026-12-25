@@ -328,7 +328,8 @@ TEST_CASE("EffectWalkText: which functions of the catalogue make a text", "[fron
             names += std::format("{}{} ", function.name, makesText(function.name) ? "!" : "");
     CHECK(names
           == "Buffer.append Buffer.itemAt Buffer.length Buffer.make Buffer.ofList Buffer.putAt "
-             "Buffer.shorten Buffer.toList Prompt.get Prompt.set Prompt.show! exit length print! println! "
+             "Buffer.shorten Buffer.toList Lock.at Lock.change Lock.make Lock.read Prompt.get Prompt.set "
+             "Prompt.show! Thread.both Thread.each Thread.map Thread.serve exit length print! println! "
              "time toText! ");
 
     // Those that are written in Endo make none.
@@ -395,7 +396,7 @@ TEST_CASE("EffectWalkState: a generic function cannot hide a ref in what it give
         // A function that uses a ref.
         { .definitions = "let later x = fun () -> x\n",
           .use = "later (fun () -> r <- 1)",
-          .mismatches = "Kept given state allowed process, gc taker later\n" },
+          .mismatches = "Kept given state allowed process, gc, threads, shared 0 taker later\n" },
         // The function does not leave.
         { .definitions = "let all x ys = map (fun y -> (x, y)) ys\n", .use = "all r [1]", .mismatches = "" },
         { .definitions = "let pair a b = (a, b)\nlet all x ys = map (pair x) ys\n",

@@ -16,6 +16,9 @@ Completion.detailed: none
 Completion.entry: none
 Completion.register: state
 Completion.text: none
+Connection.answer: net
+Connection.close: net
+Connection.path: net
 DateTime.fromEpoch: none
 DateTime.now: clock
 Env.set: env, state
@@ -30,6 +33,10 @@ File.size: fs.read
 File.writeAll: fs.write
 FileMode.fromBits: none
 Json.query: none
+Lock.at: shared
+Lock.change: shared
+Lock.make: shared
+Lock.read: shared
 Markdown.render: console
 Markdown.toHtml: none
 Markdown.toText: none
@@ -50,6 +57,10 @@ Prompt.set: state
 Prompt.setFunction: state
 Prompt.show: console
 Prompt.words: none
+Server.close: net
+Server.listen: net
+Server.next: net, diverge
+Server.port: none
 Shell.bind: state
 Shell.loadEnvironment: fs.read, process, env, state
 Shell.resetBindings: state
@@ -60,6 +71,10 @@ Size.fromGB: none
 Size.fromKB: none
 Size.fromMB: none
 Size.fromTB: none
+Thread.both: threads
+Thread.each: threads
+Thread.map: threads
+Thread.serve: diverge, threads
 TimeSpan.fromDays: none
 TimeSpan.fromHours: none
 TimeSpan.fromMilliseconds: none

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -49,6 +50,8 @@ std::string toString(EffectSet effects)
         {
             text += text.empty() ? "" : ", ";
             text += info.name;
+            if (auto const lowest = effects.lowestLock(); lowest && info.effect == Effect::Shared)
+                text += std::format(" {}", *lowest);
         }
     return text;
 }

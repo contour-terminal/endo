@@ -142,7 +142,7 @@ namespace
                        input.imported,
                        [&input](typedtree::Type const& type) {
                            auto const* const kind = input.file.ownedKinds.find(type);
-                           return kind != nullptr && !std::holds_alternative<BuiltinRef>(kind->function);
+                           return kind != nullptr && kind->rules == FinishingRules::Ownership;
                        },
                        HeldTypes::Content::AlsoLater },
             _reports { reports },
@@ -366,7 +366,7 @@ namespace
             if (kind == nullptr || (holder.isTaken && holder.depth == _closingDepth))
                 return false;
             // For the types of the catalogue, `let use` says it.
-            return holder.isTaken || !std::holds_alternative<BuiltinRef>(kind->function);
+            return holder.isTaken || kind->rules == FinishingRules::Ownership;
         }
 
         /// @return Whether something is, or holds, a value that a function of the program has to close.
@@ -1218,7 +1218,8 @@ namespace
         {
             if (onlyLooks(sources, argument))
                 return true;
-            if (sources == nullptr || sources->isUnsure || argument >= sources->stored.size()
+            // Whose the result is does not matter here, but whether a function can be in it.
+            if (sources == nullptr || argument >= sources->stored.size()
                 || sources->stored[argument].canBeStored)
                 return false;
             auto const type = _file.typeOf.find(whole.id);

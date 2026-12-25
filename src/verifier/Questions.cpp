@@ -79,6 +79,8 @@ namespace
         { .name = "map" },
         { .name = "reduce", .parameter = 1 },
         { .name = "sortBy" },
+        { .name = "Thread.each" },
+        { .name = "Thread.map" },
     });
 
     /// The variables of the top level stand among the locals of a State, with numbers from here on. No
@@ -2727,6 +2729,7 @@ namespace
                 { .name = "codepoint_length", .meaning = &Walk::callTextLength<CodepointsOfText> },
                 { .name = "grapheme_length", .meaning = &Walk::callTextLength<GraphemesOfText> },
                 { .name = "map", .meaning = &Walk::callMap },
+                { .name = "Thread.map", .meaning = &Walk::callMap },
                 { .name = "max", .meaning = &Walk::callMax },
                 { .name = "min", .meaning = &Walk::callMin },
                 { .name = "not", .meaning = &Walk::callNot },

@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Values with an owner go to other threads, and each is closed there once
+# expect: (500, 125250, 500, 125250)
+# expect:
+# mode: check
+
+uses console, diverge, shared 0, threads
+
+let made = Lock.make 0
+let handled = Lock.make (0, 0)
+let closed = Lock.make (0, 0)
+
+let count (n: i64) (both: mut (i64, i64)): unit =
+    let (calls, total) = both
+    both <- (calls + 1, total + n)
+
+own type Job closed by Job.finish = { n: i64 }
+
+module Job =
+    let finish (job: own Job): unit =
+        Lock.change closed (fun (both: mut (i64, i64)) -> count job.n (mut both))
+
+let next (): option<Job> =
+    let n =
+        Lock.change made (fun (last: mut i64) ->
+            last <- last + 1
+            last)
+    if n > 500 then None
+    else Some { n = n }
+
+Thread.serve 8 next (fun (job: own Job) ->
+    Lock.change handled (fun (both: mut (i64, i64)) -> count job.n (mut both)))
+
+let (calls, total) = Lock.read handled (fun both -> both)
+let (ends, sum) = Lock.read closed (fun both -> both)
+println (calls, total, ends, sum)

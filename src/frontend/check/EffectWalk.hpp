@@ -295,6 +295,22 @@ class EffectWalk
                                    std::function<Value()> const& visit);
     /// @return What numbers the type variables in a definition at the top level: itself, if it has some.
     [[nodiscard]] std::optional<syntax::NodeId> ownerOf(syntax::Binding const& binding) const;
+
+    /// Forbids the functions that another one takes to use state.
+    /// @param taker The one that takes them and runs them on other threads.
+    /// @param name Its name.
+    void keepStateFrom(ShapeId taker, std::string const& name, SourceRange range);
+
+    /// Adds the level of the lock to a use of a function that takes one, and limits what it runs meanwhile.
+    /// @param node The name of the function.
+    /// @param value It.
+    /// @param name Its name.
+    /// @return What it is with these effects.
+    [[nodiscard]] Value useLock(syntax::NodeId node,
+                                Value const& value,
+                                std::string const& name,
+                                SourceRange range);
+
     /// @param limited `_shown` or `_kept`.
     /// @return See EffectScheme::shown and EffectScheme::kept.
     [[nodiscard]] std::vector<uint32_t> limitedOf(syntax::Pattern const& pattern,
@@ -630,7 +646,8 @@ class EffectWalk
     LimitedVariables _kept;  ///< Those whose values are kept, see EffectScheme::kept.
     std::vector<EffectMismatch> _textMismatches;
     std::unordered_map<syntax::NodeId, syntax::Expr const*>
-        _refArguments;                         ///< By the function that gets them.
+        _refArguments;                                        ///< By the function that gets them.
+    std::unordered_map<syntax::NodeId, uint32_t> _lockLevels; ///< See lockLevelsIn().
     std::vector<Home> _homes;                  ///< The bodies around the code, with that of the file first.
     std::set<CellId> _usedCells;               ///< Those of the file used since the last finish().
     std::optional<syntax::NodeId> _refInPlace; ///< The name in the `r.value` or `r <- …` at hand.

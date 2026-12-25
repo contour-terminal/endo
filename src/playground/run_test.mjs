@@ -89,3 +89,18 @@ test('the words of a program are known, also with a mistake and with a module', 
     // Without the module, nobody knows what `twice` is.
     assert.notDeepEqual(playground.colours(source, 'test.endo'), parts);
 });
+
+test('what goes to threads runs on the only one that there is', async () => {
+    const { output, message } = await run(`uses console, threads
+let base = 10
+let list = [1; 2; 3] |> Thread.map (fun n -> [n; base] |> Thread.map (fun m -> $"{m}!"))
+println list
+println (Thread.both (fun () -> 1) (fun () -> "a"))
+`);
+    assert.deepEqual([output, message], ['[["1!"; "10!"]; ["2!"; "10!"]; ["3!"; "10!"]]\n(1, "a")\n', '']);
+    const failed = await run(`uses console, threads
+let share (n: i64): i64 = 6 / n
+println ([1; 0] |> Thread.map share)
+`);
+    assert.equal(failed.message, 'test.endo:2:27: check failed: division by zero');
+});

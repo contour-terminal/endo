@@ -10,6 +10,8 @@
 #include <frontend/check/BuiltinSchemes.hpp>
 #include <frontend/check/CallArguments.hpp>
 #include <frontend/check/EffectWalk.hpp>
+#include <frontend/check/LockLevels.hpp>
+#include <frontend/check/ThreadFunctions.hpp>
 
 /// Expressions: which function goes where, and what is called.
 namespace endo::frontend
@@ -226,6 +228,11 @@ EffectWalk::Value EffectWalk::useBuiltin(syntax::NodeId node, std::string const&
                     .first;
     }
     auto const value = useKnown(node, known->second, name, range);
+    if (auto const* const function = _catalogue.findFunction(name);
+        function != nullptr && function->runsOn == syntax::RunsOn::OtherThreads)
+        keepStateFrom(value.shape, name, range);
+    if (takesLock(name))
+        return useLock(node, value, name, range);
     auto const arguments = _file.typeArguments.find(node);
     if (!makesText(name) || arguments == _file.typeArguments.end())
         return value;
@@ -238,6 +245,65 @@ EffectWalk::Value EffectWalk::useBuiltin(syntax::NodeId node, std::string const&
     _shapes.connect({ .from = _shapes[value.shape].arrow, .to = arrow });
     auto parts = _shapes[value.shape].parts;
     return { .shape = _shapes.make(ShapeKind::Function, std::move(parts), arrow), .passing = value.passing };
+}
+
+EffectWalk::Value EffectWalk::useLock(syntax::NodeId node,
+                                      Value const& value,
+                                      std::string const& name,
+                                      SourceRange range)
+{
+    using typedtree::Effect;
+    using typedtree::EffectSet;
+    auto const known = _lockLevels.find(node);
+    auto const level = known == _lockLevels.end() ? std::nullopt : std::optional { known->second };
+    // Its parameters are the lock and the function. If the level is not known, a check compares it when it
+    // runs.
+    auto const taker = _shapes.part(value.shape, 1);
+    auto const inner = _graph.addNode();
+    _graph.add(inner, EffectSet::locksFrom(level.value_or(0)));
+    _shapes.connect({ .from = _shapes[taker].arrow, .to = inner });
+    // Whoever holds a lock must give it back, and wait only for locks with a higher level.
+    auto const free = level == EffectSet::HighestLevel ? EffectSet { Effect::Shared }
+                                                       : EffectSet::locksFrom(level ? *level + 1 : 0);
+    auto const limited = _shapes.limited({ .kind = EffectMismatch::Kind::Lock,
+                                           .allowed = free
+                                                      | EffectSet { Effect::Console,
+                                                                    Effect::FsRead,
+                                                                    Effect::FsWrite,
+                                                                    Effect::Net,
+                                                                    Effect::Env,
+                                                                    Effect::Clock,
+                                                                    Effect::Random,
+                                                                    Effect::State,
+                                                                    Effect::Gc },
+                                           .taker = name });
+    auto const function = _shapes.part(taker, 0);
+    _shapes.connect({ .from = _shapes[function].arrow,
+                      .to = limited,
+                      .place = _shapes.addPlace({ .range = range, .kind = std::nullopt, .name = {} }) });
+    auto const rest = _shapes.make(ShapeKind::Function, { function, _shapes.part(taker, 1) }, inner);
+    return { .shape = _shapes.make(
+                 ShapeKind::Function, { _shapes.part(value.shape, 0), rest }, _shapes[value.shape].arrow),
+             .passing = value.passing };
+}
+
+void EffectWalk::keepStateFrom(ShapeId taker, std::string const& name, SourceRange range)
+{
+    auto const limited = _shapes.limited({ .kind = EffectMismatch::Kind::Thread,
+                                           .allowed = typedtree::EffectSet { typedtree::Effect::Process,
+                                                                             typedtree::Effect::Gc,
+                                                                             typedtree::Effect::Threads }
+                                                      | typedtree::EffectSet::locksFrom(0),
+                                           .taker = name });
+    auto const place = _shapes.addPlace({ .range = range, .kind = std::nullopt, .name = {} });
+    auto const& info = *findThreadFunction(name);
+    for (auto index = std::size_t { 0 }; _shapes[taker].kind == ShapeKind::Function; ++index)
+    {
+        auto const parameter = _shapes.part(taker, 0);
+        if (info.runsArgument(index))
+            _shapes.connect({ .from = _shapes[parameter].arrow, .to = limited, .place = place });
+        taker = _shapes.part(taker, 1);
+    }
 }
 
 ModuleValue const* EffectWalk::valueOf(ImportRef const& import) const

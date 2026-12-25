@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: The sample of docs/language/threads.md for a lock
+# expect: 5050
+# mode: check
+
+uses console, shared 0, threads
+
+let zero: bigint = 0
+let total = Lock.make zero
+
+let add (n: bigint): unit = Lock.change total (fun (sum: mut bigint) -> sum <- sum + n)
+
+[1..100] |> Thread.each (fun n -> add (bigint n))
+println (Lock.read total (fun sum -> sum))

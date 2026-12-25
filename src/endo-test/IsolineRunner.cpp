@@ -512,7 +512,11 @@ namespace
         auto host = FileHost { output, errors };
         auto properties = KeptProperties {};
         return system.createSession(host, nullptr, &properties)
-            .and_then([&](runtime::Session session) { return program::run(session, std::move(program)); })
+            .and_then([&](runtime::Session session) {
+                return program::run(session, std::move(program), [&system](runtime::Host& threadHost) {
+                    return system.createThreadSession(threadHost);
+                });
+            })
             .transform([&](runtime::Ending ending) {
                 return Execution { .ending = std::move(ending),
                                    .output = output.content(),

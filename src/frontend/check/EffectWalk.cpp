@@ -8,6 +8,7 @@
 #include <variant>
 
 #include <frontend/check/EffectWalk.hpp>
+#include <frontend/check/LockLevels.hpp>
 #include <frontend/check/UnionCases.hpp>
 #include <frontend/syntax/LostNames.hpp>
 
@@ -57,12 +58,15 @@ EffectWalk::EffectWalk(TypedFile const& file,
     _catalogue { catalogue },
     _shapes { file, imported, _graph, names },
     _topLevel(file.resolved.bindings.size()),
-    _refHolders { file, imported, [this](typedtree::Type const& type) {
-                     auto const* const named = std::get_if<typedtree::NamedType>(&type);
-                     // One that is not known can hold anything.
-                     return std::holds_alternative<typedtree::RefType>(type)
-                            || (named != nullptr && !_shapes.isResolved(*named));
-                 } }
+    _refHolders { file,
+                  imported,
+                  [this](typedtree::Type const& type) {
+                      auto const* const named = std::get_if<typedtree::NamedType>(&type);
+                      // One that is not known can hold anything.
+                      return std::holds_alternative<typedtree::RefType>(type)
+                             || (named != nullptr && !_shapes.isResolved(*named));
+                  } },
+    _lockLevels { lockLevelsIn(file.resolved) }
 {
     _refHeld = _graph.addNode();
     _graph.add(_refHeld, HeldEffects);
@@ -980,7 +984,7 @@ BodyEffects EffectWalk::effectsOf(Body const& body, std::span<EffectEdgeId const
             if (!added.contains(info.effect) || comesFrom(body.node, edge, info.effect))
                 continue;
             result.causes.push_back(causeOf(edge, info.effect));
-            known = known | EffectSet { info.effect };
+            known = known | added.only(info.effect);
         }
     }
     std::ranges::stable_sort(result.causes, {}, &EffectCause::range);

@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Records, cases, options, results and texts cross
+# expect: [{ name = "a"; tags = ["a"; "x"]; size = 5 B; shape = Some Circle 1.5 }; { name = "ü"; tags = ["ü"; "x"]; size = 5 B; shape = Some Circle 1.5 }]
+# expect: [Ok 1; Error "no 2"; Ok 3]
+# expect: [Error { code = 1; message = "x" }]
+# expect: [None; Some Named ("dot", Box (1, 2))]
+# expect:
+# mode: check
+
+uses console, threads
+
+type Shape =
+    | Circle of f64
+    | Box of i64 * i64
+    | Named of str * Shape
+
+type Item = { name: str; tags: list<str>; size: Size; shape: option<Shape> }
+
+let item (name: str): Item = {
+    name = name;
+    tags = [name; "x"];
+    size = Size.fromBytes 5;
+    shape = Some (Circle 1.5)
+}
+
+println (["a"; "ü"] |> Thread.map item)
+println ([1; 2; 3] |> Thread.map (fun n -> if n % 2 == 0 then Error $"no {n}" else Ok n))
+
+let failed (n: i64): result<str, Error> = Error { code = n; message = "x" }
+println ([1] |> Thread.map failed)
+println ([None; Some (Circle 2.0)]
+    |> Thread.map (fun shape ->
+        match shape with
+        | None -> None
+        | Some _ -> Some (Named ("dot", Box (1, 2)))))

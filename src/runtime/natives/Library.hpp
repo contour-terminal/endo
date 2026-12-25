@@ -15,6 +15,7 @@
 #include <platform/Process.hpp>
 #include <platform/ProcessProvider.hpp>
 #include <runtime/natives/Clock.hpp>
+#include <runtime/natives/Connections.hpp>
 #include <runtime/natives/Environment.hpp>
 #include <runtime/natives/Fetch.hpp>
 #include <runtime/natives/Files.hpp>
@@ -43,6 +44,7 @@ class Library
         ProcessControl& control;                           ///< Sends signals.
         Downloader& downloader;                            ///< Gets files from the network.
         RequestServer& server;                             ///< Serves HTTP.
+        Connections& connections;                          ///< Serves HTTP on several threads.
         core::IClock const& steady;                        ///< Measures time.
         core::platform::WallClockRef wall;                 ///< Tells the time.
         Pauser& pauser;                                    ///< Lets time pass.
@@ -73,6 +75,7 @@ class Library
     Fetcher fetcher;                    ///< `fetch`.
     Clock clock;                        ///< `sleep`, `time` and `DateTime.now`.
     RequestServer& server;              ///< `httpServe`.
+    Connections& connections;           ///< `Server` and `Connection`.
 };
 
 } // namespace endo::runtime::natives

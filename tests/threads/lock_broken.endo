@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A lock is broken once a change was stopped in the middle
+# expect-exit: 1
+# mode: check
+
+uses console, shared 0, threads
+
+let counter = Lock.make 1
+
+let change (n: i64): i64 =
+    Lock.change counter (fun (c: mut i64) ->
+        c <- 10 / n
+        c)
+
+println (Thread.map change [0])
