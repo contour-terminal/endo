@@ -16,6 +16,7 @@
 
 #include <frontend/Diagnostic.hpp>
 #include <frontend/syntax/Command.hpp>
+#include <typedtree/Types.hpp>
 
 /// The syntax tree of a strict file. It keeps what was written: nothing is resolved, typed or
 /// desugared.
@@ -91,12 +92,15 @@ struct TupleType
     static constexpr auto Children = std::tuple { &TupleType::elements };
 };
 
+using typedtree::Passing;
+
 /// A parameter in a function type: a type, or `(name: type)`.
 struct FunctionTypeParameter
 {
-    SourceRange range; ///< Where it stands, with its parentheses.
-    std::string name;  ///< The name that conditions can use; empty if not written.
-    TypePtr type;      ///< The type.
+    SourceRange range;  ///< Where it stands, with its parentheses.
+    std::string name;   ///< The name that conditions can use; empty if not written.
+    TypePtr type;       ///< The type.
+    Passing passing {}; ///< The word in front of the type.
 
     static constexpr auto Children = std::tuple { &FunctionTypeParameter::type };
 };
@@ -355,6 +359,7 @@ struct Parameter
     ParameterKind kind; ///< Whether it takes one argument.
     PatternPtr pattern; ///< What the argument is bound to.
     TypePtr type;       ///< Its type; null if not written.
+    Passing passing {}; ///< The word in front of its type.
 
     static constexpr auto Children = std::tuple { &Parameter::pattern, &Parameter::type };
 };
@@ -475,6 +480,8 @@ struct PlaceholderLambda
 struct Paren
 {
     ExprPtr inner; ///< What stands between them.
+    /// The `mut` in `f (mut x)`: the function may change what the name, field or element holds.
+    std::optional<SourceRange> lending;
 
     static constexpr auto Children = std::tuple { &Paren::inner };
 };
@@ -961,6 +968,8 @@ struct FieldDecl
     SourceRange range; ///< Where it stands.
     std::string name;  ///< The name. In a union it can be empty, but not only for some parts of a case.
     TypePtr type;      ///< The type.
+    /// The `mut` in front of a field of a record: it can be written.
+    std::optional<SourceRange> changing;
 
     static constexpr auto Children = std::tuple { &FieldDecl::type };
 };
@@ -1016,9 +1025,13 @@ struct TypeDecl
     Lifting lifting {}; ///< Where the condition is.
     /// The `gc` in front of it: its values can reach themselves, so a collector frees them.
     std::optional<SourceRange> collected;
+    /// The `own` in front of it: each of its values has one owner.
+    std::optional<SourceRange> owned;
+    ExprPtr
+        closing; ///< The name of the function behind `closed by`, which ends a value; null if not written.
 
     static constexpr auto Children =
-        std::tuple { &TypeDecl::parameters, &TypeDecl::definition, &TypeDecl::condition };
+        std::tuple { &TypeDecl::parameters, &TypeDecl::closing, &TypeDecl::definition, &TypeDecl::condition };
 };
 
 /// `module Name =` and definitions

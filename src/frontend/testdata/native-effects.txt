@@ -1,3 +1,11 @@
+Buffer.append: none
+Buffer.itemAt: none
+Buffer.length: none
+Buffer.make: none
+Buffer.ofList: none
+Buffer.putAt: none
+Buffer.shorten: none
+Buffer.toList: none
 Command.data: none
 Command.dataWords: none
 Command.endLine: none

@@ -462,11 +462,19 @@ class EffectWalk
 
     /// @param function The name of what finishes a value, as in `closed by File.close`.
     /// @return What that does.
-    [[nodiscard]] typedtree::EffectSet effectsOfFinishing(std::string_view function);
+    /// Counts what the function does that finishes a value.
+    /// @param kind The kind of the value; null if it is not known.
+    /// @param name The name of the value.
+    /// @param range Where that is.
+    void countFinishing(OwnedKind const* kind, std::string name, SourceRange range);
     /// @return What finishes the value of the name of a `let use`; empty if that is not known.
-    [[nodiscard]] std::string_view finisherOf(syntax::NodeId pattern);
+    [[nodiscard]] OwnedKind const* finisherOf(syntax::NodeId pattern);
     /// `let use`: something is finished when the block ends.
     void finishLater(syntax::Pattern const& pattern);
+    /// Counts what ends each name of a pattern that ends without a word.
+    void finishNames(syntax::Pattern const& pattern);
+    /// Parameters with `own`: what the function still has is finished when it ends.
+    void finishParameters(std::span<syntax::Parameter const> parameters);
     /// The end of an arm, or of a round of a `for`, finishes some values.
     /// @param pattern The pattern that names them.
     void finishValues(syntax::Pattern const& pattern, std::span<FinishedValue const> values);

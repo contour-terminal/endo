@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A discount that is proven to stay between nothing and the price
+# expect: 10 % off: 1800
+# expect: 25 % off: 1500
+# expect: 100 % off: 0
+# expect:
+# mode: check
+
+uses console
+
+/// The price after a discount: never below 0, and never more than before.
+let discounted (price: i64) (percent: i64): i64
+    requires price >= 0 && price <= 1000000
+    requires percent >= 0 && percent <= 100
+    ensures result >= 0 && result <= price
+  = price - price * percent / 100
+
+for percent in [10; 25; 100] do
+    println $"{percent} % off: {discounted 2000 percent}"

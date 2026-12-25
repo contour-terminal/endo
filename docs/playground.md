@@ -15,8 +15,12 @@ Share puts the program into the address of this page, for somebody else to open;
 
 ## What is different here
 
-- A program is checked, compiled and run as `endo` does it. The tests of Endo that need no system run on the
-  playground too.
+- Nothing is [proven](safety.md) here: the playground has no prover yet. An installed `endo` does not start a script
+  that can go wrong; the playground starts it, and checks contracts, numbers and indices while it runs.
+- Apart from that, a program is checked, compiled and run as `endo` does it. The tests of Endo that need no system run
+  on the playground too.
+- The colours are those of an editor with the [language server](language-server.md): by what each name means, and not
+  by how it is written.
 - A browser has no system for programs. So there are no commands such as `& ls`, no files, processes, environment
   or network. `rand`, `sleep`, `time` and `DateTime.now` are missing for now. The playground says what is missing,
   and does not start the program.

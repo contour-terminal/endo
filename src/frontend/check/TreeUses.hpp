@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -19,6 +20,12 @@ namespace endo::frontend
 /// @param parts Its new parts, as many as typedtree::partsOf() gives for it.
 /// @return The same kind of type made of these parts.
 [[nodiscard]] typedtree::Type withParts(typedtree::Type type, std::span<typedtree::TypeId const> parts);
+/// @param type A type of the checker.
+/// @param types The types of a tree, which have its parts.
+/// @return The same for the tree. A tree knows no lending: an argument with `mut` is a `ref` of its own
+/// there, into which
+///         the caller puts the value, and from which it takes the new one when the call has returned.
+[[nodiscard]] typedtree::Type inTree(typedtree::Type type, typedtree::TypeTable& types);
 
 /// @param limits The limits of a type variable.
 /// @return Its restrictions in the tree, which has none for number types.
@@ -71,6 +78,7 @@ class TreeUses
   private:
     [[nodiscard]] typedtree::UsedFunction describe(std::string_view name);
     [[nodiscard]] bool declare(std::string const& name);
+    [[nodiscard]] bool declareNew(CatalogueType const& known);
     [[nodiscard]] bool declareImported(TypeName const& name);
     [[nodiscard]] std::optional<typedtree::TypeId> typeFrom(syntax::TypeExpr const& type);
 
@@ -78,6 +86,8 @@ class TreeUses
     TreeDeclarations& _declarations;
     typedtree::Tree& _tree;
     std::set<std::string, std::less<>> _functions;
+    /// The built-in types that are declared, and whether all of each has a form in the tree.
+    std::map<std::string, bool, std::less<>> _builtinTypes;
     std::set<ImportRef> _imports;
     std::set<TypeName> _importedTypes; ///< Those that are declared, whatever their arguments are.
     std::vector<bool> _isSeen;         ///< Which types were looked at, by their ids.

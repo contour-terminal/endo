@@ -73,7 +73,7 @@ def main() -> int:
 
     keywords = table("src/frontend/syntax/TokenCursor.cpp", "constexpr auto Words = std::array", r'\.text = "(\w+)"')
     types = table("src/frontend/check/NameTable.cpp", "constexpr auto NumberTypes", r'"(\w+)"')
-    effects = table("src/frontend/catalogue/Catalogue.cpp", "constexpr auto Effects", r'"([\w.]+)"')
+    effects = table("src/typedtree/Effects.hpp", "constexpr auto EffectInfos", r'\.name = "([\w.]+)"')
     units = table("src/frontend/syntax/Syntax.hpp", "constexpr auto UnitInfos = std::array", r'\.name = "(\w+)"')
 
     tokens = list(lexer.get_tokens_unprocessed(sample))

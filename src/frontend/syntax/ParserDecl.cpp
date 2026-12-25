@@ -27,6 +27,10 @@ namespace endo::frontend::syntax
 
 namespace
 {
+    /// The words of `closed by`. Both are names elsewhere.
+    constexpr auto ClosedWord = std::string_view { "closed" };
+    constexpr auto ByWord = std::string_view { "by" };
+
     /// @return Whether a word is a path that cannot be the start of an operand.
     [[nodiscard]] constexpr bool startsPath(std::string_view word) noexcept
     {
@@ -89,7 +93,9 @@ Parser::DeclarationRule const* Parser::findDeclaration()
         DeclarationRule {
             .word = Word::Type, .follower = Follower::Anything, .parse = &Parser::parseTypeDecl },
         DeclarationRule {
-            .word = Word::Gc, .follower = Follower::TypeWord, .parse = &Parser::parseCollectedType },
+            .word = Word::Gc, .follower = Follower::TypeWord, .parse = &Parser::parseMarkedType },
+        DeclarationRule {
+            .word = Word::Own, .follower = Follower::TypeWord, .parse = &Parser::parseMarkedType },
         DeclarationRule {
             .word = Word::Import, .follower = Follower::CapitalizedName, .parse = &Parser::parseImport },
         DeclarationRule {
@@ -446,14 +452,16 @@ Parser::Item Parser::parseTypeDecl()
     return parseTypeDecl(opening, parseIdentifier("the name of the type"));
 }
 
-/// `gc type Name<'a> = …`
-Parser::Item Parser::parseCollectedType()
+/// `gc type Name<'a> = …` or `own type Name<'a> = …`
+Parser::Item Parser::parseMarkedType()
 {
     auto const mark = peek().range;
+    auto const isOwned = peek().word == Word::Own;
     take();
     auto item = parseTypeDecl();
     item.stmt->range = spanFrom(mark);
-    std::get<TypeDecl>(item.stmt->node).collected = mark;
+    auto& declaration = std::get<TypeDecl>(item.stmt->node);
+    (isOwned ? declaration.owned : declaration.collected) = mark;
     return item;
 }
 
@@ -463,11 +471,17 @@ Parser::Item Parser::parseCollectedType()
 Parser::Item Parser::parseTypeDecl(Opening const& opening, Identifier name)
 {
     auto const ticks = TickScope { *this, TickMeaning::TypeName };
-    auto declaration = TypeDecl {
-        .name = std::move(name), .parameters = {}, .definition = {}, .condition = {}, .collected = {}
-    };
+    auto declaration = TypeDecl { .name = std::move(name),
+                                  .parameters = {},
+                                  .definition = {},
+                                  .condition = {},
+                                  .collected = {},
+                                  .owned = {},
+                                  .closing = {} };
     if (at(Token::Less) && !isBoundary(peek()))
         declaration.parameters = parseTypeParameters();
+    if (peek().text == ClosedWord && _cursor.next().text == ByWord && !isBoundary(peek()))
+        declaration.closing = parseClosing();
     expect(Token::Equal, "after the name in", opening);
 
     if (startsUnion())
@@ -488,6 +502,28 @@ Parser::Item Parser::parseTypeDecl(Opening const& opening, Identifier name)
              std::format("write: type {} = … where self > 0, or use the other type itself",
                          declaration.name.name));
     return itemOf(make<Stmt>(spanFrom(opening.range), std::move(declaration)));
+}
+
+/// `closed by Connection.close`
+ExprPtr Parser::parseClosing()
+{
+    take(); // the `closed`
+    take(); // the `by`
+    if (!peek().isName() || isBoundary(peek()))
+        failExpected("the name of a function behind 'closed by'");
+    auto const start = peek().range;
+    auto name = make<Expr>(start, Name { .name = peek().text });
+    take();
+    while (at(Token::Dot) && _cursor.next().isName())
+    {
+        take();
+        auto part = peek().text;
+        take();
+        name = make<Expr>(
+            spanFrom(start),
+            Field { .base = std::move(name), .name = std::move(part), .access = FieldAccess::Direct });
+    }
+    return name;
 }
 
 /// `<'a, 'n: bigint>`
@@ -525,6 +561,9 @@ RecordDecl Parser::parseRecordDecl()
         while (!at(Token::BraceClose) && !_failed)
         {
             _layout.anchor = peek().serial;
+            auto const changing = peek().word == Word::Mut ? std::optional { peek().range } : std::nullopt;
+            if (changing)
+                take();
             auto const start = peek().range;
             if (!at(Token::Identifier))
                 failExpected("the name of a field");
@@ -533,8 +572,10 @@ RecordDecl Parser::parseRecordDecl()
             if (!at(Token::Colon))
                 failExpected("':' and a type after the name of a field");
             auto type = parseTypeAnnotation();
-            record.fields.push_back(
-                { .range = spanFrom(start), .name = std::move(name), .type = std::move(type) });
+            record.fields.push_back({ .range = spanFrom(start),
+                                      .name = std::move(name),
+                                      .type = std::move(type),
+                                      .changing = changing });
             if (!endField())
                 break;
         }
@@ -614,7 +655,8 @@ std::vector<FieldDecl> Parser::parseCaseParts()
 AliasDecl Parser::parseAliasDecl()
 {
     auto const start = peek().range;
-    auto type = parseUnconditionedType();
+    auto [passing, type] = parseUnconditionedType();
+    failMisplacedPassing(passing, start);
     if ((at(Token::Pipe) && continuesConstruct(peek())) || atWord(Word::Of))
         fail(start, "each case of a union starts with a '|'", "write: type Color = | Red | Green");
     return { .type = std::move(type) };

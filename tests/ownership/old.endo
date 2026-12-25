@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: old is what a parameter was when the function was called
+# expect: 12
+# mode: check
+
+uses console
+
+let add (n: mut i64) (by: i64): unit
+    requires n >= 0 && n < 1000 && by >= 0 && by < 1000
+    ensures n == old n + by && old (n * 2) <= n * 2
+  = n <- n + by
+
+let mut n = 2
+add (mut n) 10
+println n

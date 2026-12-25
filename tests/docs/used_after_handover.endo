@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A value that is used after somebody else has got it
+# expect-error: 'job' was handed over in line
+# mode: check
+
+uses console
+
+own type Job closed by Job.finish = { name: str }
+
+module Job =
+    let finish (job: own Job): unit = println $"finished {job.name}"
+
+let send (job: own Job): unit = println $"sent {job.name}"
+
+let work (): unit =
+    let job = { name = "backup" }
+    send job
+    println job.name
+
+work ()

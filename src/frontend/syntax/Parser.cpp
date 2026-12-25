@@ -184,7 +184,8 @@ bool Parser::startsClause(SyntaxToken const& token) const noexcept
 bool Parser::startsDefinition(SyntaxToken const& token) const noexcept
 {
     auto const isType = token.word == Word::Type
-                        || (token.word == Word::Gc && startsCollectedType(_cursor.restOfLine(token.range)));
+                        || ((token.word == Word::Gc || token.word == Word::Own)
+                            && !markOfType(_cursor.restOfLine(token.range)).empty());
     return token.isFirstOnLine && (token.word == Word::Let || isType)
            && std::ranges::contains(_memberColumns, token.layoutColumn) && _cursor.isAtLineStart();
 }

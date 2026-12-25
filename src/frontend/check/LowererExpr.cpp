@@ -42,7 +42,9 @@ namespace
 
 ExprId Lowerer::lower(syntax::Expr const& expr, Position position)
 {
-    return std::visit([&](auto const& node) { return visit(expr, node, position); }, expr.node);
+    auto const value = std::visit([&](auto const& node) { return visit(expr, node, position); }, expr.node);
+    auto const name = _ownership.ends.handedOver.find(expr.id);
+    return name == _ownership.ends.handedOver.end() ? value : handedOver(expr, name->second, value);
 }
 
 std::vector<ExprId> Lowerer::lowerAll(std::span<syntax::ExprPtr const> exprs)
@@ -156,12 +158,17 @@ ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Placeholder const& /*nod
 
 ExprId Lowerer::visit(syntax::Expr const& /*expr*/, syntax::Paren const& node, Position position)
 {
-    return lower(*node.inner, position);
+    return node.lending ? lend(*node.inner) : lower(*node.inner, position);
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Tuple const& node, Position /*position*/)
 {
-    return add(typedtree::TupleExpr {}, typeOf(expr), expr.range, lowerAll(node.elements));
+    auto parts = std::vector<syntax::Expr const*> {};
+    for (auto const& element: node.elements)
+        parts.push_back(element.get());
+    return gathered(parts, [&](std::vector<ExprId> values) {
+        return add(typedtree::TupleExpr {}, typeOf(expr), expr.range, std::move(values));
+    });
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::List const& node, Position position)
@@ -279,32 +286,42 @@ ExprId Lowerer::tuplePart(ExprId value, std::string_view name, SourceRange range
     return takeApart(value, tuple, localAt(local, range), range);
 }
 
-Lowerer::Fields Lowerer::fieldsOf(std::span<syntax::FieldInit const> fields, std::vector<ExprId> before)
+ExprId Lowerer::withFields(syntax::Expr const* base,
+                           std::span<syntax::FieldInit const> fields,
+                           std::function<ExprId(std::vector<std::string>, std::vector<ExprId>)> const& make)
 {
-    auto result = Fields { .names = {}, .values = std::move(before) };
+    auto names = std::vector<std::string> {};
+    auto parts = std::vector<syntax::Expr const*> {};
+    if (base != nullptr)
+        parts.push_back(base);
     for (auto const& field: fields)
     {
-        result.names.push_back(field.name);
-        result.values.push_back(lower(*field.value));
+        names.push_back(field.name);
+        parts.push_back(field.value.get());
     }
-    return result;
+    return gathered(parts,
+                    [&](std::vector<ExprId> values) { return make(std::move(names), std::move(values)); });
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Record const& node, Position /*position*/)
 {
     auto const type = typeOf(expr);
     leaveOutConditionOf(type);
-    auto [names, values] = fieldsOf(node.fields);
-    return checkedNew(add(typedtree::RecordExpr { std::move(names) }, type, expr.range, std::move(values)));
+    return withFields({}, node.fields, [&](std::vector<std::string> names, std::vector<ExprId> values) {
+        return checkedNew(
+            add(typedtree::RecordExpr { std::move(names) }, type, expr.range, std::move(values)));
+    });
 }
 
 ExprId Lowerer::visit(syntax::Expr const& expr, syntax::Update const& node, Position /*position*/)
 {
     auto const type = typeOf(expr);
     leaveOutConditionOf(type);
-    auto [names, values] = fieldsOf(node.fields, { lower(*node.base) });
-    return checkedNew(
-        add(typedtree::UpdateRecordExpr { std::move(names) }, type, expr.range, std::move(values)));
+    return withFields(
+        node.base.get(), node.fields, [&](std::vector<std::string> names, std::vector<ExprId> values) {
+            return checkedNew(
+                add(typedtree::UpdateRecordExpr { std::move(names) }, type, expr.range, std::move(values)));
+        });
 }
 
 // }}}
@@ -337,7 +354,10 @@ std::vector<typedtree::Arm> Lowerer::armsOf(std::span<syntax::Arm const> arms, P
     {
         auto const parts = pattern(*arm.pattern);
         auto const guard = arm.guard ? std::optional { lower(*arm.guard) } : std::nullopt;
-        auto const body = closing(*arm.body, cleanupOf(arm), position);
+        auto const body = finishing(
+            namesOf(*arm.pattern), typeOf(*arm.body), arm.body->range, position, [&](Position inner) {
+                return closing(*arm.body, cleanupOf(arm), inner);
+            });
         result.push_back({ .pattern = parts, .guard = guard, .body = body });
     }
     return result;

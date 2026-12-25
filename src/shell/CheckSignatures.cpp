@@ -59,8 +59,7 @@ std::optional<ModuleSignatures> signaturesFor(frontend::Checker& checker, InputF
         || std::ranges::contains(
             file.diagnostics, frontend::Severity::Error, &frontend::Diagnostic::severity))
         return std::nullopt;
-    return ModuleSignatures { .path = signatureFileOf(module.path),
-                              .text = frontend::signaturesOf(file, checker.catalogue()) };
+    return ModuleSignatures { .path = signatureFileOf(module.path), .text = frontend::signaturesOf(file) };
 }
 
 SignatureOutcome writeSignatures(FileSystem const& fs, std::span<ModuleSignatures const> signatures)

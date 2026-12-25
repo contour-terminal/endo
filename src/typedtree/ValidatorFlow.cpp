@@ -591,7 +591,7 @@ namespace
                 return true;
             setInitialised(node.binding);
             // From here on the end of `main`, however it is reached, closes the value.
-            for (auto const& [closed, close]: _tree.main().cleanup)
+            for (auto const& [closed, close, when]: _tree.main().cleanup)
                 if (closed == node.binding)
                     useTarget(close, id, context);
             return true;
@@ -600,7 +600,7 @@ namespace
         bool leaveNode(BlockExpr const& node, ExprId id, Expr const& /*expr*/, Context const& /*context*/)
         {
             auto last = std::optional<std::size_t> {};
-            for (auto const& [closed, close]: node.cleanup)
+            for (auto const& [closed, close, when]: node.cleanup)
             {
                 auto const local = _locals.find(closed);
                 if (local == _locals.end() || !local->second.isInScope || local->second.owner != id)
@@ -615,6 +615,18 @@ namespace
                 last = local->second.position;
                 if (_facts.resolve(close, id))
                     _facts.checkCloses(local->second.type, close, id);
+                if (!when)
+                    continue;
+                auto const flag = _locals.find(*when);
+                if (flag == _locals.end() || !flag->second.isInScope || flag->second.owner != id
+                    || flag->second.position > local->second.position || !flag->second.isMutable
+                    || _tree.types()[flag->second.type] != Type { PrimitiveType { Primitive::Bool } })
+                    report(id,
+                           std::format(
+                               "block closes local {} only if local {} is true, but that is no 'bool' that "
+                               "can change and is bound in front of it",
+                               std::to_underlying(closed),
+                               std::to_underlying(*when)));
             }
             return true;
         }

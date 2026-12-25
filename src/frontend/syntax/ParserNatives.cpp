@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <algorithm>
+#include <cstddef>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -14,6 +17,9 @@ namespace endo::frontend::syntax
 
 namespace
 {
+    /// How far to look for the `=` of a type: no name with parameters is longer.
+    constexpr auto MaxHeadTokens = std::size_t { 64 };
+
     // These words have a meaning only in such files, so the table of words does not have them.
     constexpr auto ValWord = std::string_view { "val" };
     constexpr auto MarksWord = std::string_view { "marks" };
@@ -63,6 +69,25 @@ void Parser::parseNativeItem(NativesFile& file)
         file.types.push_back(parseNativeType());
         file.types.back()->range = spanFrom(mark);
         std::get<TypeDecl>(file.types.back()->node).collected = mark;
+    }
+    else if (peek().word == Word::Own && isFollowedBy(Follower::TypeWord))
+    {
+        // One with a `=` in its line has visible parts.
+        auto const line = std::views::iota(std::size_t { 3 }, MaxHeadTokens)
+                          | std::views::transform([&](std::size_t each) { return _cursor.ahead(each); })
+                          | std::views::take_while([&](auto const& token) { return !isBoundary(token); });
+        if (std::ranges::any_of(line, [](auto const& token) { return token.kind == Token::Equal; }))
+        {
+            auto const mark = peek().range;
+            take();
+            file.types.push_back(parseNativeType());
+            file.types.back()->range = spanFrom(mark);
+            std::get<TypeDecl>(file.types.back()->node).owned = mark;
+        }
+        else
+        {
+            file.hiddenTypes.push_back(parseHiddenType());
+        }
     }
     else if (peek().word != Word::Type)
     {
@@ -140,6 +165,18 @@ ClosedType Parser::parseClosedType()
     take();
     auto closedBy = parseMemberName("the function that closes it");
     return { .range = spanFrom(start), .name = std::move(name), .closedBy = std::move(closedBy) };
+}
+
+/// `own type Name<'a>`
+HiddenType Parser::parseHiddenType()
+{
+    auto const start = peek().range;
+    take(); // the `own`
+    take(); // the `type`
+    auto name = parseIdentifier("the name of the type");
+    auto parameters =
+        at(Token::Less) && !isBoundary(peek()) ? parseTypeParameters() : std::vector<TypeParameter> {};
+    return { .range = spanFrom(start), .name = std::move(name), .parameters = std::move(parameters) };
 }
 
 /// `type Module.Name = …`; in other files a type has no module in its name.

@@ -88,7 +88,72 @@ namespace
         std::vector<Expr const*> measures; ///< Those of its `decreases`.
         std::vector<Expr const*> promises; ///< The checks of its `ensures`.
         std::optional<LocalId> result;     ///< What these call the result.
+        /// What gives names to things in front of all that: the parameters with `mut`, and what `old` stands
+        /// for.
+        std::vector<Expr const*> before;
     };
+
+    /// A body in what the front end puts around it.
+    struct Wrapped
+    {
+        std::vector<Expr const*> before; ///< The definitions in front of it.
+        Expr const* body = nullptr;      ///< The body.
+    };
+
+    /// @return Whether an expression is what a parameter stands for, or what is in the `ref` that it is.
+    [[nodiscard]] bool isOfParameter(Tree const& tree, std::span<Param const> params, Expr const& expr)
+    {
+        auto const* const inner =
+            std::holds_alternative<ReadRefExpr>(expr.kind) ? &tree.expr(expr.children.front()) : &expr;
+        auto const* const local = std::get_if<LocalExpr>(&inner->kind);
+        return local != nullptr && std::ranges::contains(params, local->local, &Param::local);
+    }
+
+    /// Takes a body out of what the front end puts around it for parameters with `mut` and `own`, see
+    /// Lowerer::givingBack() and Lowerer::finishing(). A program that looks the same by chance has no clauses
+    /// there.
+    [[nodiscard]] std::optional<Wrapped> unwrapped(Tree const& tree,
+                                                   std::span<Param const> params,
+                                                   Expr const& expr)
+    {
+        if (!std::holds_alternative<BlockExpr>(expr.kind))
+            return std::nullopt;
+        auto parts = expr.children | std::views::transform([&](ExprId id) { return &tree.expr(id); })
+                     | std::ranges::to<std::vector>();
+        auto const isLet = [](Expr const* part) {
+            return std::holds_alternative<LetExpr>(part->kind);
+        };
+        auto const valueOf = [&](Expr const* let) {
+            return &tree.expr(let->children.front());
+        };
+        auto const isCell = [&](Expr const* part) {
+            return isLet(part) && std::holds_alternative<ReadRefExpr>(valueOf(part)->kind)
+                   && isOfParameter(tree, params, *valueOf(part));
+        };
+        auto const take = [&](std::size_t count, Expr const* body) -> std::optional<Wrapped> {
+            parts.resize(count);
+            if (!std::ranges::all_of(parts, isLet))
+                return std::nullopt;
+            return Wrapped { .before = std::move(parts), .body = body };
+        };
+        auto const cells = static_cast<std::size_t>(std::ranges::count_if(parts, isCell));
+        if (cells == 0)
+        {
+            // Another name for a parameter that is closed at the end
+            auto const isRenamed = parts.size() > 1 && std::ranges::any_of(parts, [&](Expr const* part) {
+                                       return isLet(part) && isOfParameter(tree, params, *valueOf(part));
+                                   });
+            return isRenamed ? take(parts.size() - 1, parts.back()) : std::nullopt;
+        }
+        if (std::holds_alternative<TryFinallyExpr>(parts.back()->kind))
+            return take(parts.size() - 1, &tree.expr(parts.back()->children.front()));
+        // The body with a name, one new value for each, and the name
+        if (parts.size() < (2 * cells) + 2)
+            return std::nullopt;
+        auto const place = parts.size() - 2 - cells;
+        auto const* const body = parts[place];
+        return isLet(body) ? take(place, valueOf(body)) : std::nullopt;
+    }
 
     /// A function that is called.
     struct Callee
@@ -170,6 +235,11 @@ namespace
             contract.parts.emplace_back(value->local, match->arms.front().pattern);
             body = &tree.expr(match->arms.front().body);
         }
+        while (auto inner = unwrapped(tree, callee.params, *body))
+        {
+            std::ranges::copy(inner->before, std::back_inserter(contract.before));
+            body = inner->body;
+        }
         contract.needs = checksIn(tree, *body, MarkKind::Requires);
         contract.measures = checksIn(tree, *body, MarkKind::Decreases);
         if (!std::holds_alternative<BlockExpr>(body->kind))
@@ -220,6 +290,8 @@ namespace
                     _current = index;
                     _state = { .path = terms().truth(true), .locals = {} };
                     _functions.clear();
+                    _cells.clear();
+                    _before.clear();
                     bind(function->params);
                     guessMeasure(_running.back(), binding.name, function->params, function->body);
                     evaluate(function->body);
@@ -790,17 +862,34 @@ namespace
                                                      .local = local });
         }
 
-        /// Notes that nobody knows with which arguments a function will be called that has no name.
-        void useWithoutName(LambdaExpr const& lambda, Expr const& expr)
+        /// Asks whether the `requires` of a function without a name holds where it is used.
+        /// @param given What its first parameter gets, and nothing else; none if nobody knows that.
+        void useWithoutName(LambdaExpr const& lambda, Expr const& expr, std::optional<TermId> given)
         {
-            if (!_named.contains(&expr))
-                useAsValue(Callee { .tree = _tree,
-                                    .params = lambda.params,
-                                    .body = expr.children.front(),
-                                    .isTransparent = false,
-                                    .group = {},
-                                    .local = {} },
-                           expr.range);
+            if (_named.contains(&expr))
+                return;
+            auto const callee = Callee { .tree = _tree,
+                                         .params = lambda.params,
+                                         .body = expr.children.front(),
+                                         .isTransparent = false,
+                                         .group = {},
+                                         .local = {} };
+            // Of the other parameters, such as the sum in a `fold`, nothing is known.
+            if (!given || lambda.params.size() != 1
+                || terms()[*given].sort != sortOf(lambda.params.front().type))
+            {
+                useAsValue(callee, expr.range);
+                return;
+            }
+            auto const contract = contractOf(callee);
+            auto needed = std::vector<TermId> {};
+            _contents.assign(1, std::nullopt);
+            inside(callee, contract, { &*given, 1 }, [&] {
+                for (auto const* const need: contract.needs)
+                    needed.push_back(recall(need->children.front()));
+            });
+            for (auto const& [need, condition]: std::views::zip(contract.needs, needed))
+                askCaller(callee, *need, condition, expr.range);
         }
 
         /// Runs something as if it stood in a function, behind its parameters.
@@ -811,15 +900,60 @@ namespace
         {
             auto const* const around = std::exchange(_tree, callee.tree);
             auto const locals = _state.locals;
+            // Its names can have the same numbers.
+            auto const cells = std::exchange(_cells, {});
             for (auto const& [param, argument]: std::views::zip(callee.params, arguments))
                 _state.locals.insert_or_assign(param.local, argument);
             auto const mode = std::exchange(_mode, Mode::Recall);
             for (auto const& [local, pattern]: contract.parts)
                 std::ignore = matches(pattern, _state.locals.at(local));
+            // In a parameter with `mut` is what the caller puts there.
+            for (auto const* const let: contract.before)
+            {
+                auto const& value = tree().expr(let->children.front());
+                auto const isCell = std::holds_alternative<ReadRefExpr>(value.kind);
+                auto const place = isCell ? parameterIn(callee, value) : std::nullopt;
+                auto const known = place && *place < _contents.size() ? _contents[*place] : std::nullopt;
+                _state.locals.insert_or_assign(std::get<LetExpr>(let->kind).local,
+                                               known ? *known : recall(let->children.front()));
+            }
             _mode = mode;
             code();
             _state.locals = locals;
+            _cells = cells;
             _tree = around;
+        }
+
+        /// @param value What reads a parameter that is a `ref`.
+        /// @return The number of the parameter.
+        [[nodiscard]] std::optional<std::size_t> parameterIn(Callee const& callee, Expr const& value) const
+        {
+            auto const* const local = std::get_if<LocalExpr>(&callee.tree->expr(value.children.front()).kind);
+            if (local == nullptr)
+                return std::nullopt;
+            auto const param = std::ranges::find(callee.params, local->local, &Param::local);
+            return param == callee.params.end()
+                       ? std::nullopt
+                       : std::optional { static_cast<std::size_t>(param - callee.params.begin()) };
+        }
+
+        /// Notes what the arguments with `mut` have in front of a call.
+        /// @return Their cells, by the number of the argument.
+        [[nodiscard]] std::map<std::size_t, LocalId> cellsIn(Expr const& call, std::size_t arguments)
+        {
+            auto cells = std::map<std::size_t, LocalId> {};
+            _contents.assign(arguments, std::nullopt);
+            if (_tree != _own || call.children.size() < arguments)
+                return cells;
+            auto const given = std::span { call.children }.last(arguments);
+            for (auto const& [index, child]: std::views::zip(std::views::iota(std::size_t { 0 }), given))
+                if (auto const* const local = std::get_if<LocalExpr>(&tree().expr(child).kind);
+                    local != nullptr && _cells.contains(local->local))
+                {
+                    cells.emplace(index, local->local);
+                    _contents[index] = _before.at(local->local);
+                }
+            return cells;
         }
 
         /// Calls a function with all of its arguments.
@@ -837,6 +971,7 @@ namespace
             if (_mode == Mode::Recall)
                 return result;
             auto const contract = contractOf(callee);
+            auto const cells = cellsIn(place, arguments.size());
             if (arguments.size() != callee.params.size())
             {
                 useAsValue(callee, place.range);
@@ -847,11 +982,26 @@ namespace
                 return result;
             auto needed = std::vector<TermId> {};
             auto promised = terms().truth(true);
+            auto after = std::map<std::size_t, TermId> {};
+            for (auto const& [index, cell]: cells)
+                after.emplace(index, _state.locals.at(cell));
             inside(callee, contract, arguments, [&] {
                 for (auto const* const need: contract.needs)
                     needed.push_back(recall(need->children.front()));
                 if (contract.result)
                     _state.locals.insert_or_assign(*contract.result, result);
+                // Its promises are about what is there when it returns.
+                for (auto const* const let: contract.before)
+                {
+                    auto const& value = tree().expr(let->children.front());
+                    if (!std::holds_alternative<ReadRefExpr>(value.kind))
+                        continue;
+                    auto const index = parameterIn(callee, value);
+                    auto const cell = index ? cells.find(*index) : cells.end();
+                    _state.locals.insert_or_assign(std::get<LetExpr>(let->kind).local,
+                                                   cell == cells.end() ? unknown(value.type)
+                                                                       : after.at(cell->first));
+                }
                 for (auto const* const promise: contract.promises)
                     promised = terms().both(promised, recall(promise->children.front()));
             });
@@ -1147,6 +1297,12 @@ namespace
         {
             for (auto const part: parts)
                 visitBelow(part, [&](Expr const& expr) {
+                    // A call can write to the cell of an argument with `mut`.
+                    auto const* const cell = std::get_if<LocalExpr>(&expr.kind);
+                    if (cell != nullptr && _tree == _own && _cells.contains(cell->local))
+                        if (auto const content = _state.locals.find(cell->local);
+                            content != _state.locals.end())
+                            content->second = unknown(std::get<RefType>(tree().types()[expr.type]).value);
                     auto const* const assignment = std::get_if<AssignExpr>(&expr.kind);
                     auto const* const local =
                         assignment == nullptr ? nullptr : std::get_if<LocalRef>(&assignment->target);
@@ -1386,6 +1542,13 @@ namespace
         {
             useAsValue(calleeOf(kind.local), expr.range);
             auto const local = _state.locals.find(kind.local);
+            if (_tree == _own && _cells.contains(kind.local) && local != _state.locals.end())
+            {
+                // A call gets it, and can put anything into it.
+                _before.insert_or_assign(kind.local, local->second);
+                local->second = unknown(std::get<RefType>(tree().types()[expr.type]).value);
+                return unknown(expr.type);
+            }
             return local == _state.locals.end() ? unknown(expr.type) : local->second;
         }
 
@@ -1445,7 +1608,10 @@ namespace
         {
             if (!kind.isMutable)
                 _named.insert(&tree().expr(expr.children.front()));
-            auto const value = evaluate(expr.children.front());
+            // For an argument with `mut`, the name stands for what is in its cell.
+            auto const isCell = _tree == _own && _cells.contains(kind.local);
+            auto const value = evaluate(isCell ? tree().expr(expr.children.front()).children.front()
+                                               : expr.children.front());
             define(kind.local, kind.name, value);
             if (!kind.isMutable && _mode == Mode::Follow)
                 defineFunction(kind.local, expr.children.front());
@@ -1460,8 +1626,51 @@ namespace
             return unknown(expr.type);
         }
 
+        TermId evaluate(ReadRefExpr const&, Expr const& expr)
+        {
+            auto const* const local = std::get_if<LocalExpr>(&tree().expr(expr.children.front()).kind);
+            if (local != nullptr && _tree == _own && _cells.contains(local->local))
+                if (auto const content = _state.locals.find(local->local); content != _state.locals.end())
+                    return content->second;
+            evaluateChildren(expr);
+            return unknown(expr.type);
+        }
+
+        /// Finds the cells of arguments with `mut` that a block makes. Only calls may get them, and nothing
+        /// keeps one: then what is in them changes only there.
+        void findCells(Expr const& block)
+        {
+            for (auto const& [index, child]: std::views::enumerate(block.children))
+            {
+                auto const& part = tree().expr(child);
+                auto const* const let = std::get_if<LetExpr>(&part.kind);
+                if (let == nullptr || !let->name.empty()
+                    || !std::holds_alternative<NewRefExpr>(tree().expr(part.children.front()).kind))
+                    continue;
+                auto uses = 0;
+                auto allowed = 0;
+                auto const isIt = [&](ExprId id) {
+                    auto const* const local = std::get_if<LocalExpr>(&tree().expr(id).kind);
+                    return local != nullptr && local->local == let->local;
+                };
+                for (auto const later: block.children | std::views::drop(index + 1))
+                    visitBelow(later, [&](Expr const& expr) {
+                        auto const isRead = std::holds_alternative<ReadRefExpr>(expr.kind);
+                        auto const isCall = std::holds_alternative<CallDirectExpr>(expr.kind)
+                                            || std::holds_alternative<CallIndirectExpr>(expr.kind);
+                        auto const count = static_cast<int>(std::ranges::count_if(expr.children, isIt));
+                        uses += count;
+                        allowed += isRead || isCall ? count : 0;
+                    });
+                if (uses == allowed)
+                    _cells.insert(let->local);
+            }
+        }
+
         TermId evaluate(BlockExpr const&, Expr const& expr)
         {
+            if (_tree == _own)
+                findCells(expr);
             auto value = std::optional<TermId> {};
             auto const outside = std::exchange(_lastNeed, std::nullopt);
             for (auto const& [index, child]: std::views::enumerate(expr.children))
@@ -1993,7 +2202,8 @@ namespace
             // Only a call looks into it, see callForall().
             if (_mode == Mode::Recall)
                 return unknown(expr.type);
-            useWithoutName(kind, expr);
+            useWithoutName(
+                kind, expr, given && given->parameter == 0 ? std::optional { given->value } : std::nullopt);
             _running.push_back({ .group = {},
                                  .locals = std::exchange(_namesOfNext, {}),
                                  .measure = {},
@@ -2446,9 +2656,13 @@ namespace
         std::set<Expr const*> _provenByLoop;       ///< All of these.
         std::vector<std::function<void()>> _loops; ///< For the loops around, what evaluateRound() was given.
         State _state;
-        std::vector<TermId> _globals;               ///< The top-level values, as functions see them.
-        std::map<BindingId, TermId> _values;        ///< The same for the top-level code, once they are there.
-        std::map<LocalId, std::string> _names;      ///< What the program calls its locals.
+        std::set<LocalId> _cells; ///< The cells of arguments with `mut`; State::locals has what is in them.
+        std::map<LocalId, TermId> _before; ///< What was in each in front of its call.
+        std::vector<std::optional<TermId>>
+            _contents;                         ///< For the call at hand, what is in each argument with `mut`.
+        std::vector<TermId> _globals;          ///< The top-level values, as functions see them.
+        std::map<BindingId, TermId> _values;   ///< The same for the top-level code, once they are there.
+        std::map<LocalId, std::string> _names; ///< What the program calls its locals.
         std::map<std::string, std::int64_t> _cases; ///< A number for each case of a union.
         std::map<std::string, std::size_t> _texts;  ///< A number for each text in the program.
     };

@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/catalogue/OwnedKinds.hpp>
 #include <frontend/catalogue/ResultSources.hpp>
 #include <frontend/check/EffectScheme.hpp>
 #include <frontend/check/Scheme.hpp>
@@ -166,6 +167,10 @@ struct ModuleType
     /// What it is made of. Nothing before the types are inferred, and if its declaration has an error.
     std::optional<TypeParts> parts;
     bool isCollected = false; ///< Whether it is marked with `gc`, see syntax::TypeDecl::collected.
+    bool isOwned = false;     ///< Whether it is marked with `own`, see syntax::TypeDecl::owned.
+    /// The function behind `closed by`; nothing if there is none, or before the types are inferred.
+    std::optional<OwnedKind> kind;
+    std::set<std::string> changingFields; ///< Its fields with `mut`.
 };
 
 /// What other files can know about a module.

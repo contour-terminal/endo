@@ -196,7 +196,8 @@ jobs:
     - name: Test
       if: matrix.check == 'sanitizers'
       run: ctest --preset clang-debug
-      timeout-minutes: 30
+      # Between 14 and 24 minutes, and more than 30 on a slow runner.
+      timeout-minutes: 45
 
     # A build that silently re-enabled the agent would pass everything above, so
     # assert the feature really is gone from the binary.
@@ -355,6 +356,25 @@ jobs:
     - name: Package size
       shell: bash
       run: ls -l build/clangcl-release/endo-*.msi
+
+    # The tests run in the build tree, which has DLLs that the installer may lack.
+    - name: Start the endo of the installer
+      shell: pwsh
+      run: |
+        $msi = (Get-ChildItem build/clangcl-release/endo-*.msi).FullName
+        $folder = Join-Path $env:RUNNER_TEMP 'endo-of-installer'
+        $unpacked = Start-Process msiexec -ArgumentList '/a', "`"$msi`"", '/qn', "TARGETDIR=`"$folder`"" -Wait -PassThru
+        if ($unpacked.ExitCode -ne 0) { Write-Host "msiexec: $($unpacked.ExitCode)"; exit 1 }
+        $endo = Get-ChildItem $folder -Recurse -Filter endo.exe | Select-Object -First 1
+        $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+        # Some are only loaded when they are needed.
+        foreach ($dll in Get-ChildItem $folder -Recurse -Filter *.dll) {
+          Write-Host "loading $($dll.Name)"
+          [void][System.Runtime.InteropServices.NativeLibrary]::Load($dll.FullName)
+        }
+        & $endo.FullName --version
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+      timeout-minutes: 5
 
     - name: Upload MSI installer
       uses: actions/upload-artifact@v4

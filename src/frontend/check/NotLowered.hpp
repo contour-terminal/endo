@@ -16,6 +16,7 @@ namespace not_lowered
 {
     inline constexpr auto TryToMake = std::string_view { "'try' in front of the name of a type" };
     /// The tree names what the file itself closes by its number at the top level.
+    inline constexpr auto LentPlace = std::string_view { "lending this for a change" };
     inline constexpr auto UseOfParts =
         std::string_view { "'let use' that takes a value apart at the top level" };
     inline constexpr auto ModuleUse = std::string_view { "'let use' at the top level of a module" };

@@ -36,6 +36,19 @@ namespace
         return std::unexpected(failure(action, path, "no path can contain the code point 0"));
     }
 
+    /// Whether relative paths of @p files start in @p directory, as far as the system tells.
+    bool isWhereFilesStart(core::platform::FileSystem const& files, fs::path const& directory)
+    {
+        try
+        {
+            return files.currentPath() == directory;
+        }
+        catch (fs::filesystem_error const&)
+        {
+            return false;
+        }
+    }
+
     /// Whether nothing can be at @p path since a part in front of the last one is a file.
     bool leadsThroughFile(core::platform::FileSystem const& files, fs::path const& path)
     {
@@ -69,7 +82,10 @@ std::expected<std::vector<FileInfo>, std::string> Files::list(std::string_view p
     auto const written = systemPath(Action, read->path);
     if (!written)
         return std::unexpected(written.error());
-    auto const place = fromDirectory(*written);
+    auto const found = fromDirectory(*written);
+    if (!found)
+        return std::unexpected(failure(Action, read->path, found.error()));
+    auto const& place = *found;
 
     auto const lastPart = fromSystemPath(written->filename());
     auto const isPattern = static_cast<bool>(read->matches);
@@ -222,15 +238,21 @@ std::expected<int64_t, std::string> Files::size(std::string_view path) const
 
 bool Files::exists(std::string_view path) const
 {
-    auto const place = toSystemPath(path).transform([&](fs::path const& it) { return fromDirectory(it); });
+    auto const written = toSystemPath(path);
+    if (!written)
+        return false;
+    auto const place = fromDirectory(*written);
     return place && _dependencies.files.exists(*place);
 }
 
 std::expected<void, std::string> Files::remove(std::string_view path) const
 {
-    auto const place = toSystemPath(path).transform([&](fs::path const& it) { return fromDirectory(it); });
-    if (!place)
+    auto const written = toSystemPath(path);
+    if (!written)
         return {};
+    auto const place = fromDirectory(*written);
+    if (!place)
+        return std::unexpected(failure("remove", path, place.error()));
     // With a separator at its end, a link stands for the directory it leads to, which some systems then
     // remove.
     auto const withoutEnd = place->parent_path();
@@ -292,17 +314,21 @@ std::expected<FileInfo, std::error_code> Files::describe(fs::path const& path,
     });
 }
 
-fs::path Files::fromDirectory(fs::path const& path) const
+std::expected<fs::path, std::string> Files::fromDirectory(fs::path const& path) const
 {
     if (path.empty() || path.is_absolute() || path.has_root_directory())
         return path;
-    auto directory = _dependencies.directory.currentDirectory();
-    return directory == _dependencies.files.currentPath() ? path : directory / path;
+    return currentDirectory(_dependencies.directory).transform([&](fs::path const& directory) {
+        return isWhereFilesStart(_dependencies.files, directory) ? path : directory / path;
+    });
 }
 
 std::expected<fs::path, std::string> Files::placeOf(std::string_view action, std::string_view path) const
 {
-    return systemPath(action, path).transform([&](fs::path const& it) { return fromDirectory(it); });
+    return systemPath(action, path).and_then([&](fs::path const& it) {
+        return fromDirectory(it).transform_error(
+            [&](std::string const& reason) { return failure(action, path, reason); });
+    });
 }
 
 std::expected<std::string, std::string> Files::absolute(fs::path const& path) const

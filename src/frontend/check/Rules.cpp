@@ -17,7 +17,7 @@ namespace
         &checkClosedValues,      &checkClosedResults,  &checkUnusedValues, &checkLostResults,
         &checkCapturedVariables, &checkPlaces,         &checkYields,       &checkRecursiveTypes,
         &checkExportedFunctions, &checkOptionValues,   &checkAliases,      &checkReservedNames,
-        &checkCollectedTypes,    &checkConstantFloats,
+        &checkCollectedTypes,    &checkConstantFloats, &checkLending,
     };
 } // namespace
 
@@ -27,9 +27,10 @@ typedtree::Type const* typeOfNode(TypedFile const& file, syntax::NodeId node)
     return found == file.typeOf.end() ? nullptr : &file.types[found->second];
 }
 
-bool mustBeClosed(Catalogue const& catalogue, typedtree::Type const& type)
+bool mustBeClosed(TypedFile const& file, typedtree::Type const& type)
 {
-    return catalogue.ownedKinds().find(type) != nullptr;
+    auto const* const kind = file.ownedKinds.find(type);
+    return kind != nullptr && std::holds_alternative<BuiltinRef>(kind->function);
 }
 
 Ownership checkRules(TypedFile const& file,

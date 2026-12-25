@@ -7,6 +7,8 @@ description: Cells that are shared, files that must be closed, let use and let m
 
 Memory is given back by itself. What a program has to know is which values can change, and which must be closed.
 
+A program can also say that a value has one owner, which `endo check` then watches over: see [Ownership](ownership.md).
+
 ## What Can Change
 
 Texts, numbers, lists, tuples, records and unions never change. So it makes no difference whether two names have the

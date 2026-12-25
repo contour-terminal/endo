@@ -9,6 +9,7 @@
 #include <string_view>
 #include <utility>
 
+#include <frontend/check/Target.hpp>
 #include <typedtree/Types.hpp>
 
 namespace endo::frontend
@@ -18,12 +19,13 @@ namespace endo::frontend
 struct OwnedKind
 {
     std::string finishedBy;      ///< The function that finishes one, as in `closed by File.close`.
+    Target function;             ///< The same function.
     std::string_view verb;       ///< For messages: "close".
     std::string_view participle; ///< "closed".
 };
 
-/// Knows the kinds. Today: each type of the catalogue that is `closed by` a function. A later kind is another
-/// entry.
+/// Knows the kinds: each type of the catalogue that is `closed by` a function, and in a file also those that
+/// it and its modules declare in the same way.
 class OwnedKinds
 {
   public:
@@ -48,12 +50,17 @@ class OwnedKinds
         return known == module->second.end() ? nullptr : &known->second;
     }
 
-    /// @param function The name of a function in the catalogue.
-    /// @return Whether it finishes the values of a kind.
-    [[nodiscard]] bool isFinishing(std::string_view function) const
+    /// Adds the kind of a type of a program.
+    void add(std::string const& module, std::string const& name, OwnedKind kind)
+    {
+        _kinds[module].insert_or_assign(name, std::move(kind));
+    }
+
+    /// @return Whether a function finishes the values of a kind.
+    [[nodiscard]] bool isFinishing(Target const& function) const
     {
         return std::ranges::any_of(_kinds | std::views::values, [&](auto const& kinds) {
-            return std::ranges::contains(kinds | std::views::values, function, &OwnedKind::finishedBy);
+            return std::ranges::contains(kinds | std::views::values, function, &OwnedKind::function);
         });
     }
 

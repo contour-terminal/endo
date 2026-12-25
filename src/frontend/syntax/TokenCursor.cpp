@@ -57,6 +57,7 @@ namespace
         WordInfo { .text = "mutable", .word = Word::Mutable, .role = WordRole::Contextual },
         WordInfo { .text = "of", .word = Word::Of, .role = WordRole::Continuation },
         WordInfo { .text = "open", .word = Word::Open, .role = WordRole::Contextual },
+        WordInfo { .text = "own", .word = Word::Own, .role = WordRole::Contextual },
         WordInfo { .text = "passthrough", .word = Word::Passthrough, .role = WordRole::Keyword },
         WordInfo { .text = "private", .word = Word::Private, .role = WordRole::Contextual },
         WordInfo { .text = "rec", .word = Word::Rec, .role = WordRole::Keyword },

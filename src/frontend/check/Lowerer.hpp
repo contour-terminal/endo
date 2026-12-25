@@ -155,6 +155,9 @@ class Lowerer
         std::unordered_map<LocalId, GenericName> generics; ///< The locals of the source that are generic.
         /// TopLevelInfo::clauses for the locals of the source that are variables.
         std::unordered_map<LocalId, syntax::Clauses const*> variables;
+        /// For a parameter with `mut` whose value has to be closed, by its variable: the `ref` of the caller.
+        /// It always has the current value, so that the caller can close that if this function fails.
+        std::unordered_map<LocalId, LocalId> cells;
         std::vector<Frame> frames; ///< The function and the lambdas around this place.
         std::vector<Exit> exits;   ///< The functions and `try`s around this place; none in `main`.
         uint32_t tryCount = 0;     ///< The number of `try`s so far.
@@ -240,7 +243,7 @@ class Lowerer
     void top(syntax::Stmt const& statement, syntax::ModuleDecl const& module);
     void topFunction(syntax::Let const& let, syntax::Binding const& binding, TopLevelRef target);
     void topValue(syntax::Let const& let, syntax::Binding const& binding, SourceRange range);
-    void closeAtEnd(syntax::Pattern const& target);
+    void closeAtEnd(syntax::Pattern const& target, std::optional<typedtree::BindingId> when);
     void addTopValue(syntax::Let const& let, syntax::Pattern const& name);
 
     /// @return Whether the bindings of the top level stay when the file has run, as those of a session file
@@ -353,7 +356,7 @@ class Lowerer
                                 SourceRange range);
     /// Lowers the right side of an assignment, with checks of the conditions in the type of the variable.
     /// @param clauses Those of its definition; null if it has none.
-    [[nodiscard]] ExprId assignedValue(syntax::Expr const& value, syntax::Clauses const* clauses);
+    [[nodiscard]] ExprId assignedValue(ExprId value, syntax::Clauses const* clauses, SourceRange range);
     /// Notes in front of each round, or behind the loop, what is known of the variables that a loop assigns
     /// to: each assignment has looked at the conditions in their types.
     void addKnownOfVariables(std::vector<ExprId>& statements, syntax::Stmt const& loop);
@@ -457,8 +460,17 @@ class Lowerer
             SourceRange range;    ///< The place of the pattern.
         };
 
+        /// A parameter with `mut`, which the function works on in a variable of its own.
+        struct Lent
+        {
+            LocalId cell {};                ///< The parameter, a `ref`.
+            LocalId variable {};            ///< The variable.
+            syntax::Pattern const* name {}; ///< Its name.
+        };
+
         std::vector<typedtree::Param> params;
         std::vector<Part> parts;
+        std::vector<Lent> lent;
     };
 
     /// @return How many parameters stand in front of a `...rest`; nothing if there is none.
@@ -471,7 +483,100 @@ class Lowerer
                                       FunctionParts const& function,
                                       TypeId result);
     /// @return The body between the checks of its clauses.
-    [[nodiscard]] ExprId betweenClauses(FunctionParts const& function, TypeId result);
+    [[nodiscard]] ExprId betweenClauses(FunctionParts const& function, TypeId result, Position position);
+
+    // }}}
+    // {{{ LowererLending.cpp: values that are lent for a change
+
+    /// An argument with `mut`.
+    struct LentArgument
+    {
+        syntax::Expr const* place {}; ///< The name or field that gets the new value.
+        LocalId cell {};              ///< The `ref` that the function gets.
+        ExprId initial {};            ///< The value in front of the call.
+    };
+
+    /// When a condition of a changed record is checked.
+    enum class FieldCheck : uint8_t
+    {
+        Later, ///< Not here, since another part of it changes, too.
+        Now,
+    };
+
+    /// Lowers an argument with `mut`. The call around it writes the new value back, see withLent().
+    [[nodiscard]] ExprId lend(syntax::Expr const& place);
+    /// @param arguments What a call lends.
+    /// @param call The call.
+    /// @return It, with the cells in front of it, and the new values written behind it.
+    [[nodiscard]] ExprId withLent(std::span<LentArgument const> arguments, ExprId call);
+    /// Assigns to a local variable.
+    [[nodiscard]] ExprId assignLocal(LocalId local, ExprId value, SourceRange range);
+    /// Gives a name, or a field of what a name has, another value.
+    [[nodiscard]] ExprId store(syntax::Expr const& place, ExprId value, FieldCheck check, SourceRange range);
+    /// Computes what `old` stands for in the promises of a function, in front of its body.
+    /// @param statements Receives that.
+    void addOldValues(std::vector<ExprId>& statements, syntax::Clauses const* clauses);
+    /// Lowers a body in which the parameters with `mut` are variables, and gives the new values back behind
+    /// it.
+    [[nodiscard]] ExprId givingBack(Parameters const& parameters,
+                                    FunctionParts const& function,
+                                    TypeId result,
+                                    std::function<ExprId(Position)> const& lowerBody);
+
+    // }}}
+    // {{{ LowererOwners.cpp: names that finish their value at their end, see OwnerEnds
+
+    /// What tells while the program runs whether a name still has its value: a `bool`.
+    using Flag = std::variant<LocalRef, TopLevelRef>;
+
+    /// @return Whether a name finishes its value at its end; nothing if it does not.
+    [[nodiscard]] std::optional<OwnerEnds::Holds> endOf(syntax::Pattern const& name) const;
+    /// Makes the flag of a local name.
+    /// @param statements Receives the statement that defines it.
+    /// @return It; nothing if the name always has its value at its end.
+    std::optional<LocalId> addFlag(syntax::Pattern const& name, std::vector<ExprId>& statements);
+    /// The same for a name at the top level.
+    std::optional<typedtree::BindingId> addTopFlag(syntax::Pattern const& name);
+    /// @return A statement that says whether a name has its value from now on.
+    [[nodiscard]] ExprId setFlag(Flag const& flag, bool hasValue, SourceRange range);
+    /// Gives the value of an expression on, after which its name does not have it any more.
+    [[nodiscard]] ExprId handedOver(syntax::Expr const& expr, syntax::NodeId name, ExprId value);
+    /// @return What closes a value of a type that ends without a word; nothing for all others.
+    [[nodiscard]] std::optional<typedtree::Target> endingOf(TypeId type);
+    /// Lowers a part of something that is made only when all parts are there, such as an argument. If it
+    /// hands a name over, the name keeps its value until then, see protect().
+    [[nodiscard]] ExprId lowerPart(syntax::Expr const& expr);
+
+    /// What is computed in front of something that takes values over.
+    struct Protected
+    {
+        std::vector<ExprId> before;
+        std::vector<typedtree::LocalCleanup> cleanup;
+    };
+
+    /// Makes sure that somebody closes each of several values if computing a later one fails.
+    /// @param values The values, as they are computed; replaced by names if necessary.
+    void protect(std::span<ExprId*> values, Protected& result);
+    /// Puts what is computed in front of an expression there.
+    [[nodiscard]] ExprId behind(Protected before, ExprId last);
+    /// Lowers the parts of something, and makes it of them.
+    [[nodiscard]] ExprId gathered(std::span<syntax::Expr const* const> parts,
+                                  std::function<ExprId(std::vector<ExprId>)> const& make);
+    /// Finishes the old value of a name in front of an assignment.
+    /// @param assign Makes the assignment from the new value.
+    [[nodiscard]] ExprId replacing(syntax::Expr const& expr,
+                                   syntax::Expr const& name,
+                                   syntax::NodeId pattern,
+                                   ExprId value,
+                                   std::function<ExprId(ExprId)> const& assign);
+    /// Lowers a body, and finishes the names behind it that still have their value then.
+    /// @param names Those that exist already, such as parameters.
+    /// @param lowerBody Lowers it, when the names have their values.
+    [[nodiscard]] ExprId finishing(std::span<syntax::Pattern const* const> names,
+                                   TypeId result,
+                                   SourceRange range,
+                                   Position position,
+                                   std::function<ExprId(Position)> const& lowerBody);
     /// @return Code that stops the program if a condition does not hold.
     [[nodiscard]] ExprId checkOf(syntax::Expr const& condition, typedtree::MarkKind kind, SourceRange range);
     /// Adds the checks of all clauses of a kind.
@@ -625,15 +730,12 @@ class Lowerer
     [[nodiscard]] ExprId tuplePart(ExprId value, std::string_view name, SourceRange range);
     [[nodiscard]] std::vector<typedtree::Arm> armsOf(std::span<syntax::Arm const> arms, Position position);
 
-    /// The names and values of fields, as they are written.
-    struct Fields
-    {
-        std::vector<std::string> names; ///< The names.
-        std::vector<ExprId> values;     ///< The value of each one.
-    };
-
-    /// @param before What is computed before the values.
-    [[nodiscard]] Fields fieldsOf(std::span<syntax::FieldInit const> fields, std::vector<ExprId> before = {});
+    /// Lowers the values of fields, and makes something of them and their names.
+    /// @param base What is computed in front of them; null if there is nothing.
+    [[nodiscard]] ExprId withFields(
+        syntax::Expr const* base,
+        std::span<syntax::FieldInit const> fields,
+        std::function<ExprId(std::vector<std::string>, std::vector<ExprId>)> const& make);
 
     // }}}
     // {{{ LowererWrapped.cpp: options and results
@@ -803,6 +905,8 @@ class Lowerer
         std::size_t next = 0;                   ///< The number of arguments, without that before a `.`.
     };
 
+    /// Takes those out of the lent arguments that a call gets.
+    [[nodiscard]] std::vector<LentArgument> takeLent(std::span<Given const> given);
     /// @return An expression as a function, with the arguments that it has if it is a call.
     [[nodiscard]] Application applicationOf(syntax::Expr const& expr);
     /// @return An expression as a function without arguments.
@@ -883,10 +987,19 @@ class Lowerer
     std::vector<LocalId> _placeholders;              ///< What `_` stands for, the innermost last.
     std::vector<ExprId> _main;                       ///< The statements of `main` so far.
     std::vector<typedtree::BindingCleanup> _cleanup; ///< What is closed at the end of `main`.
-    std::set<std::string_view> _reported;            ///< What was reported as not supported.
-    bool _isBroken = false;                          ///< Whether an internal error was reported.
-    std::optional<LocalId> _clauseResult;            ///< What `result` or `self` is in the clause at hand.
-    std::size_t _exprCount = 0;                      ///< The number of expressions in the tree.
+    std::unordered_map<syntax::NodeId, LocalId>
+        _oldValues; ///< What each call of `old` in a promise stands for.
+    std::unordered_map<ExprId, LentArgument>
+        _lent;                                 ///< The lent arguments of calls that are not finished yet.
+    std::unordered_map<ExprId, Flag> _pending; ///< Values that are handed over once all others are computed.
+    std::optional<syntax::NodeId> _partAtHand; ///< The part that lowerPart() is at.
+    std::unordered_map<syntax::NodeId, Flag> _flags; ///< By the pattern of the name.
+    uint32_t _topFlagCount =
+        0; ///< How many flags are at the top level. They stand behind all other values there.
+    std::set<std::string_view> _reported; ///< What was reported as not supported.
+    bool _isBroken = false;               ///< Whether an internal error was reported.
+    std::optional<LocalId> _clauseResult; ///< What `result` or `self` is in the clause at hand.
+    std::size_t _exprCount = 0;           ///< The number of expressions in the tree.
 };
 
 } // namespace endo::frontend

@@ -69,3 +69,23 @@ test('only the first of many mistakes have their line', () => {
     assert.ok(diagnostics.length >= 300);
     assert.equal(diagnostics.filter(({ text }) => text !== '').length, 100);
 });
+
+test('the words of a program are known, also with a mistake and with a module', () => {
+    const [Keyword, Comment, Variable, Function, Type] = [0, 2, 5, 6, 8];
+    const Definition = 1;
+    const source = 'import Tools\n// 😀 note\nlet x: i64 = Tools.twice 2\nlet y = \n';
+    const parts = playground.colours(source, 'test.endo', { Tools: 'let twice (n: i64): i64 = n * 2\n' });
+    const kindOf = (line, word) => {
+        const start = source.split('\n')[line].indexOf(word);
+        return parts.find((part) => part[0] === line && part[1] === start && part[2] === word.length)?.slice(3);
+    };
+    assert.deepEqual(kindOf(0, 'import'), [Keyword, 0]);
+    // As long as JavaScript counts it.
+    assert.deepEqual(kindOf(1, '// 😀 note'), [Comment, 0]);
+    assert.deepEqual(kindOf(2, 'x'), [Variable, Definition]);
+    assert.equal(kindOf(2, 'i64')[0], Type);
+    assert.equal(kindOf(2, 'twice')[0], Function);
+    assert.deepEqual(kindOf(3, 'let'), [Keyword, 0]);
+    // Without the module, nobody knows what `twice` is.
+    assert.notDeepEqual(playground.colours(source, 'test.endo'), parts);
+});

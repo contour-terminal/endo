@@ -18,7 +18,7 @@ the engine learn nothing about ownership, and a program that passes the checker 
 | # | Decision | Reason |
 |---|---|---|
 | B1 | **How a parameter takes its value is part of the function type:** `enum class Passing : uint8_t { Look, Change, Take }` in the checker's types. Two function types with different modes are different types | A function given as a value must not lose the word |
-| B2 | It is **not** in the typed tree. The lowering replaces it: `Take` is a plain argument, `Change` a value in and a pair of result and value out | No new version of the tree; the engine and other readers stay as they are |
+| B2 | It is **not** in the typed tree. The lowering replaces it: `Take` is a plain argument, `Change` a `ref` that only this call has. The caller puts the value in and takes the new one out when the call has returned | No new version of the tree. A pair of result and value was the first idea, but `mut T -> 'a` would then have another shape if `'a` stands for a function |
 | B3 | The checker looks at one function at a time, and at calls only through signatures | Time grows with the size of the program; the message is always about one function |
 | B4 | A state per **path** (`c`, `c.pending`, `rows[i]`), not per name. Two elements of one list overlap always | The design: two fields can be lent at once, two elements cannot |
 | B5 | States: `Here`, `LentToLook(n)`, `LentToChange`, `Gone`. Where ways meet, `Gone` wins, and the value is finished on the ways where it was still there | "A value that is handed over on some ways only is finished on the others" |
@@ -108,7 +108,7 @@ formatter, highlighters, `src/ide/Words.cpp`.
 
 - Paths of fields and elements; a field declared `mut` is written through a `let mut` or `mut` name; a `where` of the
   type is checked at the end of each statement that wrote a field.
-- Lowering: the callee returns its result and the new value; the caller writes it back at once. A top-level `let mut`
+- Lowering: the callee gets a `ref` of its own (B2); the caller writes the new value back at once. A top-level `let mut`
   goes by value, too.
 - [ ] Tests: `swap (mut c.a) (mut c.b)`; `f (mut rows[i]) (mut rows[j])` (error, names `Buffer.swap`); a failed check in
   the callee leaves the caller's value as it was; `mut i64` given a `Port` (error).

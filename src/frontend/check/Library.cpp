@@ -46,7 +46,8 @@ std::expected<CheckedLibrary, std::vector<Diagnostic>> checkLibrary(std::span<Li
         auto const& file = files[count];
         if (std::filesystem::path { file.name }.extension() == ".endoi")
             continue;
-        auto catalogue = Catalogue::load(files.first(count), limits);
+        auto catalogue = Catalogue::load(
+            files.first(count), limits, {}, MissingLimits::Allowed, PrivateFunctions::ForLibrary);
         if (!catalogue)
             return std::unexpected { std::move(catalogue).error() };
 

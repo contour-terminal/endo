@@ -55,7 +55,9 @@ namespace
 
         void operator()(typedtree::FunctionType& type) const
         {
-            type = { .parameter = parts[0], .result = parts[1] };
+            // What it does with its parameter stays.
+            type.parameter = parts[0];
+            type.result = parts[1];
         }
 
         void operator()(typedtree::ListType& type) const { type.element = parts[0]; }
@@ -85,6 +87,17 @@ namespace
 typedtree::Type withParts(typedtree::Type type, std::span<TypeId const> parts)
 {
     std::visit(PartWriter { parts }, type);
+    return type;
+}
+
+typedtree::Type inTree(typedtree::Type type, typedtree::TypeTable& types)
+{
+    if (auto* const function = std::get_if<typedtree::FunctionType>(&type))
+    {
+        if (function->passing == typedtree::Passing::Change)
+            function->parameter = types.intern(typedtree::RefType { function->parameter });
+        function->passing = typedtree::Passing::Look;
+    }
     return type;
 }
 
@@ -135,7 +148,7 @@ typedtree::UsedFunction TreeUses::describe(std::string_view name)
             auto parts = typedtree::partsOf(type);
             for (auto& part: parts)
                 part = ids[std::to_underlying(part)];
-            ids.push_back(types.intern(withParts(type, parts)));
+            ids.push_back(types.intern(inTree(withParts(type, parts), types)));
         }
         result.type = ids[std::to_underlying(known->type.type)];
         result.arity = known->arity;
@@ -235,11 +248,18 @@ typedtree::UsedFunction const* TreeUses::accessor(ImportRef const& property, syn
 std::optional<typedtree::Target> TreeUses::closingFunctionOf(TypeId type)
 {
     auto const* const named = std::get_if<typedtree::NamedType>(&_tree.types()[type]);
-    auto const* const known =
-        named == nullptr || named->module != BuiltinModule ? nullptr : _catalogue.findType(named->name);
-    if (known == nullptr || known->closedBy.empty())
+    auto const* const kind = named == nullptr ? nullptr : _declarations.kindOf(*named);
+    if (kind == nullptr)
         return std::nullopt;
-    return typedtree::toTarget(function(known->closedBy).target);
+    if (auto const* const builtin = std::get_if<BuiltinRef>(&kind->function))
+        return typedtree::toTarget(function(builtin->name).target);
+    if (auto const* const other = std::get_if<ImportRef>(&kind->function))
+    {
+        if (import(*other) == nullptr)
+            return std::nullopt;
+        return typedtree::Target { *other };
+    }
+    return typedtree::Target { std::get<TopLevelRef>(kind->function) };
 }
 
 bool TreeUses::declareImported(TypeName const& name)
@@ -270,16 +290,30 @@ bool TreeUses::declare(std::string const& name)
     auto const* const known = _catalogue.findType(name);
     if (known == nullptr)
         return false;
+    // One with type arguments comes once for each kind of them.
+    if (auto const done = _builtinTypes.find(name); done != _builtinTypes.end())
+        return done->second;
+    // It can stand in its own fields.
+    _builtinTypes.emplace(name, true);
+    auto const isComplete = declareNew(*known);
+    _builtinTypes.insert_or_assign(name, isComplete);
+    return isComplete;
+}
+
+bool TreeUses::declareNew(CatalogueType const& known)
+{
+    auto const& name = known.name;
     auto declaration = typedtree::UsedType { .module = std::string { BuiltinModule }, .name = name };
-    if (!known->closedBy.empty())
-        declaration.closedBy = BuiltinRef { known->closedBy };
-    if (known->declaration == nullptr)
+    if (!known.closedBy.empty())
+        declaration.closedBy = BuiltinRef { known.closedBy };
+    if (known.declaration == nullptr)
     {
         declaration.definition = typedtree::OpaqueDecl {};
+        declaration.parameters = known.parameters;
         _tree.useType(std::move(declaration));
         return true;
     }
-    if (auto const* const choice = std::get_if<syntax::UnionDecl>(&known->declaration->definition))
+    if (auto const* const choice = std::get_if<syntax::UnionDecl>(&known.declaration->definition))
     {
         auto cases = typedtree::UnionDecl {};
         for (auto const& each: choice->cases)
@@ -288,8 +322,8 @@ bool TreeUses::declare(std::string const& name)
         _tree.useType(std::move(declaration));
         return true;
     }
-    auto const* const record = std::get_if<syntax::RecordDecl>(&known->declaration->definition);
-    if (record == nullptr || !known->declaration->parameters.empty())
+    auto const* const record = std::get_if<syntax::RecordDecl>(&known.declaration->definition);
+    if (record == nullptr || !known.declaration->parameters.empty())
         return false;
     auto fields = typedtree::RecordDecl {};
     for (auto const& field: record->fields)
@@ -301,7 +335,7 @@ bool TreeUses::declare(std::string const& name)
     }
     auto isComplete = true;
     for (auto const& field: fields.fields)
-        isComplete = type(field.type) && isComplete;
+        isComplete = this->type(field.type) && isComplete;
     declaration.definition = std::move(fields);
     _tree.useType(std::move(declaration));
     return isComplete;

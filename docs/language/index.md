@@ -6,8 +6,9 @@ description: What the language of Endo is, and how a program in it looks.
 # The Endo Language
 
 The language of Endo is statically typed, looks much like F#, and has commands as in a
-shell. A script with a mistake in its names or types does not start at all. A number that gets
-too large, a wrong index or a command that fails is still noticed only when the script runs. `init.endo` and the
+shell. A script with a mistake in its names or types does not start at all, and neither does one that is not
+[proven](../safety.md): a number that can get too large, an index that can be wrong or a contract that can be broken is an
+error before it runs. A command that fails is noticed when the script runs. `init.endo` and the
 other [session files](modules-and-imports.md#kinds-of-files), which the shell runs by itself, are meant to leave out
 only the faulty statements.
 
@@ -46,8 +47,9 @@ ok: 1 file, no errors
 not verified: 2 places still need a proof
 ```
 
-The first line means that names and types are right, except for the types in `requires`, `where` and the like. The
-second one is about what `endo check` cannot tell yet: that the division cannot go wrong. [Checking files](check.md) explains each line.
+The first line means that names and types are right. The second one counts what only a proof can tell, such as that the
+division cannot go wrong. `endo check --prove` proves these two, and so does `endo average.endo` before it runs the
+script. [Checking files](check.md) explains each line.
 
 ## An Error
 
@@ -86,17 +88,19 @@ proposal.
 
 ## What Is Checked
 
-| | Today |
+| | By `endo check` |
 |---|---|
 | names, types, sizes of numbers | checked; a mistake is an error |
 | a `match` covers every case | checked; a missing case is an error |
 | a `result` is not ignored | checked; an ignored one is an error |
-| whole numbers stay in range, no division by zero, `xs[i]` exists | not checked. When the program runs, such a place is tested, and the program stops with a message if the test fails |
+| whole numbers stay in range, no division by zero, `xs[i]` exists | counted, and proven with `--prove` |
 | [effects](effects.md): a file says what it does | checked; a missing one is an error |
 | loops and recursion end | checked, or the program says `uses diverge`. If only a number shows it, the place is listed, since that needs a proof |
-| `requires`, `ensures`, `where` and other [contracts](contracts.md) | their types and effects are checked. When the program runs, each condition is tested, and the program stops with a message if it is false |
+| `requires`, `ensures`, `where` and other [contracts](contracts.md) | their types and effects are checked, and the conditions proven with `--prove` |
 
-With `--prove`, `endo check` [proves](check.md#proving) what is left open here, or rejects the program.
+`endo FILE` asks for all of it, the [proofs](contracts.md#running-only-what-is-proven) included, before it runs the file.
+With the line `without proof` in the file, and at the prompt, these places are tested while the program runs instead, and
+a wrong one stops it with a message.
 
 ## The Prompt
 

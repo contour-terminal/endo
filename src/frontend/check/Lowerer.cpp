@@ -26,8 +26,6 @@ namespace
     [[nodiscard]] typedtree::TypeTable withModule(typedtree::TypeTable const& types,
                                                   std::string const& module)
     {
-        if (module.empty())
-            return types;
         auto result = typedtree::TypeTable {};
         for (auto const index: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(types.size())))
         {
@@ -35,7 +33,9 @@ namespace
             if (auto* const named = std::get_if<typedtree::NamedType>(&type);
                 named != nullptr && named->module.empty())
                 named->module = module;
-            // Each type keeps its number, since the parts stand in front of it in both tables.
+            type = inTree(std::move(type), result);
+            // Each type keeps its number, since the parts, and the `ref` for a `mut`, stand in front of it in
+            // both tables.
             std::ignore = result.intern(std::move(type));
         }
         return result;
@@ -105,6 +105,14 @@ std::optional<typedtree::Tree> Lowerer::run() &&
     collectTopLevel(_file.resolved.file.statements);
     leaveOut(clausesOfMain(_file.resolved.file.statements));
     lowerTop(_file.resolved.file.statements);
+    for ([[maybe_unused]] auto const index: std::views::iota(uint32_t { 0 }, _topFlagCount))
+        _tree.addBinding({ .name = {},
+                           .type = primitive(Primitive::Bool),
+                           .generics = {},
+                           .isMutable = true,
+                           .outlivesCommand = outlivesCommand(),
+                           .isPrivate = true,
+                           .definition = typedtree::Value {} });
     if (!_reported.empty() || _isBroken)
         return std::nullopt;
     _tree.setMain({ .statements = std::move(_main),

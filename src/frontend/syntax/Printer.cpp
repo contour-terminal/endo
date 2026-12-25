@@ -47,6 +47,9 @@ namespace
     /// What an argument is called for each ArgumentKind, in its order.
     constexpr auto ArgumentKindNames = std::to_array<std::string_view>({ "word", "value", "splat", "split" });
 
+    /// What stands in front of a parameter for each Passing, in its order.
+    constexpr auto PassingNames = std::to_array<std::string_view>({ "", "mut ", "own " });
+
     /// The name of a quantity in the printed form, in the order of Quantity.
     constexpr auto QuantityNames = std::to_array<std::string_view>({ "size", "time" });
 
@@ -98,11 +101,15 @@ namespace
 
         void write(FunctionTypeParameter const& parameter)
         {
+            write(parameter.passing);
             if (parameter.name.empty())
                 write(parameter.type);
             else
                 list(":", parameter.name, parameter.type);
         }
+
+        /// The word of a parameter that is not only looked at.
+        void write(Passing passing) { write(entryOf(PassingNames, passing)); }
 
         void write(FunctionType const& type) { list("->", type.parameters, type.result, type.uses); }
 
@@ -187,7 +194,13 @@ namespace
 
         void write(PlaceholderLambda const& lambda) { list("lambda", "_", lambda.body); }
 
-        void write(Paren const& paren) { write(paren.inner); }
+        void write(Paren const& paren)
+        {
+            if (paren.lending)
+                list("mut", paren.inner);
+            else
+                write(paren.inner);
+        }
 
         void write(Tuple const& tuple) { list("tuple", tuple.elements); }
 
@@ -243,6 +256,7 @@ namespace
         {
             if (parameter.kind == ParameterKind::Variadic)
                 write("...");
+            write(parameter.passing);
             if (parameter.type)
                 list(":", parameter.pattern, parameter.type);
             else
@@ -414,6 +428,7 @@ namespace
 
         void write(FieldDecl const& field)
         {
+            write(field.changing ? "mut " : "");
             if (field.name.empty())
                 write(field.type);
             else
@@ -430,7 +445,14 @@ namespace
 
         void write(TypeDecl const& declaration)
         {
-            sequence(declaration.collected ? "(type gc" : "(type", declaration.name, declaration.parameters);
+            auto const* const plain = declaration.owned ? "(type own" : "(type";
+            auto const* const word = declaration.collected ? "(type gc" : plain;
+            sequence(word, declaration.name, declaration.parameters);
+            if (declaration.closing)
+            {
+                sequenceBehind("closed-by");
+                sequenceBehind(declaration.closing);
+            }
             std::visit([this](auto const& definition) { this->sequenceBehind(definition); },
                        declaration.definition);
             if (declaration.condition)

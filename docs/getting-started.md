@@ -185,6 +185,7 @@ endo --no-profile
 
 ## Next Steps
 
+- [Safety](safety.md) -- How Endo proves a script before it runs, with contracts and effects
 - [Shell Features](shell/index.md) -- Learn about interactive features, builtins, and
   structured output
 - [Language Reference](language/index.md) -- Deep dive into the Endo language

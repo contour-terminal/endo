@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a function that changes its argument can be given on
+# expect: 7
+# mode: check
+
+uses console
+
+let twice (f: mut i64 -> unit) (n: mut i64): unit =
+    f (mut n)
+    f (mut n)
+
+let addThree (n: mut i64): unit = n <- n + 3
+
+let mut n = 1
+twice addThree (mut n)
+println n

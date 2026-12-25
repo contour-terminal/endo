@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/check/TypeAliases.hpp>
 #include <frontend/check/TypeOutput.hpp>
 
 namespace endo::frontend
@@ -24,12 +25,17 @@ namespace
     using typedtree::TypeTable;
 
     /// Makes a type of the typed tree.
-    [[nodiscard]] typedtree::Type typeOfKind(TermKind kind, std::vector<TypeId> parts)
+    /// @param passing For a function, what it does with its argument.
+    [[nodiscard]] typedtree::Type typeOfKind(TermKind kind,
+                                             std::vector<TypeId> parts,
+                                             typedtree::Passing passing)
     {
         switch (kind)
         {
             case TermKind::Function:
-                return typedtree::FunctionType { .parameter = parts[0], .result = parts[1] };
+                return typedtree::FunctionType { .parameter = parts[0],
+                                                 .result = parts[1],
+                                                 .passing = passing };
             case TermKind::List: return typedtree::ListType { parts[0] };
             case TermKind::Option: return typedtree::OptionType { parts[0] };
             case TermKind::Result: return typedtree::ResultType { .ok = parts[0], .error = parts[1] };
@@ -40,18 +46,29 @@ namespace
         }
     }
 
+    /// Whether a type says what a function does with its arguments.
+    enum class Modes : uint8_t
+    {
+        ForTree, ///< Only `mut`, since such an argument has another type in the tree, see inTree().
+        Written, ///< Yes.
+    };
+
     /// Converts the types of one definition at the top level, or of a generic one inside of it.
     class TypeConverter
     {
       public:
         /// @param unifier Has the types.
         /// @param types Receives them.
-        TypeConverter(Unifier& unifier, TypeTable& types): _unifier { unifier }, _types { types } {}
+        /// @param modes Whether the types have the modes of parameters.
+        TypeConverter(Unifier& unifier, TypeTable& types, Modes modes):
+            _unifier { unifier }, _types { types }, _modes { modes }
+        {
+        }
 
         /// @param outer Converts the types around the definition; must outlive this object. Its variables are
         ///        known in here too, and those of this one get the numbers behind them.
         explicit TypeConverter(TypeConverter& outer):
-            _unifier { outer._unifier }, _types { outer._types }, _outer { &outer }
+            _unifier { outer._unifier }, _types { outer._types }, _modes { outer._modes }, _outer { &outer }
         {
         }
 
@@ -137,7 +154,16 @@ namespace
                 parts.push_back(*known);
             }
             if (kind != TermKind::Named)
-                return _types.intern(typeOfKind(kind, std::move(parts)));
+            {
+                auto passing =
+                    kind == TermKind::Function ? _unifier.passingOf(type) : typedtree::Passing::Look;
+                if (_modes == Modes::ForTree && passing == typedtree::Passing::Take)
+                    passing = typedtree::Passing::Look;
+                // What the tree needs has to stand in front of it.
+                if (_modes == Modes::ForTree && passing == typedtree::Passing::Change)
+                    std::ignore = _types.intern(typedtree::RefType { parts[0] });
+                return _types.intern(typeOfKind(kind, std::move(parts), passing));
+            }
             auto const& name = _unifier.nameOf(type);
             return _types.intern(typedtree::NamedType {
                 .module = name.module, .name = name.name, .arguments = std::move(parts) });
@@ -145,6 +171,7 @@ namespace
 
         Unifier& _unifier;
         TypeTable& _types;
+        Modes _modes;
         TypeConverter* _outer = nullptr; ///< Converts the types around this definition.
         uint32_t _count = 0;             ///< The number of variables, if there is nothing around it.
         std::unordered_map<TermId, uint32_t> _numbers;
@@ -167,7 +194,7 @@ namespace
     [[nodiscard]] std::optional<Scheme> schemeFrom(Unifier& unifier, InferredScheme const& scheme)
     {
         auto result = Scheme {};
-        auto converter = TypeConverter { unifier, result.types };
+        auto converter = TypeConverter { unifier, result.types, Modes::Written };
         converter.addVariables(scheme.variables);
         auto const type = converter.convert(scheme.type);
         if (!type)
@@ -253,12 +280,17 @@ namespace
     class TypeOutput
     {
       public:
-        TypeOutput(TypedFile& file, InferredTypes const& types, Unifier& unifier, TypeErrors& errors):
+        TypeOutput(TypedFile& file,
+                   InferredTypes const& types,
+                   DeclaredTypes const& declared,
+                   Unifier& unifier,
+                   TypeErrors& errors):
             _file { file },
             _inferred { types },
             _unifier { unifier },
+            _aliases { declared, unifier },
             _errors { errors },
-            _main { unifier, file.types }
+            _main { unifier, file.types, Modes::ForTree }
         {
         }
 
@@ -306,7 +338,7 @@ namespace
         void visitBinding(syntax::Binding const& binding)
         {
             _hasTooLarge = false;
-            auto own = TypeConverter { _unifier, _file.types };
+            auto own = TypeConverter { _unifier, _file.types, Modes::ForTree };
             auto const* const scheme = schemeAt(binding.target->id);
             auto const hasOwn =
                 !binding.parameters.empty() || (scheme != nullptr && !scheme->variables.empty());
@@ -365,6 +397,23 @@ namespace
             _file.generics.emplace(node, std::move(generics));
         }
 
+        /// @return What a function does with each argument, up to the last one that it does not only look at.
+        [[nodiscard]] std::vector<typedtree::Passing> modesOf(TermId type) const
+        {
+            auto modes = std::vector<typedtree::Passing> {};
+            auto count = std::size_t { 0 };
+            // A function type can have a name.
+            for (type = _aliases.plain(type); _unifier.kind(type) == TermKind::Function;
+                 type = _aliases.plain(_unifier.part(type, 1)))
+            {
+                modes.push_back(_unifier.passingOf(type));
+                if (modes.back() != typedtree::Passing::Look)
+                    count = modes.size();
+            }
+            modes.resize(count);
+            return modes;
+        }
+
         void addType(syntax::NodeId node, SourceRange range, TypeConverter& converter)
         {
             auto const inferred = _inferred.typeOf[std::to_underlying(node)];
@@ -378,6 +427,8 @@ namespace
             else if (!std::exchange(_hasTooLarge, true))
                 _errors.tooLarge(range);
 
+            if (auto modes = modesOf(*inferred); !modes.empty())
+                _file.passing.emplace(node, std::move(modes));
             if (auto const member = _inferred.members.find(node); member != _inferred.members.end())
                 _file.members.emplace(node, member->second);
             auto const arguments = _inferred.typeArguments.find(node);
@@ -473,6 +524,7 @@ namespace
         TypedFile& _file;
         InferredTypes const& _inferred;
         Unifier& _unifier;
+        TypeAliases _aliases;
         TypeErrors& _errors;
         TypeConverter _main; ///< For what is not in a definition with variables of its own.
         std::unordered_map<TermId, Unknown> _unknown;
@@ -488,7 +540,7 @@ void writeTypes(TypedFile& file,
                 Unifier& unifier,
                 TypeErrors& errors)
 {
-    TypeOutput { file, types, unifier, errors }.run();
+    TypeOutput { file, types, declared, unifier, errors }.run();
     file.declared = DeclarationOutput { declared, unifier }.run();
 }
 

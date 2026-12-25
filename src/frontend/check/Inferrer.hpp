@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -254,6 +255,17 @@ class Inferrer
     [[nodiscard]] InferredScheme importPart(std::optional<Scheme> const& type);
     /// Defines the functions and values of other files that the file uses.
     void defineImports();
+    /// Checks the function behind each `closed by`, when the types of all functions are known.
+    void checkClosings();
+    void findClosedTypes();
+    /// @return Whether a field of a record is declared with `mut`.
+    [[nodiscard]] bool canChange(TypeName const& record, std::string const& field) const;
+    /// @return Whether the left side of an assignment is such a field, of a name that can change.
+    [[nodiscard]] bool isChangingField(syntax::Expr const& place);
+    /// @return Whether a parameter can be assigned to, as one with `mut`.
+    [[nodiscard]] static Mutability mutabilityOf(syntax::Parameter const& parameter) noexcept;
+    /// @return Whether a type is `closed by` a function.
+    [[nodiscard]] bool isClosed(TypeName const& type) const;
     void declareRecord(syntax::TypeDecl const& type, syntax::RecordDecl const& record, TypeName const& name);
     /// Reads a part of a type.
     /// @param self The type.
@@ -690,6 +702,9 @@ class Inferrer
     // }}}
 
     ResolvedFile const& _file;
+    std::set<std::pair<std::string, std::string>>
+        _changingFields;                             ///< The types of the file, with their `mut` fields.
+    std::set<std::string, std::less<>> _closedTypes; ///< The types of the file with `closed by`.
     Catalogue const& _catalogue;
     ModuleExports const& _imported;
     DeclaredTypes& _declared;
