@@ -334,6 +334,12 @@ TEST_CASE("Lending: programs that are refused")
         { "let f (t: T) = t |> take", "1: 't' is only lent to this function" },
         { "let f (ts: list<T>) = fold 0 (fun sum t -> sum + look t) ts",
           "1: the function can keep this value" },
+        // What the fifth review found
+        { "let dup (x: 'a): ('a, 'a) = (x, x)\nlet get (): 'a -> ('a, 'a) = dup\n"
+          "let f (t: own T) = ignore ((get ()) t)",
+          "3: nobody sees what the function that this gives does" },
+        { "let id (x: 'a): 'a = x\nlet get (): 'a -> 'a = id\nlet f (ts: own list<T>) = map (get ()) ts",
+          "3: nobody sees what the function that this gives does" },
         // What nobody would close
         { "let f () = lookC (makeC 1)", "1: nobody closes this value" },
         { "let f (o: own option<C>) = ()", "1: this holds a value that has to be closed" },

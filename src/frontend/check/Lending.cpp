@@ -1044,6 +1044,13 @@ namespace
                 // Nobody sees any more what it does with the arguments that are still missing.
                 if (isWaiting)
                     checkFunctionValue(callee);
+                else if (auto const result = _file.typeOf.find(whole.id);
+                         !isCase && result != _file.typeOf.end() && isForOwned(callee.id)
+                         && _code.canHold(result->second))
+                    error(
+                        callee.range,
+                        "nobody sees what the function that this gives does with a value that has one owner",
+                        "call the function that you need by its name");
             };
             auto const reserved = _reserved.size();
             for (auto const* const argument: application.arguments)

@@ -457,7 +457,13 @@ class Catalogue::Loader
         {
             addType(source,
                     declaration->name,
-                    { .name = declaration->name.name, .declaration = declaration, .closedBy = {} });
+                    { .name = declaration->name.name,
+                      .declaration = declaration,
+                      .closedBy = {},
+                      .isOwned = declaration->owned.has_value() });
+            if (declaration->closing)
+                source.diagnostics.error(declaration->closing->range,
+                                         "in the library, only a type without visible parts can be closed");
             _pending.push_back({ .source = &source, .declaration = declaration });
         }
         _catalogue._declarations.push_back(std::move(statement));
