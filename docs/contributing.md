@@ -227,11 +227,11 @@ tests/               # .endo test files (language behavior tests)
 ## Playground
 
 The [playground](playground.md) is built with [Emscripten](https://emscripten.org/) 7.0.5. The build needs one
-tool that is built for your machine first:
+tool and the tables of libunicode, which are built for your machine first:
 
 ```bash
 cmake --preset clang-release
-cmake --build build/clang-release --target endo-assemble-wat
+cmake --build build/clang-release --target endo-assemble-wat unicode
 source /path/to/emsdk/emsdk_env.sh
 cmake --preset emscripten-release -DENDO_HOST_TOOLS_DIR=$PWD/build/clang-release/src/runtime
 cmake --build --preset emscripten-release --target endo-playground
