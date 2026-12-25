@@ -143,6 +143,7 @@ namespace
         {
             auto const& callee = syntax::withoutParentheses(*call.callee);
             checkLock(callee);
+            checkAtomic(callee);
             auto const* const function = threadFunction(callee);
             if (function == nullptr)
                 return;
@@ -190,6 +191,9 @@ namespace
                             named.module == BuiltinModule ? _input.catalogue.findType(named.name) : nullptr;
                         // Only the number of a lock is copied.
                         if (named.module == BuiltinModule && named.name == LockName)
+                            return std::string {};
+                        // Its value stands in the shared memory, like the elements of a buffer.
+                        if (named.module == BuiltinModule && named.name == AtomicName)
                             return std::string {};
                         // The same goes for a connection, but only one thread can have it.
                         if (named.module == BuiltinModule && named.name == ConnectionName
@@ -263,6 +267,29 @@ namespace
                            std::format("a lock can only guard data, but this has {}",
                                        heldBy(arguments->second.front(), Crossing::Copied)),
                            "guard the data that is needed for it");
+        }
+
+        /// Checks the type of an `Atomic`: its value has to fit into what the machine changes at once.
+        /// @param callee What is called.
+        void checkAtomic(syntax::Expr const& callee)
+        {
+            auto const& targets = _input.file.resolved.targets;
+            auto const target = targets.find(callee.id);
+            auto const* const builtin =
+                target == targets.end() ? nullptr : std::get_if<BuiltinRef>(&target->second);
+            if (builtin == nullptr || !builtin->name.starts_with(std::format("{}.", AtomicName)))
+                return;
+            auto const arguments = _input.file.typeArguments.find(callee.id);
+            if (arguments == _input.file.typeArguments.end() || arguments->second.empty())
+                return;
+            auto const& type = _input.file.types[arguments->second.front()];
+            auto const* const primitive = std::get_if<typedtree::PrimitiveType>(&type);
+            if (isNumberInMemory(type) && primitive->primitive != typedtree::Primitive::F32
+                && primitive->primitive != typedtree::Primitive::F64)
+                return;
+            _reports.error(callee.range,
+                           "an 'Atomic' holds a whole number of a fixed size, or a 'bool'",
+                           "use a 'Lock' for anything else");
         }
 
         void checkUse(syntax::Expr const& expr)
@@ -453,6 +480,7 @@ namespace
         }
 
         static constexpr auto LockName = std::string_view { "Lock" };
+        static constexpr auto AtomicName = std::string_view { "Atomic" };
         static constexpr auto BufferName = std::string_view { "Buffer" };
         static constexpr auto ConnectionName = std::string_view { "Connection" };
         static constexpr auto OnlyData =

@@ -748,6 +748,8 @@
   ;; The pieces that printed values are made of.
   (global $t_true (ref $string) (array.new_fixed $string 4 (i32.const 116) (i32.const 114) (i32.const 117) (i32.const 101))) ;; true
   (global $t_false (ref $string) (array.new_fixed $string 5 (i32.const 102) (i32.const 97) (i32.const 108) (i32.const 115) (i32.const 101))) ;; false
+  (global $t_atomic (ref $string) ;; <Atomic>
+    (array.new_fixed $string 8 (i32.const 60) (i32.const 65) (i32.const 116) (i32.const 111) (i32.const 109) (i32.const 105) (i32.const 99) (i32.const 62)))
   (global $t_growing (ref $string) ;; <Buffer>
     (array.new_fixed $string 8
       (i32.const 60) (i32.const 66) (i32.const 117) (i32.const 102)
@@ -1153,7 +1155,15 @@
             (then (global.get $t_true))
             (else (global.get $t_false))))))
     (if (ref.test (ref $unit) (local.get $value)) (then (return (global.get $t_unit))))
-    (if (ref.test (ref $growing) (local.get $value)) (then (return (global.get $t_growing))))
+    (if (ref.test (ref $growing) (local.get $value))
+      (then
+        (return
+          (select (result (ref $string))
+            (global.get $t_atomic)
+            (global.get $t_growing)
+            (i32.eq
+              (struct.get $growing $count (ref.cast (ref $growing) (local.get $value)))
+              (i32.const -1))))))
     (local.set $buffer (array.new_default $string (i32.const 32)))
     (if (ref.test (ref $box_f32) (local.get $value))
       (then

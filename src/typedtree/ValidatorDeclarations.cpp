@@ -29,7 +29,7 @@ namespace
 
     /// The built-in types without visible parts.
     constexpr auto OpaqueBuiltins =
-        std::to_array<std::string_view>({ "Buffer", "Connection", "FileHandle", "Lock", "Server" });
+        std::to_array<std::string_view>({ "Atomic", "Buffer", "Connection", "FileHandle", "Lock", "Server" });
 
     /// @return Whether a type is `lazy<'a> -> 'a`, with `'a` the first generic.
     bool isTypeOfForce(Facts const& facts, TypeId type)

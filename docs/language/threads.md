@@ -209,6 +209,39 @@ The level is known if the lock has a name at the top level, and that is made wit
 parameter, the levels are compared when the program runs. A wrong order then stops the program, instead of letting it wait
 for ever.
 
+## Numbers Without a Lock
+
+An `Atomic` is a whole number of a fixed size, or a `bool`, that several threads can change without a lock. It never makes
+a thread wait, so it has no level: `uses shared` without a number is enough.
+
+<!-- tests/docs/atomic.endo -->
+```endo
+uses console, shared, threads
+
+let hits = Atomic.make 0
+
+# At most 100, so the number always fits.
+let count (): unit = ignore (Atomic.change hits (fun h -> if h < 100 then h + 1 else h))
+
+[1..100] |> Thread.each (fun n -> if n % 3 == 0 then count ())
+println (Atomic.get hits)
+# => 33
+```
+
+| Function | What it does |
+|---|---|
+| `Atomic.make value` | a new one, whose memory stays in use until the program ends |
+| `Atomic.get atomic`, `Atomic.set atomic value` | the value, and another one |
+| `Atomic.change atomic f` | puts there what `f` makes of the value, and gives that |
+| `Atomic.exchange atomic value` | puts a value there, and gives the one before |
+| `Atomic.replace atomic old new` | puts `new` there only if `old` is there, and tells whether it was |
+
+`Atomic.change` runs its function once more if another thread was faster, so that function cannot have effects. It is
+checked like any other: if the number can get too large, that has to be ruled out, or a check fails as usual.
+
+Two of them that belong together, such as a sum and a count, need a [lock](#locks): others could see one change without the
+other.
+
 ## When Something Goes Wrong
 
 - **An `Error` is a value** like any other: `Thread.map` gives a `list<result<…>>`.

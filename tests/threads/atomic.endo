@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: threads change a number without a lock, and no change gets lost
+# expect: 40000
+# expect: 40000
+# expect: 0
+# expect: true 5
+# expect: false 5
+# expect: 255 -128 true 18446744073709551615
+# expect: <Atomic>
+# expect: 1
+# mode: check
+
+uses console, shared, threads
+
+let counter = Atomic.make 0
+[1..8]
+    |> Thread.each (fun _ ->
+        for i in 1..5000 do
+            ignore (Atomic.change counter (fun n -> n + 1)))
+println (Atomic.get counter)
+
+println (Atomic.exchange counter 0)
+println (Atomic.get counter)
+let first = Atomic.replace counter 0 5
+println $"{first} {Atomic.get counter}"
+let second = Atomic.replace counter 0 6
+println $"{second} {Atomic.get counter}"
+
+let most: u64 = 18446744073709551615
+let small = Atomic.make (u8 0)
+let low = Atomic.make (i8 0)
+let flag = Atomic.make false
+let large = Atomic.make (u64 0)
+Atomic.set small (u8 255)
+Atomic.set low (i8 (-128))
+Atomic.set flag true
+Atomic.set large most
+println $"{Atomic.get small} {Atomic.get low} {Atomic.get flag} {Atomic.get large}"
+println flag
+
+# Only one of them is the first.
+let begun = Atomic.make false
+println (length ([1..50]
+    |> Thread.map (fun _ -> Atomic.exchange begun true)
+    |> filter (fun was -> was == false)))

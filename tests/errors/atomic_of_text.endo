@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An Atomic holds only what the machine changes at once
+# expect-error: an 'Atomic' holds a whole number of a fixed size, or a 'bool'
+# expect-error: an 'Atomic' holds a whole number of a fixed size, or a 'bool'
+# mode: check
+
+uses console, shared
+
+let name = Atomic.make "a"
+println (Atomic.get name)

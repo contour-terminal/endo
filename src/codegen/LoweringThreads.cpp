@@ -153,7 +153,8 @@ namespace
             }
             // Where its elements are is written like a number, see threads.wat.
             if (auto const* const named = std::get_if<NamedType>(&type);
-                named != nullptr && named->module == BuiltinModule && named->name == "Buffer")
+                named != nullptr && named->module == BuiltinModule
+                && (named->name == "Buffer" || named->name == "Atomic"))
                 return;
             if (auto const* const named = std::get_if<NamedType>(&type);
                 named != nullptr && _seen.emplace(named->module, named->name).second)

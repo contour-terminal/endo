@@ -42,7 +42,7 @@ println $"no.txt: {(countLines "no.txt").isError}"
 | `diverge` | may never end | `while true do …` |
 | `gc` | builds a value that can [reach itself](memory-model.md#values-that-reach-themselves) | a record of a `gc type` |
 | `threads` | runs code on [several threads](threads.md) at once | `Thread.map` |
-| `shared` | takes [locks](threads.md#locks); the number behind it is their lowest level | `Lock.change`, in `uses shared 10` |
+| `shared` | takes [locks](threads.md#locks); the number behind it is their lowest level, and without one it is only [`Atomic`](threads.md#numbers-without-a-lock) | `Lock.change`, in `uses shared 10` |
 
 `uses none` says that there are none. It is a promise: nothing takes it back but a person.
 

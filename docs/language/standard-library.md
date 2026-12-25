@@ -131,6 +131,8 @@ division by zero and a negative exponent, the `checked…` functions give `None`
 | `Thread.both f g` | the results of two functions that run at once |
 | `Lock.make x`, `Lock.at level x` | a lock that guards a value |
 | `Lock.read lock f`, `Lock.change lock f` | gives `f` the value; lets `f` change it |
+| `Atomic.make n`, `Atomic.get a`, `Atomic.set a n` | a whole number or `bool` that threads change [without a lock](threads.md#numbers-without-a-lock) |
+| `Atomic.change a f`, `Atomic.exchange a n`, `Atomic.replace a old new` | change it, without losing what others do |
 
 [Threads](threads.md) explains what a thread can use, and what the levels of locks are for.
 

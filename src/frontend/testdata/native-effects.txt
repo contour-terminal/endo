@@ -1,3 +1,9 @@
+Atomic.change: shared
+Atomic.exchange: shared
+Atomic.get: shared
+Atomic.make: shared
+Atomic.replace: shared
+Atomic.set: shared
 Buffer.append: none
 Buffer.free: none
 Buffer.itemAt: none

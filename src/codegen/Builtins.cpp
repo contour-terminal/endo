@@ -28,6 +28,12 @@ namespace
 
     /// The built-ins, by name.
     constexpr auto Builtins = std::to_array<Builtin>({
+        { .name = "Atomic.change", .home = BuffersModule, .import = "atomic_change", .marks = {} },
+        { .name = "Atomic.exchange", .home = BuffersModule, .import = "atomic_exchange", .marks = {} },
+        { .name = "Atomic.get", .home = BuffersModule, .import = "atomic_get", .marks = {} },
+        { .name = "Atomic.make", .home = BuffersModule, .import = "atomic_make", .marks = {} },
+        { .name = "Atomic.replace", .home = BuffersModule, .import = "atomic_replace", .marks = {} },
+        { .name = "Atomic.set", .home = BuffersModule, .import = "atomic_set", .marks = {} },
         { .name = "Buffer.append", .home = BuffersModule, .import = "append", .marks = {} },
         { .name = "Buffer.free", .home = BuffersModule, .import = "free", .marks = {} },
         { .name = "Buffer.get",
