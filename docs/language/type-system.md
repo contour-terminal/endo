@@ -396,10 +396,10 @@ type Port = i64 where self >= 1 && self <= 65535
 
 let isPrivileged (port: Port): bool = port < 1024
 
-let average (xs: list<i64> where xs != []): i64 = sum xs / length xs
+let first (xs: list<i64> where xs != []): i64 = xs[0]
 
-println (isPrivileged (Port 80), average [10; 20; 60])
-# => (true, 30)
+println (isPrivileged (Port 80), first [10; 20; 60])
+# => (true, 10)
 ```
 
 The condition is computed where a value of the type is made, as by `Port 80`. If it is false, the program stops there,

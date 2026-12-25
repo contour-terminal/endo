@@ -2226,8 +2226,10 @@ namespace
             for (auto const mark: expr.marks)
             {
                 auto const asked = tree().mark(mark).kind;
-                // A whole number always is one, also as the result of a function for all kinds.
-                auto const isSure = asked == MarkKind::NotANumber && isWhole(expr.type);
+                // A function for all kinds of numbers has the marks of all. A whole number always is one, and
+                // a float that is too large becomes infinite.
+                auto const isSure = (asked == MarkKind::NotANumber && isWhole(expr.type))
+                                    || (asked == MarkKind::Overflow && isFloat(expr.type));
                 ask(expr, asked, isSure ? std::optional { terms().truth(true) } : std::nullopt);
             }
             return unknown(expr.type);

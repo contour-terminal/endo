@@ -58,14 +58,10 @@ println (gcd 48 18)
 ```endo
 uses console
 
-let shares (parts: list<(i64 where self > 0)>): i64 =
-    let mut all = 0
-    for part in parts do
-        all <- all + 100 / part
-    all
+let shares (parts: list<(i64 where self > 0)>): list<i64> = [for part in parts -> 100 / part]
 
 println (shares [1; 2; 4])
-# => 175
+# => [100; 50; 25]
 ```
 
 `list<(i64 where self > 0)>` says the same as `list<i64> where forall (fun x -> x > 0) self`. It can stand in the type of
@@ -77,7 +73,8 @@ a parameter, result, single value or field, and the elements can be lists with s
 - `--prove` counts on the condition for an element that is read with `xs[i]`, by a pattern or in a `for`, and for the rest
   of a list behind `::`. It proves it for `[a; b]`, `x :: rest` and `xs @ ys` from what is known about their parts.
   All of this also works for a `forall` with a `fun` that the program writes, as in `requires forall (_ > 0) xs` or
-  `if forall (_ > 0) xs then`. What `map`, `filter` and other functions do with the elements is not known.
+  `if forall (_ > 0) xs then`. It also knows the elements of `[1..n]`, and what `map`, `filter`, `sort`, `sortBy`,
+  `reverse`, `take`, `drop` and `distinct` give. Of the value that `fold` hands on, only its type is known.
 
 ## While a Program Runs
 

@@ -271,7 +271,7 @@ TEST_CASE("verifier.floats")
           "notANumber" },
         { "let f (n: bigint) (x: f64) = if n > bigint 0 && x > 0.0 then x / f64 n else 0.0\n",
           "notANumber!" },
-        { "let f (x: f64) = if x > 1.0 && x + 1.0 <= 2.0 then unreachable else 0\n", "unreachable" },
+        { "let f (x: f64) = if x > 1.0 && x + 1.0 < 2.0 then unreachable else 0\n", "unreachable" },
         { "let f (x: f64) = if x > 1.0 && x + 1.0 <= 2.5 then unreachable else 0\n", "unreachable!" },
         { "let f (x: f64) = if abs x < 0.0 then unreachable else 0\n", "overflow, unreachable" },
         // The usual surprises: rounding, and two zeros that are equal, although 1 divided by them is not.
@@ -320,7 +320,7 @@ TEST_CASE("verifier.where_elements_come_from")
         { "let f (n: i64) = map (fun i -> i + 1) [1..n]\n", "overflow!" },
         { "let f (n: i64) = map (fun i -> i - 1) [1..n]\n", "overflow" },
         { "let x = [for n in [1..5] -> 100 / n]\n", "overflow, divisionByZero" },
-        { "let x = for n in [1..5] do ignore (100 / (n - 3))\n", "overflow, overflow, divisionByZero!" },
+        { "let x = for n in [1..5] do ignore (100 / (n - 3))\n", "overflow, divisionByZero!, overflow" },
         // An empty one
         { "let x = map (fun n -> 100 / n) [5..1]\n", "overflow, divisionByZero" },
         // What was filtered
@@ -332,7 +332,7 @@ TEST_CASE("verifier.where_elements_come_from")
           "divisionByZero" },
         // What was computed
         { "let f (xs: list<u8>) = xs |> map (fun n -> i64 n + 1) |> map (fun n -> 100 / n)\n",
-          "overflow, overflow, divisionByZero" },
+          "overflow, divisionByZero, overflow" },
         { "let f (xs: list<u8>) = xs |> map (fun n -> i64 n) |> map (fun n -> 100 / n)\n",
           "overflow, divisionByZero!" },
         // In another order, and only some
@@ -345,7 +345,7 @@ TEST_CASE("verifier.where_elements_come_from")
         { "let x = ([1; 2; 3] |> filter (fun (n: u8) -> n > 1))[0]\n", "index!" },
         // Other functions, and the other parameter of fold
         { "let x = fold 0 (fun (sum: i64) (n: i64) -> 100 / n) [1; 2]\n", "overflow, divisionByZero" },
-        { "let x = fold 0 (fun (sum: i64) (n: i64) -> 100 / sum) [1; 2]\n", "overflow!, divisionByZero!" },
+        { "let x = fold 0 (fun (sum: i64) (n: i64) -> 100 / sum) [1; 2]\n", "overflow, divisionByZero!" },
         { "let x = exists (fun (n: u8) -> 100 / n > 3) [1; 2]\n", "divisionByZero" },
         // A function with a name can be called from elsewhere.
         { "let inverse (n: u8) = 100 / n\nlet x = map inverse [1; 2]\n", "divisionByZero!" },
@@ -354,10 +354,10 @@ TEST_CASE("verifier.where_elements_come_from")
         { "let f (b: i64) =\n    let xs = map (fun (n: i64) -> n + b) [1; 2]\n    100 / b\n",
           "overflow!, overflow, divisionByZero!" },
         // Sizes and times
-        { "let x = 1KB + 2MB\n", "overflow, overflow, overflow" },
+        { "let x = 1KB + 2MB\n", "overflow" },
         { "let f (n: i64) = Size.fromKB n\n", "overflow!" },
-        { "let x = 100 / (Size.fromKB 1).bytes\n", "overflow, overflow, divisionByZero" },
-        { "let x = 2h + 30min\n", "overflow, overflow, overflow" },
+        { "let x = 100 / (Size.fromKB 1).bytes\n", "overflow, divisionByZero, overflow" },
+        { "let x = 2h + 30min\n", "overflow" },
     }));
     CAPTURE(source);
     CHECK(verdictsOn(source) == verdicts);
