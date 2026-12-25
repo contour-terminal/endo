@@ -14,7 +14,6 @@ A cross-platform shell whose scripts are **proven safe before they run**.
 
 [Get Started](getting-started.md){ .md-button .md-button--primary }
 [Safety](safety.md){ .md-button }
-[Language](language/index.md){ .md-button }
 
 </div>
 

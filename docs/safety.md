@@ -14,7 +14,7 @@ then.** `endo FILE` starts a script only if it is proven that
 - no value with one owner is used after it was closed or given away,
 - the script does nothing to files, the network or other programs that it does not say.
 
-If one of these is open, nothing of the script has run, and Endo names the place and an example of what goes wrong.
+If one of these is open, nothing of the script runs. Endo names the place, and often an example of what goes wrong.
 
 This is formal verification: a proof for every input, and not a test with some of them. Endo does it by itself, with the
 theorem prover [Z3](https://github.com/Z3Prover/z3), which comes with it.
