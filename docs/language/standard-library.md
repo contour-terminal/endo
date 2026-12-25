@@ -131,6 +131,8 @@ division by zero and a negative exponent, the `checked…` functions give `None`
 | `Thread.both f g` | the results of two functions that run at once |
 | `Lock.make x`, `Lock.at level x` | a lock that guards a value |
 | `Lock.read lock f`, `Lock.change lock f` | gives `f` the value; lets `f` change it |
+| `Atomic.make n`, `Atomic.get a`, `Atomic.set a n` | a whole number or `bool` that threads change [without a lock](threads.md#numbers-without-a-lock) |
+| `Atomic.change a f`, `Atomic.exchange a n`, `Atomic.replace a old new` | change it, without losing what others do |
 
 [Threads](threads.md) explains what a thread can use, and what the levels of locks are for.
 
@@ -145,6 +147,8 @@ division by zero and a negative exponent, the `checked…` functions give `None`
 | `File.delete path` | removes a file or an empty folder. `Ok` as well if there was nothing |
 | `File.open path mode` | an open file, as a `result`. The modes stand below |
 | `File.readLine file` | `Ok (Some line)`, `Ok None` at the end, or an `Error` |
+| `File.read file (mut buffer) most` | adds up to `most` bytes to a [`Buffer<u8>`](ownership.md#buffers), and tells how many there were |
+| `File.write file buffer` | writes all bytes of a `Buffer<u8>` to a file that was opened with `"w"` or `"a"` |
 | `File.close file` | closes it; see [Files that must be closed](memory-model.md#files-that-must-be-closed) |
 | `ls path` | the entries of a folder, as a `result` with a list of `FileInfo`. The last part of the path can be a pattern, see below |
 

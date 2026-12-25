@@ -242,7 +242,7 @@ struct SameEffects
 TEST_CASE("Catalogue: the embedded files have no errors", "[frontend][catalogue]")
 {
     auto const files = embeddedLibraryFiles();
-    CHECK(files.size() == 3);
+    CHECK(files.size() == 6);
     CHECK_THAT(errorsOf(files), Catch::Matchers::IsEmpty());
 }
 

@@ -105,13 +105,18 @@ namespace
             _uncopied { input.file,
                         input.imported,
                         [this](typedtree::Type const& type) {
-                            return !whyNot(type, Crossing::Copied).empty();
+                            return !whyNot(_uncopied.types(), type, Crossing::Copied).empty();
                         } },
             _unhanded { input.file,
                         input.imported,
                         [this](typedtree::Type const& type) {
-                            return !whyNot(type, Crossing::HandedOver).empty();
+                            return !whyNot(_unhanded.types(), type, Crossing::HandedOver).empty();
                         } },
+            _unlent { input.file,
+                      input.imported,
+                      [this](typedtree::Type const& type) {
+                          return !whyNot(_unlent.types(), type, Crossing::Lent).empty();
+                      } },
             _reports { reports },
             _definitions { definitionsIn(input.file.resolved.file) }
         {
@@ -138,6 +143,7 @@ namespace
         {
             auto const& callee = syntax::withoutParentheses(*call.callee);
             checkLock(callee);
+            checkAtomic(callee);
             auto const* const function = threadFunction(callee);
             if (function == nullptr)
                 return;
@@ -165,10 +171,13 @@ namespace
         void found(syntax::Expr const& expr, syntax::Field const& /*node*/) { checkUse(expr); }
 
       private:
+        /// @param types Has the parts of the type.
         /// @return Why a value of a type cannot go to another thread, as `a function`; empty if it can, as
         /// far as what
         ///         it holds can.
-        [[nodiscard]] std::string whyNot(typedtree::Type const& type, Crossing crossing) const
+        [[nodiscard]] std::string whyNot(typedtree::TypeTable const& types,
+                                         typedtree::Type const& type,
+                                         Crossing crossing) const
         {
             return std::visit(
                 core::Overloaded {
@@ -183,17 +192,47 @@ namespace
                         // Only the number of a lock is copied.
                         if (named.module == BuiltinModule && named.name == LockName)
                             return std::string {};
+                        // Its value stands in the shared memory, like the elements of a buffer.
+                        if (named.module == BuiltinModule && named.name == AtomicName)
+                            return std::string {};
                         // The same goes for a connection, but only one thread can have it.
                         if (named.module == BuiltinModule && named.name == ConnectionName
                             && crossing == Crossing::HandedOver)
                             return std::string {};
+                        // Its numbers stand in memory that all threads share, so only their address is
+                        // copied.
+                        if (named.module == BuiltinModule && named.name == BufferName
+                            && crossing != Crossing::Copied
+                            && isNumberInMemory(types[named.arguments.front()]))
+                            return std::string {};
                         auto const isHidden = known != nullptr && known->declaration == nullptr;
-                        auto const hasOwner = crossing == Crossing::Copied && _ownTypes(type);
+                        auto const hasOwner = crossing != Crossing::HandedOver && _ownTypes(type);
                         return isHidden || hasOwner ? std::format("a '{}'", named.name) : std::string {};
                     },
                     [](auto const&) { return std::string {}; },
                 },
                 type);
+        }
+
+        /// @return Whether the elements of a type stand in the shared memory if they are in a buffer.
+        [[nodiscard]] static bool isNumberInMemory(typedtree::Type const& type)
+        {
+            auto const* const primitive = std::get_if<typedtree::PrimitiveType>(&type);
+            return primitive != nullptr && primitive->primitive != typedtree::Primitive::BigInt
+                   && primitive->primitive != typedtree::Primitive::Str
+                   && primitive->primitive != typedtree::Primitive::Unit;
+        }
+
+        /// @return What finds a value that cannot cross in this way.
+        [[nodiscard]] HeldTypes& refusedFor(Crossing crossing) noexcept
+        {
+            switch (crossing)
+            {
+                case Crossing::Copied: break;
+                case Crossing::HandedOver: return _unhanded;
+                case Crossing::Lent: return _unlent;
+            }
+            return _uncopied;
         }
 
         /// @return The function that a name stands for if it runs others on other threads, else null.
@@ -230,6 +269,29 @@ namespace
                            "guard the data that is needed for it");
         }
 
+        /// Checks the type of an `Atomic`: its value has to fit into what the machine changes at once.
+        /// @param callee What is called.
+        void checkAtomic(syntax::Expr const& callee)
+        {
+            auto const& targets = _input.file.resolved.targets;
+            auto const target = targets.find(callee.id);
+            auto const* const builtin =
+                target == targets.end() ? nullptr : std::get_if<BuiltinRef>(&target->second);
+            if (builtin == nullptr || !builtin->name.starts_with(std::format("{}.", AtomicName)))
+                return;
+            auto const arguments = _input.file.typeArguments.find(callee.id);
+            if (arguments == _input.file.typeArguments.end() || arguments->second.empty())
+                return;
+            auto const& type = _input.file.types[arguments->second.front()];
+            auto const* const primitive = std::get_if<typedtree::PrimitiveType>(&type);
+            if (isNumberInMemory(type) && primitive->primitive != typedtree::Primitive::F32
+                && primitive->primitive != typedtree::Primitive::F64)
+                return;
+            _reports.error(callee.range,
+                           "an 'Atomic' holds a whole number of a fixed size, or a 'bool'",
+                           "use a 'Lock' for anything else");
+        }
+
         void checkUse(syntax::Expr const& expr)
         {
             if (auto const* const function = threadFunction(expr);
@@ -242,7 +304,7 @@ namespace
         /// Checks what the threads get and give, by what the type variables of the function stand for.
         void checkTypes(syntax::Expr const& callee, CatalogueFunction const& function, Crossing crossing)
         {
-            auto& refused = crossing == Crossing::Copied ? _uncopied : _unhanded;
+            auto& refused = refusedFor(crossing);
             auto const arguments = _input.file.typeArguments.find(callee.id);
             if (arguments == _input.file.typeArguments.end())
                 return;
@@ -261,9 +323,9 @@ namespace
         /// @return What stands in the way of copying a value of a type.
         [[nodiscard]] std::string heldBy(typedtree::TypeId type, Crossing crossing)
         {
-            auto const* const held = (crossing == Crossing::Copied ? _uncopied : _unhanded).find(type);
+            auto const* const held = refusedFor(crossing).find(type);
             return held == nullptr ? std::string { "a type that is too large to look through" }
-                                   : whyNot(*held, crossing);
+                                   : whyNot(refusedFor(crossing).types(), *held, crossing);
         }
 
         /// Checks a function that runs on other threads.
@@ -405,7 +467,7 @@ namespace
         void checkCopied(syntax::Expr const& use, SourceRange range, std::string const& taker)
         {
             auto const type = _input.file.typeOf.find(use.id);
-            if (type == _input.file.typeOf.end() || !_uncopied.canHold(type->second))
+            if (type == _input.file.typeOf.end() || !_unlent.canHold(type->second))
                 return;
             auto const* const name = std::get_if<syntax::Name>(&use.node);
             _reports.error(
@@ -413,11 +475,13 @@ namespace
                 std::format("'{}' copies {} to its threads, but that has {}",
                             taker,
                             name == nullptr ? std::string { "this" } : std::format("'{}'", name->name),
-                            heldBy(type->second, Crossing::Copied)),
+                            heldBy(type->second, Crossing::Lent)),
                 std::string { OnlyData });
         }
 
         static constexpr auto LockName = std::string_view { "Lock" };
+        static constexpr auto AtomicName = std::string_view { "Atomic" };
+        static constexpr auto BufferName = std::string_view { "Buffer" };
         static constexpr auto ConnectionName = std::string_view { "Connection" };
         static constexpr auto OnlyData =
             std::string_view { "only data can be copied: take out what the threads need before" };
@@ -426,6 +490,7 @@ namespace
         OwnTypes _ownTypes;
         HeldTypes _uncopied; ///< Finds what cannot be copied.
         HeldTypes _unhanded; ///< Finds what cannot even be handed over.
+        HeldTypes _unlent;   ///< Finds what cannot be lent.
         /// The functions of this file that close values, and what finds those values.
         std::vector<std::pair<TopLevelRef, HeldTypes>> _closing;
         Reports& _reports;

@@ -22,8 +22,12 @@ class ProgramMemory
     [[nodiscard]] std::expected<isoline::api::SharedMemory, isoline::api::SharedMemoryError> get(
         isoline::api::Engine const& engine);
 
+    /// Any thread may call this.
+    /// @return The memory if somebody has asked for it with get().
+    [[nodiscard]] std::optional<isoline::api::SharedMemory> existing() const;
+
   private:
-    std::mutex _mutex;
+    mutable std::mutex _mutex;
     std::optional<isoline::api::SharedMemory> _memory;
 };
 

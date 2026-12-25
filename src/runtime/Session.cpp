@@ -524,6 +524,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .findCommand = state->hostSide->findCommand,
         .threads = state->hostSide->threads,
         .locks = state->hostSide->locks,
+        .memory = state->memory,
         .heldLocks = state->hostSide->heldLocks,
         .madeFunction = state->hostSide->madeFunction,
         .findThreadPlace = state->hostSide->findThreadPlace,
@@ -1145,9 +1146,8 @@ class SessionWorker final: public ThreadWorker
   public:
     /// @param host Where to write.
     /// @param locks Those of the session that the calls come from.
-    /// @param memory That of the same session.
-    SessionWorker(SessionHost& host, std::shared_ptr<Locks> locks, std::shared_ptr<ProgramMemory> memory):
-        _host { host }, _locks { std::move(locks) }, _memory { std::move(memory) }
+    SessionWorker(SessionHost& host, std::shared_ptr<Locks> locks):
+        _host { host }, _locks { std::move(locks) }
     {
     }
 
@@ -1162,7 +1162,6 @@ class SessionWorker final: public ThreadWorker
         _session.emplace(*std::move(session));
         // Nothing has made a lock yet: modules cannot.
         _session->session._state->hostSide->locks = _locks;
-        _session->session._state->memory = _memory;
         return true;
     }
 
@@ -1177,21 +1176,30 @@ class SessionWorker final: public ThreadWorker
   private:
     ThreadHost _host;
     std::shared_ptr<Locks> _locks;
-    std::shared_ptr<ProgramMemory> _memory;
     std::optional<ThreadSession> _session;
 };
 
 void Session::provideThreads(std::function<std::expected<ThreadSession, std::string>(Host&)> make)
 {
-    _state->hostSide->threads.provideWorkers([makeSession = std::move(make),
-                                              &outside = _state->hostSide->host,
-                                              locks = _state->hostSide->locks,
-                                              memory = _state->memory]() -> std::unique_ptr<ThreadWorker> {
-        auto worker = std::make_unique<SessionWorker>(outside, locks, memory);
-        if (!worker->start(makeSession))
-            return nullptr;
-        return worker;
-    });
+    _state->hostSide->threads.provideWorkers(
+        [makeSession = std::move(make),
+         &outside = _state->hostSide->host,
+         locks = _state->hostSide->locks]() -> std::unique_ptr<ThreadWorker> {
+            auto worker = std::make_unique<SessionWorker>(outside, locks);
+            if (!worker->start(makeSession))
+                return nullptr;
+            return worker;
+        });
+}
+
+std::shared_ptr<ProgramMemory> const& Session::memory() const noexcept
+{
+    return _state->memory;
+}
+
+void Session::useMemory(std::shared_ptr<ProgramMemory> memory) noexcept
+{
+    _state->memory = std::move(memory);
 }
 
 Session::Session(std::unique_ptr<State> state) noexcept: _state { std::move(state) }

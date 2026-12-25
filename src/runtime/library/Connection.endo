@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The built-in functions for the clients of a server that are written in Endo. Their names start with `Connection.`
+
+/// Sends a client the body of its answer, as bytes. There can be only one.
+let answerBytes (connection: own Connection) (body: Buffer<u8>): result<unit, str> uses net =
+    Connection.answerAt connection (Buffer.address body) (Buffer.length body)

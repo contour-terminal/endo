@@ -27,6 +27,7 @@
   (import "memory" "give" (func $give (param i32)))
   (import "runtime" "countdown" (global $countdown (mut i32)))
   (import "runtime" "check" (func $check))
+  (import "runtime" "apply_many" (func $apply_many (type $code_many)))
 
   ;; Counts for the next question for Ctrl-C, as in runtime.wat.
   (func $count
@@ -261,4 +262,116 @@
     (struct.set $growing $count (local.get $buffer) (i32.const 0))
     (struct.set $growing $items (local.get $buffer) (global.get $nothing))
     (if (local.get $address) (then (call $give (local.get $address)))))
+
+  ;; ---- Bytes for the system, see File.read
+
+  ;; Makes room for $most more bytes, and gives the address of the first of them.
+  (func (export "reserve") (param $ref (ref $ref)) (param $most i64) (result i64)
+    (local $buffer (ref $growing)) (local $count i32) (local $needed i64) (local $address i32) (local $old i32)
+    (local.set $buffer (call $growing_in (local.get $ref)))
+    (local.set $count (struct.get $growing $count (local.get $buffer)))
+    (local.set $old (struct.get $growing $address (local.get $buffer)))
+    (if (i64.gt_s (local.get $most) (i64.const 0))
+      (then
+        ;; Both are less than 2^31 before, or there cannot be so many anyway.
+        (if (i64.gt_s (local.get $most) (i64.const 0x7ffffff8)) (then (drop (call $too_large))))
+        (local.set $needed (i64.add (i64.extend_i32_u (local.get $count)) (local.get $most)))
+        (if (i32.or
+              (i32.eqz (local.get $old))
+              (i64.gt_u (local.get $needed)
+                (if (result i64) (local.get $old)
+                  (then (i64.extend_i32_u (call $room (local.get $old))))
+                  (else (i64.const 0)))))
+          (then
+            (local.set $address (call $new_block (local.get $needed) (i32.const 4)))
+            (memory.copy (local.get $address) (local.get $old) (local.get $count))
+            (struct.set $growing $address (local.get $buffer) (local.get $address))
+            (struct.set $growing $kind (local.get $buffer) (i32.const 4))
+            (if (local.get $old) (then (call $give (local.get $old))))))))
+    (i64.extend_i32_u (i32.add (struct.get $growing $address (local.get $buffer)) (local.get $count))))
+
+  (func (export "extend") (param $ref (ref $ref)) (param $more i64)
+    (local $buffer (ref $growing))
+    (local.set $buffer (call $growing_in (local.get $ref)))
+    (struct.set $growing $count (local.get $buffer)
+      (i32.add (struct.get $growing $count (local.get $buffer)) (i32.wrap_i64 (local.get $more)))))
+
+  (func (export "address") (param $buffer (ref $growing)) (result i64)
+    (i64.extend_i32_u (struct.get $growing $address (local.get $buffer))))
+
+  ;; ---- Atomic
+  ;;
+  ;; One value of 8 bytes, whatever its type is. It looks like a buffer, so that it crosses to other threads in the same
+  ;; way; its $count is -1. Nobody owns it, so its memory is never given back.
+
+  (func $bits_of (param $value eqref) (result i64)
+    (if (ref.test (ref $box_i64) (local.get $value))
+      (then (return (struct.get $box_i64 0 (ref.cast (ref $box_i64) (local.get $value))))))
+    (if (ref.test (ref $box_u64) (local.get $value))
+      (then (return (struct.get $box_u64 0 (ref.cast (ref $box_u64) (local.get $value))))))
+    (if (ref.test (ref $box_bool) (local.get $value))
+      (then (return (i64.extend_i32_u (struct.get $box_bool 0 (ref.cast (ref $box_bool) (local.get $value)))))))
+    (if (ref.test (ref $box_signed) (local.get $value))
+      (then (return (i64.extend_i32_s (struct.get $box_signed 0 (ref.cast (ref $box_signed) (local.get $value)))))))
+    (i64.extend_i32_u (struct.get $box_unsigned 0 (ref.cast (ref $box_unsigned) (local.get $value)))))
+
+  (func $from_bits (param $kind i32) (param $bits i64) (result eqref)
+    (block $k11 (block $k10 (block $k9 (block $k8 (block $k7 (block $k6 (block $k5 (block $k4 (block $k3 (block $k2 (block $k1
+      (br_table $k1 $k2 $k3 $k4 $k5 $k6 $k7 $k8 $k9 $k10 $k11 $k11 (i32.sub (local.get $kind) (i32.const 1))))
+    (return (struct.new $box_i8 (i32.wrap_i64 (local.get $bits)))))
+    (return (struct.new $box_i16 (i32.wrap_i64 (local.get $bits)))))
+    (return (struct.new $box_i32 (i32.wrap_i64 (local.get $bits)))))
+    (return (struct.new $box_u8 (i32.wrap_i64 (local.get $bits)))))
+    (return (struct.new $box_u16 (i32.wrap_i64 (local.get $bits)))))
+    (return (struct.new $box_u32 (i32.wrap_i64 (local.get $bits)))))
+    (return (struct.new $box_i64 (local.get $bits))))
+    (return (struct.new $box_u64 (local.get $bits))))
+    (unreachable))
+    (unreachable))
+    (return (struct.new $box_bool (i32.wrap_i64 (local.get $bits)))))
+
+  (func (export "atomic_make") (param $value eqref) (result (ref $growing))
+    (local $address i32)
+    (local.set $address (call $new_block (i64.const 1) (i32.const 7)))
+    (i64.atomic.store (local.get $address) (call $bits_of (local.get $value)))
+    (struct.new $growing (global.get $nothing) (i32.const -1) (call $kind_of (local.get $value)) (local.get $address)))
+
+  (func (export "atomic_get") (param $atomic (ref $growing)) (result eqref)
+    (call $from_bits
+      (struct.get $growing $kind (local.get $atomic))
+      (i64.atomic.load (struct.get $growing $address (local.get $atomic)))))
+
+  (func (export "atomic_set") (param $atomic (ref $growing)) (param $value eqref)
+    (i64.atomic.store (struct.get $growing $address (local.get $atomic)) (call $bits_of (local.get $value))))
+
+  (func (export "atomic_exchange") (param $atomic (ref $growing)) (param $value eqref) (result eqref)
+    (call $from_bits
+      (struct.get $growing $kind (local.get $atomic))
+      (i64.atomic.rmw.xchg (struct.get $growing $address (local.get $atomic)) (call $bits_of (local.get $value)))))
+
+  (func (export "atomic_replace") (param $atomic (ref $growing)) (param $old eqref) (param $new eqref) (result i32)
+    (local $bits i64)
+    (local.set $bits (call $bits_of (local.get $old)))
+    (i64.eq
+      (i64.atomic.rmw.cmpxchg
+        (struct.get $growing $address (local.get $atomic)) (local.get $bits) (call $bits_of (local.get $new)))
+      (local.get $bits)))
+
+  (func (export "atomic_change") (param $atomic (ref $growing)) (param $function (ref $function)) (result eqref)
+    (local $old i64) (local $new eqref)
+    (loop $again
+      (call $count)
+      (local.set $old (i64.atomic.load (struct.get $growing $address (local.get $atomic))))
+      (local.set $new
+        (call $apply_many (local.get $function)
+          (array.new_fixed $arguments 1
+            (call $from_bits (struct.get $growing $kind (local.get $atomic)) (local.get $old)))))
+      (br_if $again
+        (i64.ne
+          (i64.atomic.rmw.cmpxchg
+            (struct.get $growing $address (local.get $atomic))
+            (local.get $old)
+            (call $bits_of (local.get $new)))
+          (local.get $old))))
+    (local.get $new))
 )

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A thread that is lent a buffer cannot end it
+# expect-error: 'b' is from outside of this function, which can run more than once, so it cannot be handed over here
+# mode: check
+
+uses console, threads
+
+let b = Buffer.ofList [1; 2]
+[1; 2] |> Thread.each (fun n -> Buffer.free b)

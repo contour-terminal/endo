@@ -85,10 +85,11 @@ class Blocks
         return _store->call(*_give, std::array { api::Value { api::I32 { address } } }, {}).has_value();
     }
 
-    void fill(uint32_t address, uint32_t size, std::byte value)
+    /// Whether it could be filled. No assertion, since Catch2 cannot have them on several threads.
+    [[nodiscard]] bool fill(uint32_t address, uint32_t size, std::byte value)
     {
         auto const bytes = std::vector(size, value);
-        REQUIRE(_memory.write(address, bytes).has_value());
+        return _memory.write(address, bytes).has_value();
     }
 
     [[nodiscard]] bool holds(uint32_t address, uint32_t size, std::byte value) const
@@ -154,7 +155,8 @@ struct Used
             if (next != used.begin() && std::prev(next)->first + std::prev(next)->second.size > *address)
                 return "it overlaps the one before";
             auto const value = static_cast<std::byte>(random());
-            blocks.fill(*address, wanted, value);
+            if (!blocks.fill(*address, wanted, value))
+                return "a block is not in the memory";
             used.emplace(*address, Used { .size = wanted, .value = value });
             continue;
         }

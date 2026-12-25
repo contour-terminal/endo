@@ -156,6 +156,19 @@ and all tests pass on Windows.
 | d5 | `Atomic` for whole numbers and `bool`, sequentially consistent |
 | d6 | Files and network read into a `Buffer` of bytes and write from one, without a copy |
 
+**Built (25 December), and where it differs:**
+
+- d1: `memory.wat`. Each size is a power of two, so taking and giving back need no search.
+- d2: `buffers.wat`. The first element decides where a buffer has its elements, so generic functions need no types.
+- d3: the build makes the same modules a second time without sharing, for the playground. Everywhere else, they are shared
+  also in programs without threads.
+- d4: only buffers of numbers and `bool` cross. A thread cannot give one back.
+- d5: `Atomic.change` with an ordinary function instead of an addition of its own, so that proofs and checks apply.
+- d6: `File.read`, `File.write` and `Connection.answerBytes`. The bytes are copied once, in pieces of 64 KB: Isoline gives
+  nobody the address of a shared memory. Requests have no body yet, so nothing is read from the network.
+- The functions written in Endo stand in files of their own. In `Prelude.endo`, they made each program that uses one of its
+  functions load the module for buffers.
+
 - [ ] Before d2, measure: `Buffer` against `list`. Today, 1,000,000 appends and reads take 234 ms with a `Buffer` and 140 ms
   with a list (endo daa2f0c6), so today's `Buffer` is no gain yet.
 - [ ] After d4, measure: a sum over 10^8 numbers on 1, 2, 4 and 8 threads.

@@ -180,8 +180,8 @@ Represented representationOf(ModuleContext& module, typedtree::TypeId id)
     if (isOpaque(module, type))
     {
         // The host makes a FileHandle, as an object with a number.
-        auto const* const name =
-            std::get<typedtree::NamedType>(type).name == "Buffer" ? "growing" : "object_number";
+        auto const& opaque = std::get<typedtree::NamedType>(type).name;
+        auto const* const name = opaque == "Buffer" || opaque == "Atomic" ? "growing" : "object_number";
         return Representation { .layout = Object,
                                 .value = refTo(module.runtimeType(name)),
                                 .runtimeType = name };

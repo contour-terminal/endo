@@ -102,6 +102,9 @@ own type Connection closed by Connection.close
 /// another with a higher level, so that threads never wait for each other in a circle.
 shared type Lock<'a>
 
+/// A whole number or `bool` that several threads can change without a lock. All of them see its changes in the same order.
+shared type Atomic<'a>
+
 # The types of the properties of the shell, see src/frontend/catalogue/ShellProperties.hpp. The cases hold
 # nothing, and a program always writes them with the type in front: `Prompt.Layout.TwoLine`. The shell gets the
 # number of the case, so their order is a part of the agreement with it. A new case goes to the end.
@@ -264,6 +267,8 @@ val Connection.path : Connection -> result<str, str> uses net
 
 /// Sends a client the body of its answer. There can be only one.
 val Connection.answer : own Connection -> str -> result<unit, str> uses net
+
+val private Connection.answerAt : own Connection -> i64 -> i64 -> result<unit, str> uses net
 
 /// Closes a connection. That happens by itself at its end.
 val Connection.close : own Connection -> unit uses net
@@ -505,8 +510,19 @@ val private Buffer.putAt : mut Buffer<'a> -> i64 -> 'a -> unit keeps
 # Removes the last element. There must be one.
 val private Buffer.shorten : mut Buffer<'a> -> unit
 
+# For functions that read and write bytes. An address is only good until the buffer changes.
+#
+# Makes room for more bytes behind the last one, and gives the address of the first of them.
+val private Buffer.reserve : mut Buffer<u8> -> i64 -> i64
+# Counts as many of them as elements.
+val private Buffer.extend : mut Buffer<u8> -> i64 -> unit
+val private Buffer.address : Buffer<u8> -> i64
+
 /// Closes a file. Does nothing if it is closed already.
 val File.close : FileHandle -> unit uses fs.write
+
+val private File.readAt : FileHandle -> i64 -> i64 -> result<i64, str> uses fs.read
+val private File.writeAt : FileHandle -> i64 -> i64 -> result<unit, str> uses fs.write
 
 /// Reads the next line, without the line feed at its end; a carriage return in front of that stays. `Ok None`
 /// at the end of the file; a line feed at the end starts no further line. An `Error` if the file cannot be
@@ -659,6 +675,23 @@ val Lock.read : Lock<'a> -> ('a -> 'b) -> 'b uses shared keeps nothing
 /// Lets a function change what a lock guards: lock, function. All others wait until it returns. If it is stopped in the
 /// middle, the lock is broken: whoever takes it afterwards is stopped as well.
 val Lock.change : Lock<'a> -> (mut 'a -> 'b) -> 'b uses shared keeps nothing
+
+/// Its memory stays in use until the program ends, so a program should not make new ones again and again.
+val Atomic.make : 'a -> Atomic<'a> uses shared
+
+val Atomic.get : Atomic<'a> -> 'a uses shared
+
+val Atomic.set : Atomic<'a> -> 'a -> unit uses shared
+
+/// Puts a value there, and gives the one before.
+val Atomic.exchange : Atomic<'a> -> 'a -> 'a uses shared
+
+/// Puts the second value there if the first one is there now, and tells whether it was.
+val Atomic.replace : Atomic<'a> -> 'a -> 'a -> bool uses shared
+
+/// Puts there what the function makes of the value, and gives that. If another thread was faster, the function runs once
+/// more with the new value, so it cannot have effects.
+val Atomic.change : Atomic<'a> -> ('a -> 'a uses none) -> 'a uses shared keeps nothing
 
 # --- Completion ---
 

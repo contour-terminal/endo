@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: bytes of a file go into a buffer and out of one, whatever they are
+# expect: Ok 200000
+# expect: Error "cannot read: the file was not opened to be read"
+# expect: Ok 5
+# expect: Ok 199995
+# expect: Ok 0
+# expect: 200000 true
+# expect: Error "cannot write: the file was not opened to be written"
+# expect: Ok ()
+# mode: check
+
+uses console, env, fs.read, fs.write
+without proof
+
+let name = Path.join (Path.temporary_directory ()) "endo-buffer-file.bin"
+
+let bytes (count: i64): Buffer<u8> =
+    let mut buffer = Buffer.make 0 (u8 0)
+    for i in 0..count - 1 do
+        Buffer.append (mut buffer) (u8 (i % 251))
+    buffer
+
+let same (a: Buffer<u8>) (b: Buffer<u8>): bool =
+    let mut isSame = Buffer.length a == Buffer.length b
+    for i in 0..Buffer.length a - 1 do
+        if Buffer.get a i != Buffer.get b i then isSame <- false
+    isSame
+
+let write (all: Buffer<u8>): result<unit, str> =
+    let use out = (File.open name "w")?
+    (File.write out all)?
+    println (File.size name)
+    let mut none = Buffer.make 0 (u8 0)
+    println (File.read out (mut none) 1)
+    Ok ()
+
+let read (all: Buffer<u8>): result<unit, str> =
+    let use file = (File.open name "r")?
+    let mut again = Buffer.make 0 (u8 0)
+    println (File.read file (mut again) 5)
+    println (File.read file (mut again) 1000000)
+    println (File.read file (mut again) 10)
+    println $"{Buffer.length again} {same all again}"
+    println (File.write file all)
+    Ok ()
+
+let run (): result<unit, str> =
+    let all = bytes 200000
+    (write all)?
+    (read all)?
+    File.delete name
+
+println (run ())

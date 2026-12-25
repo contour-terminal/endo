@@ -83,6 +83,9 @@ namespace
 
         [[nodiscard]] SessionHost& host() const { return _services.host; }
 
+        /// The memory of the program's buffers. Only functions that got an address in it may ask for it.
+        [[nodiscard]] api::SharedMemory memory() const { return _services.memory->existing().value(); }
+
         /// Writes what the program prints.
         void write(Stream stream, std::string_view text) const
         {
@@ -691,6 +694,56 @@ std::vector<HostFunction> threadFunctions()
     };
 }
 
+namespace
+{
+    /// How many bytes go between the memory of a program and the system at once.
+    constexpr auto BytesAtOnce = std::size_t { 65536 };
+
+    /// Reads the next bytes of a file into a buffer.
+    /// @param address Where they go. There is room for @p most of them.
+    /// @return How many there were; fewer than @p most only at the end of the file.
+    std::expected<int64_t, std::string> readBytes(Call& call, natives::FileHandle file, int64_t address, int64_t most)
+    {
+        auto piece =
+            std::vector<char>(std::min(BytesAtOnce, static_cast<std::size_t>(std::max<int64_t>(most, 0))));
+        auto done = int64_t { 0 };
+        while (done < most)
+        {
+            auto const wanted = std::min(piece.size(), static_cast<std::size_t>(most - done));
+            auto const count = call.library().files.read(file.number, std::span { piece }.first(wanted));
+            if (!count)
+                return std::unexpected { count.error() };
+            auto const bytes = std::as_bytes(std::span { piece }.first(*count));
+            if (!call.memory().write(static_cast<uint64_t>(address + done), bytes))
+                throw std::logic_error { "a file was read into memory that is not there" };
+            done += static_cast<int64_t>(*count);
+            if (*count < wanted)
+                break;
+        }
+        return done;
+    }
+
+    /// Gives the bytes of a buffer to a function, piece by piece.
+    /// @param take Gets a piece; returns why it cannot go on, if it cannot.
+    /// @return Nothing, or what @p take has returned.
+    template <typename Take>
+    std::expected<void, std::string> forBytes(Call& call, int64_t address, int64_t size, Take const& take)
+    {
+        auto piece = std::string(std::min(BytesAtOnce, static_cast<std::size_t>(size)), ' ');
+        for (auto done = int64_t { 0 }; done < size;)
+        {
+            auto const bytes =
+                std::span { piece }.first(std::min(piece.size(), static_cast<std::size_t>(size - done)));
+            if (!call.memory().read(static_cast<uint64_t>(address + done), std::as_writable_bytes(bytes)))
+                throw std::logic_error { "a buffer is not in the memory of the program" };
+            if (auto const taken = take(std::string_view { bytes }); !taken)
+                return taken;
+            done += static_cast<int64_t>(bytes.size());
+        }
+        return {};
+    }
+} // namespace
+
 std::vector<NativeFunction> pureFunctions()
 {
     auto functions = std::vector<NativeFunction> {};
@@ -814,6 +867,21 @@ std::vector<NativeFunction> systemFunctions()
                 return answered;
             }),
         native(
+            "Connection.answerAt",
+            +[](Call& call, Connection connection, int64_t address, int64_t size) {
+                auto& connections = call.library().connections;
+                auto const back = Finally { [&] { connections.close(connection.number); } };
+                auto body = std::string {};
+                return forBytes(call,
+                                address,
+                                size,
+                                [&](std::string_view bytes) -> std::expected<void, std::string> {
+                                    body += bytes;
+                                    return {};
+                                })
+                    .and_then([&] { return connections.answer(connection.number, body, call.stop()); });
+            }),
+        native(
             "Connection.close",
             +[](Call& call, Connection connection) { call.library().connections.close(connection.number); }),
         native(
@@ -830,6 +898,18 @@ std::vector<NativeFunction> systemFunctions()
             }),
         native(
             "File.close", +[](Call& call, FileHandle file) { call.library().files.close(file.number); }),
+        native(
+            "File.readAt",
+            +[](Call& call, FileHandle file, int64_t address, int64_t most) {
+                return readBytes(call, file, address, most);
+            }),
+        native(
+            "File.writeAt",
+            +[](Call& call, FileHandle file, int64_t address, int64_t size) {
+                return forBytes(call, address, size, [&](std::string_view bytes) {
+                    return call.library().files.write(file.number, bytes);
+                });
+            }),
         native(
             "File.readLine",
             +[](Call& call, FileHandle file) { return call.library().files.readLine(file.number); }),

@@ -84,6 +84,16 @@ class Files
     /// @return The next line without its line feed, nothing at the end of the file, or why it cannot be read.
     [[nodiscard]] std::expected<std::optional<std::string>, std::string> readLine(Handle handle);
 
+    /// @param handle What open() returned.
+    /// @param into Gets the next bytes, whatever they are.
+    /// @return How many there were; 0 at the end of the file. Or why it cannot be read.
+    [[nodiscard]] std::expected<std::size_t, std::string> read(Handle handle, std::span<char> into);
+
+    /// @param handle What open() returned.
+    /// @param bytes What to write.
+    /// @return Nothing, or why it failed.
+    [[nodiscard]] std::expected<void, std::string> write(Handle handle, std::string_view bytes);
+
     /// @param path The file.
     /// @return All of its text, or why it cannot be read.
     [[nodiscard]] std::expected<std::string, std::string> readAll(std::string_view path) const;

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a buffer that is handed over belongs to the other thread, which can change it and ends it
+# expect: 5050000
+# mode: check
+
+uses console, diverge, shared 0, threads
+
+let made = Lock.make 0
+let sum = Lock.make 0
+
+let next (): option<Buffer<i64>> =
+    let n =
+        Lock.change made (fun (last: mut i64) ->
+            last <- last + 1
+            last)
+    if n > 100 then None
+    else Some (Buffer.make 1000 n)
+
+let total (buffer: own Buffer<i64>): i64 =
+    let mut mine = buffer
+    Buffer.append (mut mine) 0
+    let mut all = 0
+    for i in 0..Buffer.length mine - 1 do
+        all <- all + Option.defaultValue 0 (Buffer.get mine i)
+    all
+
+Thread.serve 4 next (fun (buffer: own Buffer<i64>) ->
+    let mine = total buffer
+    Lock.change sum (fun (all: mut i64) -> all <- all + mine))
+println (Lock.read sum (fun total -> total))

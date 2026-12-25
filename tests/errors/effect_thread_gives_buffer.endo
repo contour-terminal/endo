@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A thread cannot give a buffer back
+# expect-error: 'Thread.map' copies what its threads get and give, but this has a 'Buffer'
+# mode: check
+
+uses console, threads
+
+println (length ([1; 2] |> Thread.map (fun n -> Buffer.make n n)))

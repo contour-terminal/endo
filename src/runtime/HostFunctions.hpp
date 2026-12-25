@@ -19,6 +19,7 @@
 #include <isoline/binary/Types.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/Locks.hpp>
+#include <runtime/ProgramMemory.hpp>
 #include <runtime/SessionHost.hpp>
 #include <runtime/ShellProperties.hpp>
 #include <runtime/Threads.hpp>
@@ -100,6 +101,8 @@ struct HostServices
     Threads& threads; ///< Runs functions on other threads.
     /// The locks of the program, for all of its threads. Never null.
     std::shared_ptr<Locks> const& locks;
+    /// The memory for the buffers of the program, for all of its threads. Never null.
+    std::shared_ptr<ProgramMemory> const& memory;
     HeldLocks& heldLocks;       ///< Those that this thread holds.
     MadeFunction& madeFunction; ///< The function for threads that was made last.
     /// Finds what a module exports for a function that goes to threads, by the number of the module and that
