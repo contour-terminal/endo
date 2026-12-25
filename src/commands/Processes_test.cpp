@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <csignal>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -112,8 +113,10 @@ TEST_CASE("timeout has endo run a WebAssembly file", "[commands]")
     CHECK(runWith(services, { "timeout", "5", "/bin/tool", "x" }).exitCode == 3);
     REQUIRE(services.processes.spawnedConfigs().size() == 1);
     CHECK(services.processes.spawnedConfigs().front().program == "/bin/endo");
+    // With the separators of the system.
+    auto const file = std::filesystem::path { "/bin/tool" }.make_preferred().string();
     CHECK(services.processes.spawnedConfigs().front().arguments
-          == Arguments { "wasm", "run", "--", "/bin/tool", "x" });
+          == Arguments { "wasm", "run", "--", file, "x" });
 }
 
 TEST_CASE("timeout ends its program", "[commands]")
