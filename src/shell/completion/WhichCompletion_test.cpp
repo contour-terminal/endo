@@ -130,6 +130,14 @@ TEST_CASE("PathCommandIndex.enumerates_only_executables")
     CHECK(fx.names() == std::vector<std::string> { "gio", "git", "git-lfs" });
 }
 
+TEST_CASE("PathCommandIndex.webassembly_files_keep_their_ending")
+{
+    PathFixture fx { "/home/testuser/bin" };
+    REQUIRE(fx.fs.writeFile("/home/testuser/bin/hello.wasm", ""));
+    REQUIRE(fx.fs.setPermissions("/home/testuser/bin/hello.wasm", std::filesystem::perms { 0755 }));
+    CHECK(fx.names() == std::vector<std::string> { "hello.wasm", "mytool" });
+}
+
 TEST_CASE("PathCommandIndex.earlier_path_entry_wins")
 {
     // The reported path must be the one that would actually run.

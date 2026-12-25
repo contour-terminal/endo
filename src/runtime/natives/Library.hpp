@@ -8,6 +8,7 @@
 #include <core/platform/ProcessEnvironment.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,7 @@ class Library
         SystemConventions conventions;                     ///< What the system does its own way.
         Colors colors = Colors::No;                        ///< Whether to print with colors.
         std::vector<std::string> arguments;                ///< What the script was started with.
+        std::filesystem::path endoProgram = "endo";        ///< Runs WebAssembly files.
         StandardStreams streams = {};                      ///< What the programs of `exec` read and write.
     };
 

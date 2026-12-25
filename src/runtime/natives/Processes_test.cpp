@@ -113,6 +113,19 @@ TEST_CASE("natives.Processes.exec")
     CHECK(fixture.manager.spawnedConfigs().front().arguments == std::vector { "a"s, "b c"s });
 }
 
+TEST_CASE("natives.Processes.exec.webAssembly")
+{
+    auto fixture = Fixture {};
+    REQUIRE(fixture.files.writeFile("/bin/tool", "\0asm\1\0\0\0"s));
+    CHECK(fixture.run("tool", { "a" }) == 0);
+    REQUIRE(fixture.manager.spawnedConfigs().size() == 1);
+    CHECK(fixture.manager.spawnedConfigs().front().program == "endo");
+    // The search puts the separator of the system between the folder and the name.
+    auto const file = (std::filesystem::path { "/bin" } / "tool").string();
+    CHECK(fixture.manager.spawnedConfigs().front().arguments
+          == std::vector { "wasm"s, "run"s, "--"s, file, "a"s });
+}
+
 TEST_CASE("natives.Processes.exec.streams")
 {
     auto fixture = Fixture {};

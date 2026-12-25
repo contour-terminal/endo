@@ -310,6 +310,7 @@ void printHelp()
     h.header("SUBCOMMANDS");
     h.subcommand("check FILE...", "Check programs without running them (see: endo check --help)");
     h.subcommand("format FILE...", "Format Endo source files (see: endo format --help)");
+    h.subcommand("wasm run FILE...", "Run a WebAssembly file, with what it may do (see: endo wasm --help)");
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
     h.subcommand("agent COMMAND", "Manage AI agent providers and models");
 

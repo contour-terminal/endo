@@ -493,6 +493,23 @@ TEST_CASE("commands.Pipeline.endoScript")
     CHECK(fixture.run({ programNamed("a.endo", { "x" }) }) == expected);
 }
 
+TEST_CASE("commands.Pipeline.webAssembly")
+{
+    auto fixture = Fixture {};
+    auto const file = fixture.path("tool.wasm");
+    fixture.write("tool.wasm", std::string_view { "\0asm\1\0\0\0", 8 });
+    REQUIRE(fixture.files.setPermissions(fixture.directory / "tool.wasm", std::filesystem::perms { 0755 }));
+    CHECK(fixture.run({ programNamed(file, { "--dir", "x" }) })
+          == std::format("ok: [wasm][run][--][{}][--dir][x]", file));
+
+    // The variables of the command are for the program, so it gets to see them.
+    auto const pipeline = Pipeline { .variables = { { "A", "1" } },
+                                     .stages = { programNamed("tool.wasm") },
+                                     .mode = OutputMode::Capture };
+    REQUIRE(fixture.environment.set("PATH", fromSystemPath(fixture.directory.path())));
+    CHECK(fixture.run(pipeline) == std::format("ok: [wasm][run][--env][A][--][{}]", file));
+}
+
 TEST_CASE("commands.Pipeline.nothingStarts")
 {
     auto fixture = Fixture {};

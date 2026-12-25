@@ -25,6 +25,8 @@ add_library(endo-platform STATIC
     FileErrors.cpp
     ProgramSearch.hpp
     ProgramSearch.cpp
+    WasmProgram.hpp
+    WasmProgram.cpp
     Signals.hpp
     Signals.cpp
     Streams.cpp
@@ -100,6 +102,7 @@ if(ENDO_TESTING)
         ProjectFileTree_test.cpp
         LinuxProcessProvider_test.cpp
         DarwinProcessProvider_test.cpp
+        WasmProgram_test.cpp
     )
 
     target_include_directories(test-endo-platform PRIVATE ${CMAKE_SOURCE_DIR}/src)

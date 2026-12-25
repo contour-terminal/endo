@@ -9,6 +9,7 @@
 #include <commands/CommandError.hpp>
 #include <commands/DetachedStreams.hpp>
 #include <platform/ProcessEnding.hpp>
+#include <platform/WasmProgram.hpp>
 #include <runtime/natives/Processes.hpp>
 #include <runtime/natives/SystemText.hpp>
 
@@ -101,7 +102,7 @@ std::expected<platform::SpawnConfig, CommandError> Processes::configOf(
     config.stdinFd = _dependencies.streams.input;
     config.stdoutFd = _dependencies.streams.output;
     config.stderrFd = _dependencies.streams.errors;
-    return config;
+    return platform::withWasmRunner(std::move(config), _dependencies.files, _dependencies.endoProgram);
 }
 
 std::expected<core::platform::ProcessId, CommandError> Processes::start(std::string_view program,

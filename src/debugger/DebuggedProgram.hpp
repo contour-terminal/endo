@@ -52,7 +52,7 @@ struct DebugSurroundings
     core::platform::ProcessEnvironment& variables;                    ///< The environment variables.
     core::platform::WorkingDirectory& directory;                      ///< The working directory.
     core::platform::FileSystem const& files;                          ///< Where the source is.
-    std::filesystem::path endoProgram;                                ///< Runs `.endo` files.
+    std::filesystem::path endoProgram;                                ///< Runs `.endo` and WebAssembly files.
     platform::ProcessManager& processes = program::nativeProcesses(); ///< Starts programs.
     /// How many steps of the engine the code of an expression may take. There is a limit of time, too.
     uint64_t stepsOfExpressions = 20'000'000;

@@ -59,6 +59,8 @@ A bare name is one of these built-in commands, or else an external program that 
 - `& cd dir` changes the working directory for everything after it, and must be the only command of its pipeline.
 - `& read` takes one line of the input: `let name = (& read)?`.
 - `.endo` scripts can be started like programs: `& ./other.endo`. Each runs in a process of its own.
+- So can WebAssembly files, `& ./tool.wasm`, but they may do less than other programs: see
+  [WebAssembly Programs](../shell/webassembly-programs.md).
 - `bg`, `bind`, `dirconfig`, `exit`, `export`, `fg`, `history`, `jobs`, `set`, `source`, `source-env`, `unset` and
   `wait` are only available at the prompt. The error names the replacement where there is one, such as `let export`
   for `export`.

@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <csignal>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -101,6 +102,21 @@ TEST_CASE("timeout hands on its streams and variables", "[commands]")
 
     CHECK(runWith(services, { "timeout", "5", "none" })
           == Outcome { .exitCode = 127, .errors = "timeout: none: command not found\n" });
+}
+
+TEST_CASE("timeout has endo run a WebAssembly file", "[commands]")
+{
+    auto services = Services {};
+    addTool(services);
+    REQUIRE(services.files.writeFile("/bin/tool", std::string_view { "\0asm\1\0\0\0", 8 }));
+    services.processes.onWait([](auto, auto) { return WaitResult { .exitCode = 3 }; });
+    CHECK(runWith(services, { "timeout", "5", "/bin/tool", "x" }).exitCode == 3);
+    REQUIRE(services.processes.spawnedConfigs().size() == 1);
+    CHECK(services.processes.spawnedConfigs().front().program == "/bin/endo");
+    // With the separators of the system.
+    auto const file = std::filesystem::path { "/bin/tool" }.make_preferred().string();
+    CHECK(services.processes.spawnedConfigs().front().arguments
+          == Arguments { "wasm", "run", "--", file, "x" });
 }
 
 TEST_CASE("timeout ends its program", "[commands]")
