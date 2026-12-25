@@ -491,6 +491,13 @@ if(ENDO_TESTING)
                 --endo-path $<TARGET_FILE:endo-bin>
         )
         set_tests_properties(check-debugger PROPERTIES TIMEOUT 300)
+        # Random programs whose values have one owner: whatever is accepted closes each value once.
+        add_test(
+            NAME check-random-owners
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-random-owners.py
+                --endo-path $<TARGET_FILE:endo-bin> --count 200 --reasons
+        )
+        set_tests_properties(check-random-owners PROPERTIES TIMEOUT 900)
         # The interactive shell exits when its terminal hangs up, SIGHUP ignored, rather than
         # reading the dead terminal again at full CPU. It needs a pty, so POSIX only.
         if(NOT WIN32)
