@@ -235,6 +235,8 @@ extern "C"
             operations.push_back(operation.name);
         return answer(Json { { "runtime", describe(runtime::runtimeModule()) },
                              { "threads", describe(runtime::threadsModule()) },
+                             { "memory", describe(runtime::memoryModule()) },
+                             { "buffers", describe(runtime::buffersModule()) },
                              { "forms", std::move(forms) },
                              { "natives", std::move(natives) },
                              { "operations", std::move(operations) } });

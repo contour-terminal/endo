@@ -32,6 +32,9 @@ class RuntimeTypes
     /// The name under which they import the module for threads and locks (runtime::threadsModule()).
     static constexpr auto ThreadsName = std::string_view { "threads" };
 
+    /// The same for the module for buffers (runtime::buffersModule()).
+    static constexpr auto BuffersName = std::string_view { "buffers" };
+
     /// Reads the runtime module.
     /// @param bytes The module (runtime::runtimeModule()). It has to have a name section, as types are found
     ///              by the names they have there.

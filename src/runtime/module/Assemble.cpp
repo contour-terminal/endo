@@ -7,8 +7,9 @@
 //     endo-assemble-wat <input.wat> <output.cpp>
 //
 // A C++ source defines a function that is named after the input, such as endo::runtime::runtimeModule() for
-// runtime.wat (RuntimeModule.hpp). A line `;; include: FILE` stands for the text of a file beside the input.
-// The tool runs on the machine that builds endo; see CMakeLists.txt for cross-compiling.
+// runtime.wat (RuntimeModule.hpp). With --unshared, its memory is not shared. A line `;; include: FILE`
+// stands for the text of a file beside the input. The tool runs on the machine that builds endo; see
+// CMakeLists.txt for cross-compiling.
 
 #include <algorithm>
 #include <cstddef>
@@ -114,6 +115,15 @@ std::expected<Source, std::string> readSource(std::filesystem::path const& path)
     return source;
 }
 
+/// Makes the memory of a module one that only one thread can use, for surroundings that do not have others.
+/// @param text The module's text.
+void unshare(std::string& text)
+{
+    constexpr auto Shared = std::string_view { " shared))" };
+    for (auto at = text.find(Shared); at != std::string::npos; at = text.find(Shared, at))
+        text.replace(at, Shared.size(), "))");
+}
+
 /// Assembles a module.
 /// @param source The module's text.
 /// @return The module's bytes; or a message with line and column, in the form compilers use.
@@ -192,13 +202,18 @@ std::expected<void, std::string> writeFile(std::filesystem::path const& path, st
 /// @return Nothing; or a message saying what went wrong.
 std::expected<void, std::string> run(std::span<char const* const> arguments)
 {
-    if (arguments.size() != 2)
+    auto const isUnshared = arguments.size() == 3 && std::string_view { arguments[2] } == "--unshared";
+    if (arguments.size() != 2 && !isUnshared)
         return std::unexpected { std::string {
-            "usage: endo-assemble-wat <input.wat> <output.wasm|output.cpp>" } };
+            "usage: endo-assemble-wat <input.wat> <output.wasm|output.cpp> [--unshared]" } };
     auto const input = std::filesystem::path { arguments[0] };
     auto const output = std::filesystem::path { arguments[1] };
     return readSource(input)
-        .and_then([](Source const& source) { return assemble(source); })
+        .and_then([&](Source source) {
+            if (isUnshared)
+                unshare(source.text);
+            return assemble(source);
+        })
         .and_then([&](std::vector<std::byte> const& bytes) {
             return writeFile(output,
                              output.extension() == ".wasm" ? textOf(bytes)

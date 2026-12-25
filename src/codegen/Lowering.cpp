@@ -169,6 +169,15 @@ namespace
             throw BuilderMisuse { types.error() };
         return *types;
     }
+
+    /// The same of the module for buffers.
+    RuntimeTypes const& buffersTypes()
+    {
+        static auto const types = RuntimeTypes::read(runtime::buffersModule(), RuntimeTypes::BuffersName);
+        if (!types)
+            throw BuilderMisuse { types.error() };
+        return *types;
+    }
 } // namespace
 
 ModuleContext::ModuleContext(typedtree::Tree const& tree,
@@ -208,6 +217,13 @@ TypeRef ModuleContext::threadsType(std::string_view name)
 FunctionRef ModuleContext::threadsFunction(std::string_view name)
 {
     return remembered(_functions, name, [&] { return threadsTypes().function(_builder, name); });
+}
+
+FunctionRef ModuleContext::buffersFunction(std::string_view name)
+{
+    // Its names are short, and could be those of others.
+    return remembered(
+        _functions, std::format("buffers.{}", name), [&] { return buffersTypes().function(_builder, name); });
 }
 
 GlobalRef ModuleContext::runtimeGlobal(std::string_view name)

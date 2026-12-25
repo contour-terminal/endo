@@ -38,6 +38,14 @@ namespace endo::runtime
 /// @return The object, valid for as long as the process runs; empty if there is none.
 [[nodiscard]] std::span<std::byte const> precompiledMemoryModule() noexcept;
 
+/// What programs with a `Buffer` need: module/buffers.wat. It imports from memoryModule().
+/// @return The module's bytes, valid for as long as the process runs.
+[[nodiscard]] std::span<std::byte const> buffersModule() noexcept;
+
+/// The same as machine code, see precompiledRuntimeModule().
+/// @return The object, valid for as long as the process runs; empty if there is none.
+[[nodiscard]] std::span<std::byte const> precompiledBuffersModule() noexcept;
+
 /// What the build made of these modules as machine code.
 enum class Precompilation : uint8_t
 {

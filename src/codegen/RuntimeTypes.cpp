@@ -31,7 +31,8 @@ std::expected<RuntimeTypes, std::string> RuntimeTypes::read(std::span<std::byte 
             return std::format("{}: {} at offset {}", what, wasm::specMessage(error.code), error.offset);
         };
     };
-    auto module = wasm::decodeModule(bytes, isoline::FeatureSet::wasm3())
+    // That for buffers has a shared memory.
+    auto module = wasm::decodeModule(bytes, isoline::FeatureSet::wasm3().with(isoline::Feature::Threads))
                       .transform_error(describe("cannot read the runtime module"));
     if (!module)
         return std::unexpected { std::move(module).error() };

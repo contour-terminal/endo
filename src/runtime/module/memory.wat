@@ -13,6 +13,7 @@
 ;;   256        the first block
 (module
   (import "host" "memory" (memory 1 65536 shared))
+  (export "memory" (memory 0))
 
   ;; Waits until no other thread changes what is in use.
   (func $lock

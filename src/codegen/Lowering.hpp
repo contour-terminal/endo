@@ -137,6 +137,10 @@ class ModuleContext
     /// @param name What it is exported as.
     [[nodiscard]] FunctionRef threadsFunction(std::string_view name);
 
+    /// Imports a function of the module for buffers, buffers.wat.
+    /// @param name What it is exported as.
+    [[nodiscard]] FunctionRef buffersFunction(std::string_view name);
+
     /// @param name What runtime.wat exports a global as.
     /// @return The global, imported.
     [[nodiscard]] GlobalRef runtimeGlobal(std::string_view name);

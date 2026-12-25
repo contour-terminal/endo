@@ -82,11 +82,14 @@
     ;; While it is being printed, the number of the call of `to_text` that does so; new ones have 0.
     (field $printed_by (mut i32))))
 
-  ;; A `Buffer`: the first $count of $items are its elements, and the others are null.
+  ;; A `Buffer`, see buffers.wat. With the kind 0, the first $count of $items are its elements, and the others are null.
+  ;; With another one, they stand in the shared memory.
   (type $slots (array (mut eqref)))
   (type $growing (struct
     (field $items (mut (ref $slots)))
-    (field $count (mut i32))))
+    (field $count (mut i32))
+    (field $kind (mut i32))
+    (field $address (mut i32)))) ;; 0 if it has no block
 
   ;; A function value.
   (type $function (sub (struct

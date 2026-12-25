@@ -94,12 +94,14 @@ int main(int argc, char const* argv[])
         }
         auto objects = std::array { Object { .name = "Runtime", .bytes = {} },
                                     Object { .name = "Threads", .bytes = {} },
-                                    Object { .name = "Memory", .bytes = {} } };
+                                    Object { .name = "Memory", .bytes = {} },
+                                    Object { .name = "Buffers", .bytes = {} } };
         auto precompilation = Precompilation::Done;
         for (auto const& [object, module]: std::views::zip(objects,
                                                            std::array { endo::runtime::runtimeModule(),
                                                                         endo::runtime::threadsModule(),
-                                                                        endo::runtime::memoryModule() }))
+                                                                        endo::runtime::memoryModule(),
+                                                                        endo::runtime::buffersModule() }))
         {
             auto compiled = endo::runtime::precompile(module);
             if (compiled)

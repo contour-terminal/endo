@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: the memory of a buffer is used again when its owner ends, so 16 GB of them in a row fit into 4 GB
+# expect: 2000000000
+# mode: check
+
+uses console
+
+let one (n: i64): i64 =
+    let mut buffer = Buffer.make 100000 n
+    Buffer.append (mut buffer) 1
+    Buffer.length buffer - 1
+
+let mut sum = 0
+for i in 1..20000 do
+    sum <- sum + one i
+println sum

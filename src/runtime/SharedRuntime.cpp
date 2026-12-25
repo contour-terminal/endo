@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <array>
 #include <cstddef>
 #include <expected>
+#include <mutex>
+#include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 
 #include <runtime/EmbeddedCode.hpp>
@@ -65,26 +69,68 @@ SharedRuntime const& sharedRuntime(api::ExecutionEngine kind, api::DebugCode deb
     return interpreted;
 }
 
-std::expected<api::Module, api::LoadError> const& sharedThreads(api::ExecutionEngine kind,
-                                                                api::DebugCode debugCode)
+namespace
 {
-    auto const load = [&] {
-        auto code = CodeOrigin::MadeNow;
-        return loadModule(
-            sharedRuntime(kind, debugCode).engine, threadsModule(), precompiledThreadsModule(), kind, code);
+    /// Where a part comes from.
+    struct PartRow
+    {
+        RuntimePart part {};                                  ///< Which one.
+        std::string_view name;                                ///< What modules import it as.
+        std::span<std::byte const> (*bytes)() noexcept;       ///< The module.
+        std::span<std::byte const> (*machineCode)() noexcept; ///< The same as machine code.
     };
-    if (kind == api::ExecutionEngine::Compiled)
+
+    /// All of them, in the order of RuntimePart.
+    constexpr auto PartRows = std::to_array<PartRow>({
+        { .part = RuntimePart::Memory,
+          .name = "memory",
+          .bytes = memoryModule,
+          .machineCode = precompiledMemoryModule },
+        { .part = RuntimePart::Buffers,
+          .name = "buffers",
+          .bytes = buffersModule,
+          .machineCode = precompiledBuffersModule },
+        { .part = RuntimePart::Threads,
+          .name = "threads",
+          .bytes = threadsModule,
+          .machineCode = precompiledThreadsModule },
+    });
+
+    using LoadedModule = std::expected<api::Module, api::LoadError>;
+
+    /// The parts for one kind of engine, as far as somebody has asked for them.
+    struct LoadedParts
     {
-        static auto const compiled = load();
-        return compiled;
-    }
-    if (debugCode == api::DebugCode::Emitted)
-    {
-        static auto const debugged = load();
-        return debugged;
-    }
-    static auto const interpreted = load();
-    return interpreted;
+        std::array<std::once_flag, PartRows.size()> once;
+        std::array<std::optional<LoadedModule>, PartRows.size()> modules;
+    };
+} // namespace
+
+std::optional<RuntimePart> runtimePartNamed(std::string_view name) noexcept
+{
+    for (auto const& row: PartRows)
+        if (row.name == name)
+            return row.part;
+    return std::nullopt;
+}
+
+std::expected<api::Module, api::LoadError> const& sharedPart(RuntimePart part,
+                                                             api::ExecutionEngine kind,
+                                                             api::DebugCode debugCode)
+{
+    // Compiled, for a debugger, and interpreted.
+    static auto all = std::array<LoadedParts, 3> {};
+    auto const forDebugger = debugCode == api::DebugCode::Emitted ? std::size_t { 1 } : std::size_t { 2 };
+    auto& parts = all.at(kind == api::ExecutionEngine::Compiled ? 0 : forDebugger);
+    auto const index = static_cast<std::size_t>(std::to_underlying(part));
+    auto& loaded = parts.modules.at(index);
+    std::call_once(parts.once.at(index), [&] {
+        auto const& row = PartRows.at(index);
+        auto code = CodeOrigin::MadeNow;
+        loaded.emplace(
+            loadModule(sharedRuntime(kind, debugCode).engine, row.bytes(), row.machineCode(), kind, code));
+    });
+    return loaded.value();
 }
 
 } // namespace endo::runtime

@@ -106,7 +106,7 @@ export class Playground {
     #compiler;
     #values;
     #runtimeModule;
-    #threadsModule; ///< Only programs with threads or locks need it.
+    #parts; ///< The other modules of the runtime, by name. Only programs that import from them need them.
     #forms;
     #functions; ///< The host functions, by name.
     #write = () => {};
@@ -127,7 +127,9 @@ export class Playground {
         const host = JSON.parse(compiler.UTF8ToString(compiler._endo_host()));
         const runtime = playground.#bytesAt(host.runtime).slice();
         playground.#runtimeModule = await WebAssembly.compile(runtime);
-        playground.#threadsModule = await WebAssembly.compile(playground.#bytesAt(host.threads).slice());
+        playground.#parts = {};
+        for (const name of ['memory', 'buffers', 'threads'])
+            playground.#parts[name] = await WebAssembly.compile(playground.#bytesAt(host[name]).slice());
         playground.#forms = host.forms;
         playground.#functions = playground.#makeFunctions(host);
         return playground;
@@ -198,8 +200,16 @@ export class Playground {
         // A runtime module of its own for each run, so nothing is left of an earlier program.
         const runtime = await this.#startRuntime();
         const instances = { runtime, host: this.#functions };
-        if (compiled.some((module) => WebAssembly.Module.imports(module).some((each) => each.module === 'threads')))
-            instances.threads = (await WebAssembly.instantiate(this.#threadsModule, instances)).exports;
+        const importsFrom = (name) => compiled.some((module) =>
+            WebAssembly.Module.imports(module).some((each) => each.module === name));
+        if (importsFrom('buffers')) {
+            // There is one thread, so nothing is shared.
+            const memory = new WebAssembly.Memory({ initial: 1, maximum: 65536 });
+            instances.memory = (await WebAssembly.instantiate(this.#parts.memory, { host: { memory } })).exports;
+            instances.buffers = (await WebAssembly.instantiate(this.#parts.buffers, instances)).exports;
+        }
+        if (importsFrom('threads'))
+            instances.threads = (await WebAssembly.instantiate(this.#parts.threads, instances)).exports;
         this.#threads = { copies: instances.threads, modules: [], works: [], locks: [], held: [] };
         let ending = [0, 0, 0];
         try {
