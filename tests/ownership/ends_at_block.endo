@@ -14,7 +14,7 @@ own type T closed by T.close = { n: i64 }
 module T =
     let close (t: own T): unit = println $"close {t.n}"
 
-let make (n: i64): own T = { n = n }
+let make (n: i64): T = { n = n }
 let look (t: T): i64 = t.n
 let take (t: own T): unit = println $"take {t.n}"
 
