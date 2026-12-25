@@ -100,7 +100,9 @@ A `where` can also stand inside of `option`, `result` and a tuple, and these ins
 ```endo
 uses console
 
-let onPositive (f: (i: i64 where i > 0) -> i64) (n: i64): i64 = if n > 0 then f n else 0
+let onPositive (f: (i: i64 where i > 0) -> i64) (n: i64): i64 =
+    if n > 0 then f n
+    else 0
 
 let share (n: i64 where n != 0): i64 = 100 / n
 

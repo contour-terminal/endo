@@ -10,7 +10,8 @@ uses console
 
 /// Calls `share` only for a positive number.
 let forEachPart (share: (parts: i64 where parts > 0) -> i64) (parts: i64): i64 =
-    if parts > 0 then share parts else 0
+    if parts > 0 then share parts
+    else 0
 
 let quarter (parts: i64 where parts != 0): i64 = 100 / parts
 
