@@ -175,6 +175,12 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
         whole == nullptr ? partsOf(binding) : partsOf(std::get<syntax::Lambda>(whole->node), &binding);
     leaveOut(clausesOf(parts));
     auto parameters = bindParameters(parts.parameters);
+    auto const& own = _file.resolved.bindings.at(std::to_underlying(target.binding));
+    for (auto const& [index, parameter]: std::views::enumerate(parameters.params))
+        if (typeAs<typedtree::FunctionType>(parameter.type) != nullptr)
+            if (auto const needs = conditionFunction(
+                    {}, typedtree::conditionOfParameter(own.name, static_cast<std::size_t>(index))))
+                _body.functionNeeds.emplace(parameter.local, *needs);
     auto const result = resultOf(typeOf(*binding.target), parameters.params.size());
     auto const body =
         within({ .target = {}, .type = result }, [&] { return functionBody(parameters, parts, result); });

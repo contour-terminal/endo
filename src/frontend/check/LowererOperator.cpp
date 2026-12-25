@@ -265,7 +265,10 @@ ExprId Lowerer::assignToEarlier(syntax::Expr const& expr,
 {
     if (_uses.import(target) == nullptr)
         return lost(expr.range, not_lowered::LargeTypes);
-    auto const assignment = add(typedtree::AssignExpr { target }, _unit, expr.range, { lower(*node.right) });
+    auto given = lower(*node.right);
+    if (auto const condition = conditionOf(target.module, typedtree::conditionOfVariable(target.name)))
+        given = checkedValue(given, *condition, {}, node.right->range);
+    auto const assignment = add(typedtree::AssignExpr { target }, _unit, expr.range, { given });
     auto const& known = _declarations.findModule(target.module)->values.at(target.name);
     if (known.visibility != syntax::Visibility::Exported)
         return assignment;

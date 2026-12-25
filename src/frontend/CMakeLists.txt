@@ -182,6 +182,7 @@ add_library(endo-frontend-objects OBJECT
     check/Resolver.cpp
     check/RuleCaptures.cpp
     check/RuleCollectedTypes.cpp
+    check/RuleValueParameters.cpp
     check/RuleConstantFloats.cpp
     check/RuleExports.cpp
     check/RuleClosedResults.cpp

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Nothing in the signature gives the value of 'n
+# expect-error: nothing here says what 'n is
+# mode: check
+
+uses console
+
+type Below<'n: i64> = i64 where self >= 0 && self < 'n
+
+let plain (b: Below<'n>): i64 = i64 b
+
+println (plain (Below 1))

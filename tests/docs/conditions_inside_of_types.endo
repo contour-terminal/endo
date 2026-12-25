@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Conditions inside of other types
+# expect: 25
+# mode: check
+
+uses console
+
+let share (people: option<(i64 where self > 0)>): i64 =
+    match people with
+    | Some n -> 100 / n
+    | None -> 0
+
+println (share (Some 4))
+# => 25

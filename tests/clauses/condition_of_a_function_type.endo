@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function type says what its function gets; the caller of that function makes sure of it
+# expect: 20
+# expect: 25
+# expect: 3
+# mode: check
+
+uses console
+
+/// Calls `share` only for a positive number.
+let forEachPart (share: (parts: i64 where parts > 0) -> i64) (parts: i64): i64 =
+    if parts > 0 then share parts
+    else 0
+
+let quarter (parts: i64 where parts != 0): i64 = 100 / parts
+
+let between (pick: (low: i64) -> (high: i64 where high > low) -> i64): i64 = pick 1 2
+
+println (forEachPart (fun (n: i64 where n > 0) -> 100 / n) 5)
+println (forEachPart quarter 4)
+println (between (fun a b -> if b < 100 && a > -100 && a < 100 && b > 0 then a + b else 0))

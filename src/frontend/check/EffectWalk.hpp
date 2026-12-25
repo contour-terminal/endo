@@ -355,6 +355,7 @@ class EffectWalk
     [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Unreachable const& node);
     [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Name const& node);
     [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::BuiltinName const& node);
+    [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::ValueFulfils const& node);
     [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Placeholder const& node);
     [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::PlaceholderLambda const& node);
     [[nodiscard]] Value visit(syntax::Expr const& expr, syntax::Paren const& node);

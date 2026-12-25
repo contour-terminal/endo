@@ -248,6 +248,24 @@ TEST_CASE("Engine.contracts_are_checked")
             "        n <- n + 1\n    println n",
             "f 2" },
           "check failed 1 check failed: an 'invariant' does not hold" },
+        // The condition in the type of a variable also holds for what a later line assigns.
+        { { "let mut n: (i64 where self > 0) = 5", "n <- 7", "println n" }, "completed 0 7\n" },
+        { { "let mut n: (i64 where self > 0) = 5", "n <- 0" },
+          "check failed 1 check failed: the condition of the type does not hold" },
+        { { "let mut n: (i64 where self > 0) = 5", "let change (to: i64) = n <- to", "change 0" },
+          "check failed 1 check failed: the condition of the type does not hold" },
+        { { "let mut xs: list<(i64 where self > 0)> = [1]", "xs <- [1; 0]" },
+          "check failed 1 check failed: the condition of the type does not hold" },
+        { { "type Below<'n: i64> = i64 where self < 'n", "let mut b: Below<3> = Below 2", "b <- Below 3" },
+          "check failed 1 check failed: the condition of the type does not hold" },
+        { { "module M =\n    let mut n: (i64 where self > 0) = 5", "M.n <- 0" },
+          "check failed 1 check failed: the condition of the type does not hold" },
+        // A type of an earlier line that depends on values
+        { { "type Below<'n: i64> = i64 where self < 'n", "let f (b: Below<3>): i64 = i64 b", "f (Below 3)" },
+          "check failed 1 check failed: the condition of a 'requires' does not hold" },
+        // What a function of an earlier line makes sure of
+        { { "let f (g: (i: i64 where i > 0) -> i64): i64 = g 0", "f (fun n -> n)" },
+          "check failed 1 check failed: the condition of the type does not hold" },
     });
     for (auto const& [source, expected]: samples)
     {

@@ -113,13 +113,6 @@ enum class TypeForm : uint8_t
     return form == TypeForm::Number || form == TypeForm::Named;
 }
 
-/// What a parameter of a type stands for.
-enum class ParameterKind : uint8_t
-{
-    Type,  ///< A type, as `'a`.
-    Value, ///< A value, as `'n: i64`.
-};
-
 /// A field of a record, or something that a case of a union holds.
 struct TypePart
 {

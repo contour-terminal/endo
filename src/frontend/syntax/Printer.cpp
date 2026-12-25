@@ -190,6 +190,8 @@ namespace
 
         void write(ValueParameter const& parameter) { tick(parameter.name); }
 
+        void write(ValueFulfils const& node) { list("fulfils", node.name, node.value, node.values); }
+
         void write(Placeholder const& /*placeholder*/) { write("_"); }
 
         void write(PlaceholderLambda const& lambda) { list("lambda", "_", lambda.body); }

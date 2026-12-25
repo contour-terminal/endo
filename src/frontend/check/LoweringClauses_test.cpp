@@ -279,9 +279,18 @@ TEST_CASE("Lowering: every clause has a check, or is in the list of its function
           R"((unreachable (marks (1 where))))" },
         { "let h = fun (x: list<(i64 where self > 0)>) -> x", R"((unreachable (marks (0 requires))))" },
         // Nothing checks those of other types, and of a list that the program declares.
-        { "let f (n: option<(i64 where self > 0)>) = n", R"((notChecked "where"))" },
-        { "let f (n: list<option<(i64 where self > 0)>>) = n", R"((notChecked "where"))" },
-        { "let f (n: option<list<(i64 where self > 0)>>) = n", R"((notChecked "where"))" },
+        { "let f (n: seq<(i64 where self > 0)>) = n", R"((notChecked "where"))" },
+        { "let f (n: list<seq<(i64 where self > 0)>>) = n", R"((notChecked "where"))" },
+        { "type Some<'a> = { x: 'a }\ntype U = | Some of i64\nlet f (n: option<(i64 where self > 0)>) = n",
+          R"((notChecked "where"))" },
+        // A `match` looks into an option and a result, and each position of a tuple at its own.
+        { "let f (n: option<(i64 where self > 0)>) = n",
+          R"((if (match (local 0) (arm (case "Some" (bind 1 "self")) (compare gt (local 1) (int 0))) (arm (wildcard) (bool true))) (unit) (unreachable (marks (0 requires)))))" },
+        { "let f (n: result<i64, (i64 where self > 0)>) = n", R"((arm (case "Error" (bind 1 "self")) )" },
+        { "let f (n: (i64, (i64 where self > 0))) = n",
+          R"((compare gt (match (local 0) (arm (tuple (wildcard) (bind 1 "")) (local 1))) (int 0)))" },
+        { "let f (n: option<list<(i64 where self > 0)>>) = n",
+          R"((arm (case "Some" (bind 1 "self")) (callDirect (builtin "forall") )" },
         { "type list<'a> = { x: 'a }\nlet f (n: list<(i64 where self > 0)>) = n", R"((notChecked "where"))" },
         // Properties are functions; what runs later belongs to the function around it.
         { "let mut s = 1\nlet x with get () = s and set (v: i64 where self > 0) = s <- v",
@@ -322,9 +331,8 @@ TEST_CASE("Lowering: no condition inside of a type with a condition of its own d
         shapeOf("type Few = list<(i64 where self > 0)> where self != []\nlet f () = Few [1]")
             .contains(
                 R"((lambda (params (1 "self" 0)) (captures) (notChecked) (compare gt (local 1) (int 0))))"));
-    constexpr auto Type =
-        std::string_view { "type Some5 = option<(i64 where self > 0)> where self != None\n" };
-    for (auto const* const use: { "let f () = Some5 (Some 0)", "let f () = trySome5 (Some 0)" })
+    constexpr auto Type = std::string_view { "type Some5 = seq<(i64 where self > 0)> where true\n" };
+    for (auto const* const use: { "let f (s: seq<i64>) = Some5 s", "let f (s: seq<i64>) = trySome5 s" })
         CHECK(shapeOf(std::string { Type } + use).contains(R"((notChecked "where"))"));
 }
 

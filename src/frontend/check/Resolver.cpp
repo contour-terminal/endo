@@ -310,7 +310,7 @@ namespace
 
         void visitTop(syntax::Stmt const& /*statement*/, syntax::Let const& let)
         {
-            if (let.bindings.front().purpose == syntax::BindingPurpose::Condition)
+            if (syntax::isOfType(let.bindings.front().purpose))
             {
                 visitConditionOfType(let.bindings.front());
                 return;
@@ -984,8 +984,22 @@ namespace
         // }}}
         // {{{ Expressions
 
-        void visit(syntax::Expr const& expr, syntax::Name const& /*name*/)
+        void visit(syntax::Expr const& expr, syntax::Name const& name)
         {
+            // Only liftConditions() writes such a name, behind the function.
+            if (typedtree::isConditionName(name.name))
+            {
+                auto const& bindings = _result.bindings;
+                // In an inline module, its own name stands in front.
+                auto const found = std::ranges::find_last_if(bindings, [&](ResolvedBinding const& each) {
+                    return each.name == name.name || each.name.ends_with("." + name.name);
+                });
+                if (!found.empty())
+                    _result.targets.emplace(expr.id,
+                                            TopLevelRef { typedtree::BindingId { static_cast<uint32_t>(
+                                                std::ranges::distance(bindings.begin(), found.begin())) } });
+                return;
+            }
             referValue(std::array { &expr }, Access::Read);
         }
 
@@ -993,6 +1007,13 @@ namespace
         void visit(syntax::Expr const& expr, syntax::BuiltinName const& name)
         {
             _result.targets.emplace(expr.id, BuiltinRef { name.name });
+        }
+
+        void visit(syntax::Expr const& /*expr*/, syntax::ValueFulfils const& node)
+        {
+            walk(node.value);
+            for (auto const& value: node.values)
+                walk(value);
         }
 
         void visit(syntax::Expr const& expr, syntax::Field const& /*field*/)
@@ -1426,6 +1447,36 @@ namespace
         NameReporter _reporter;
     };
 
+    /// @return The types of other files whose condition depends on values.
+    [[nodiscard]] ValueTypes valueTypesOf(ModuleExports const& imported)
+    {
+        auto types = ValueTypes {};
+        for (auto const& module: imported | std::views::values)
+            for (auto const& [name, type]: module->types)
+                if (std::ranges::contains(type.parameters, ParameterKind::Value)
+                    && module->values.contains(typedtree::conditionName(name)))
+                    types.emplace(name.substr(name.rfind('.') + 1), type.parameters);
+        return types;
+    }
+
+    /// @return What the parameters of a type stand for; empty if there is none of that name.
+    [[nodiscard]] std::vector<ParameterKind> parametersIn(NameTable const& names, std::string_view name)
+    {
+        auto const* table = &names;
+        auto rest = name;
+        for (auto dot = rest.find('.'); dot != std::string_view::npos; dot = rest.find('.'))
+        {
+            auto const module =
+                table->find(rest.substr(0, dot), std::array { NameKind::Module }, Audience::Public);
+            if (module.entry == nullptr || module.entry->inside == nullptr)
+                return {};
+            table = module.entry->inside.get();
+            rest = rest.substr(dot + 1);
+        }
+        auto const type = table->find(rest, std::array { NameKind::Type }, Audience::Public);
+        return type.entry == nullptr ? std::vector<ParameterKind> {} : type.entry->parameters;
+    }
+
     /// @return The modules that a file imports, by their names in the whole program.
     [[nodiscard]] std::vector<std::string> importsOf(syntax::File const& file, ModuleExports const& imported)
     {
@@ -1448,7 +1499,9 @@ ResolvedFile resolve(syntax::File file,
                      PropertyAccess access,
                      NameTable const* earlier)
 {
-    liftConditions(file, kind);
+    liftConditions(file, kind, valueTypesOf(imported), [&](std::string_view name) {
+        return earlier == nullptr ? std::vector<ParameterKind> {} : parametersIn(*earlier, name);
+    });
     auto imports = importsOf(file, imported);
     auto result = ResolvedFile { .file = std::move(file),
                                  .kind = kind,

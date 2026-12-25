@@ -286,6 +286,11 @@ void Layouter::layout(ValueParameter const& node, Expr const& /*expr*/)
     _out.write("'" + node.name);
 }
 
+void Layouter::layout(ValueFulfils const& /*node*/, Expr const& /*expr*/)
+{
+    // The parser never makes it, so it is in no file that is formatted.
+}
+
 void Layouter::layout(Placeholder const& /*node*/, Expr const& /*expr*/)
 {
     _out.write("_");

@@ -33,6 +33,9 @@ Endo has a new language, and files for older versions need changes.
 - **Values can have [one owner](language/ownership.md)**: with `own type`, a value is closed once, at the end of its
   name, and using it after it was handed over is an error before the program runs. `f (mut x)` lends `x` for a change,
   and a `Buffer` holds elements that change in place
+- Types can [depend on values](language/contracts.md#types-that-depend-on-values): `Vec<str, 'n>` is a list with `'n`
+  elements, and `Index<3>` a number below 3. Conditions can also stand [inside of `option`, `result` and
+  tuples](language/contracts.md#inside-of-other-types), and [say what a function gets](language/contracts.md#what-a-function-gets)
 - An operation on floating point numbers whose result is not a number, such as `0.0 / 0.0`, stops the program
 - A loop or recursion that nothing shows to end needs `decreases …` or `uses diverge`. Simple ones are found by the proof
 

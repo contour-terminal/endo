@@ -386,6 +386,9 @@ namespace
                     addGenerics(node.id, *scheme, converter);
             if constexpr (std::is_same_v<Node, syntax::Pattern> || std::is_same_v<Node, syntax::Expr>)
                 addType(node.id, node.range, converter);
+            // The condition of a type that depends on values is a function with these.
+            if constexpr (std::is_same_v<Node, syntax::TypeExpr>)
+                addTypeArguments(node.id, converter);
             visitChildren(node, converter);
         }
 
@@ -431,6 +434,11 @@ namespace
                 _file.passing.emplace(node, std::move(modes));
             if (auto const member = _inferred.members.find(node); member != _inferred.members.end())
                 _file.members.emplace(node, member->second);
+            addTypeArguments(node, converter);
+        }
+
+        void addTypeArguments(syntax::NodeId node, TypeConverter& converter)
+        {
             auto const arguments = _inferred.typeArguments.find(node);
             if (arguments == _inferred.typeArguments.end())
                 return;

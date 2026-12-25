@@ -148,6 +148,21 @@ class Lowerer
     };
 
     /// What is known inside one function at the top level, or in `main`.
+    /// A function that belongs to a type, see liftConditions().
+    struct ConditionFunction
+    {
+        typedtree::Target target; ///< The function.
+        uint32_t arity = 0;       ///< The number of its parameters: 1, and one for each value of the type.
+    };
+
+    /// How a value parameter of a type is computed.
+    struct ValueSource
+    {
+        LocalId local {};                          ///< The value itself, or one of a type that has it.
+        std::optional<typedtree::Target> equation; ///< Computes it of `local`; nothing if that is the value.
+        syntax::NodeId type {};                    ///< With an equation: the type of the parameter.
+    };
+
     struct Body
     {
         std::vector<LocalInfo> locals;                     ///< The locals of the tree, by their number.
@@ -158,6 +173,11 @@ class Lowerer
         /// For a parameter with `mut` whose value has to be closed, by its variable: the `ref` of the caller.
         /// It always has the current value, so that the caller can close that if this function fails.
         std::unordered_map<LocalId, LocalId> cells;
+        /// Where the value parameters come from that types name here, as the `'n` of `Vec<'a, 'n>`.
+        std::map<std::string, ValueSource, std::less<>> values;
+        /// The parameters that are functions and have a condition for what they get, see
+        /// typedtree::conditionOfParameter().
+        std::map<LocalId, ConditionFunction> functionNeeds;
         std::vector<Frame> frames; ///< The function and the lambdas around this place.
         std::vector<Exit> exits;   ///< The functions and `try`s around this place; none in `main`.
         uint32_t tryCount = 0;     ///< The number of `try`s so far.
@@ -588,9 +608,39 @@ class Lowerer
     void addPromises(std::vector<ExprId>& statements, syntax::Clauses const& clauses, LocalId local);
     /// @return Code that stops the program if a condition does not hold.
     [[nodiscard]] ExprId checkThat(ExprId holds, typedtree::MarkKind kind, SourceRange range);
+
+    /// @return The function for a condition, whether or not the type depends on values; nothing if there is
+    ///         none, or if it stands below this place.
+    [[nodiscard]] std::optional<ConditionFunction> conditionFunction(std::string const& module,
+                                                                     std::string_view type);
+    /// @param values One for each parameter of the function.
+    [[nodiscard]] ExprId holdsFor(ConditionFunction const& condition,
+                                  std::vector<ExprId> values,
+                                  SourceRange range);
+    /// Calls a function that has a condition for what it gets, which is checked first.
+    /// @param arguments The function, and at least as many as the condition is about.
+    [[nodiscard]] ExprId checkedCall(ConditionFunction const& needs,
+                                     std::vector<ExprId> arguments,
+                                     TypeId type,
+                                     SourceRange range,
+                                     Position position);
+    /// @param argument What a known function gets for a parameter that is a function itself.
+    /// @param condition What that function makes sure of when it calls it.
+    /// @return The same, with a note of the condition for the prover.
+    [[nodiscard]] ExprId relyingOn(ConditionFunction const& condition, ExprId argument);
+    /// @return The call of a function of the top level that is given as a value; nothing if it is anything
+    ///         else, or has another number of parameters.
+    [[nodiscard]] std::optional<typedtree::ExprKind> directCallOf(typedtree::ExprKind const& function,
+                                                                  uint32_t arguments) const;
+    /// Does so for all arguments of a call.
+    void relyOnCallee(typedtree::Target const& callee, std::span<ExprId> arguments);
+    /// Notes where the value parameters in the type of a parameter come from.
+    /// @param local The parameter.
+    void addValues(syntax::Parameter const& parameter, LocalId local);
     /// @return The function for the condition of a type; nothing if it has none, or none that can be used
     /// here:
     ///         only what stands behind the type can.
+    ///         One that depends on values is not among them, see conditionFunction().
     [[nodiscard]] std::optional<typedtree::Target> conditionOf(std::string const& module,
                                                                std::string_view type);
     /// @return The same for a type as it is written. Nothing for one with arguments.
@@ -629,6 +679,9 @@ class Lowerer
     /// @param node The expression or pattern that the value is of.
     /// @return The value with what its type says about it, or itself if that is nothing.
     [[nodiscard]] ExprId withKnown(ExprId value, syntax::NodeId node);
+    /// @param condition What is known of a value; nothing if that is nothing.
+    /// @return The value, with a note of it for the prover.
+    [[nodiscard]] ExprId knownValue(ExprId value, std::optional<typedtree::Target> const& condition);
     /// @return The function for the condition in the type of an expression or pattern, if it has one.
     [[nodiscard]] std::optional<typedtree::Target> conditionAt(syntax::NodeId node);
     /// @return A number of a type that is its own, as `bigint` if the other one has another type.
@@ -707,6 +760,7 @@ class Lowerer
     ExprId visit(syntax::Expr const& expr, syntax::Name const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::BuiltinName const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::ValueParameter const& node, Position position);
+    ExprId visit(syntax::Expr const& expr, syntax::ValueFulfils const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::Placeholder const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::PlaceholderLambda const& node, Position position);
     ExprId visit(syntax::Expr const& expr, syntax::Paren const& node, Position position);
@@ -887,6 +941,7 @@ class Lowerer
         Convert,  ///< A number type.
         Case,     ///< A case that holds something; several values are given as one tuple.
         Same,     ///< The name of a type with a condition that is not checked: the value stays as it is.
+        Later,    ///< The same for one that depends on values: it is checked where these are written.
         Checked,  ///< The name of a type with a condition: the value stays as it is if it fulfils that.
         Try,      ///< `tryPort` for such a type `Port`: an option.
         Indirect, ///< The value of an expression.
@@ -915,6 +970,8 @@ class Lowerer
         SourceRange range;                      ///< The place of the function.
         std::vector<Given> given;               ///< What is given, in the order in which it is computed.
         std::size_t next = 0;                   ///< The number of arguments, without that before a `.`.
+        /// For Indirect: the condition for what the function gets; nothing if it has none.
+        std::optional<ConditionFunction> needs = std::nullopt;
     };
 
     /// Takes those out of the lent arguments that a call gets.
@@ -990,6 +1047,9 @@ class Lowerer
     ModuleExports const& _imported;
     typedtree::Tree _tree;
     TreeDeclarations _declarations;
+    /// The functions that liftConditions() has added to the file, by their names; nothing before one is
+    /// looked for.
+    std::optional<std::map<std::string, typedtree::BindingId, std::less<>>> _conditionBindings;
     TreeUses _uses;
     std::map<std::string, TypeConditions>
         _conditions; ///< Those of the types of the file, by the name in the tree.

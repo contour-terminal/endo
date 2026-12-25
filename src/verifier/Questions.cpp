@@ -50,6 +50,15 @@ namespace
         { .type = Primitive::U64, .least = "0", .most = "18446744073709551615" },
     });
 
+    // The names of the terms for the lengths of a text.
+    constexpr char BytesOfText[] = "length.bytes";
+    constexpr char CodepointsOfText[] = "length.codepoints";
+    constexpr char GraphemesOfText[] = "length.graphemes";
+
+    /// No list and no text is longer: each element takes a byte or more, and no process on a machine that
+    /// endo runs on has so much memory.
+    constexpr auto MaxLength = std::int64_t { 1 } << 48;
+
     /// A function that calls one of its arguments for elements of another one, and for nothing else.
     struct ElementCall
     {
@@ -71,6 +80,10 @@ namespace
         { .name = "reduce", .parameter = 1 },
         { .name = "sortBy" },
     });
+
+    /// The variables of the top level stand among the locals of a State, with numbers from here on. No
+    /// function has so many locals.
+    constexpr auto FirstVariable = std::uint32_t { 1 } << 31U;
 
     /// What is known at a place of the program.
     struct State
@@ -270,6 +283,7 @@ namespace
 
         [[nodiscard]] Questions run() &&
         {
+            findOwnVariables();
             for (auto const& binding: tree().bindings())
                 _globals.push_back(unknown(binding.type, binding.name));
             // The top-level code comes first: a function can use a value only behind its definition, so it is
@@ -1304,12 +1318,66 @@ namespace
                             content != _state.locals.end())
                             content->second = unknown(std::get<RefType>(tree().types()[expr.type]).value);
                     auto const* const assignment = std::get_if<AssignExpr>(&expr.kind);
-                    auto const* const local =
-                        assignment == nullptr ? nullptr : std::get_if<LocalRef>(&assignment->target);
-                    if (local != nullptr && _state.locals.contains(local->local))
-                        _state.locals[local->local] =
-                            unknown(tree().expr(expr.children.front()).type, _names[local->local]);
+                    auto const local =
+                        assignment == nullptr ? std::optional<LocalId> {} : assignedBy(*assignment);
+                    if (local && _state.locals.contains(*local))
+                        _state.locals[*local] =
+                            unknown(tree().expr(expr.children.front()).type, _names[*local]);
                 });
+        }
+
+        /// @return What stands for a variable of the top level among the locals of the state.
+        [[nodiscard]] static LocalId variableOf(BindingId binding) noexcept
+        {
+            return LocalId { FirstVariable + std::to_underlying(binding) };
+        }
+
+        /// @return The local, or the variable of the top level, that an assignment changes; nothing if nobody
+        ///         keeps track of it.
+        [[nodiscard]] std::optional<LocalId> assignedBy(AssignExpr const& assignment) const
+        {
+            if (auto const* const local = std::get_if<LocalRef>(&assignment.target))
+                return local->local;
+            auto const* const top = std::get_if<TopLevelRef>(&assignment.target);
+            return top != nullptr && _tree == _own && _ownVariables.contains(top->binding)
+                       ? std::optional { variableOf(top->binding) }
+                       : std::nullopt;
+        }
+
+        /// Finds the variables of the top level that only the statements of the file change, one after the
+        /// other: no function does, and no later command can.
+        void findOwnVariables()
+        {
+            if (tree().kind() == FileKind::Session)
+                return;
+            for (auto const& [index, binding]: std::views::enumerate(tree().bindings()))
+                if (binding.isMutable)
+                    _ownVariables.insert(BindingId { static_cast<std::uint32_t>(index) });
+            auto const forget = [&](ExprId code) {
+                visitBelow(code, [&](Expr const& expr) {
+                    if (auto const* const assignment = std::get_if<AssignExpr>(&expr.kind))
+                        if (auto const* const top = std::get_if<TopLevelRef>(&assignment->target))
+                            _ownVariables.erase(top->binding);
+                });
+            };
+            for (auto const& binding: tree().bindings())
+                if (auto const* const function = std::get_if<Function>(&binding.definition))
+                    forget(function->body);
+            for (auto const statement: tree().main().statements)
+                visitBelow(statement, [&](Expr const& expr) {
+                    if (std::holds_alternative<LambdaExpr>(expr.kind)
+                        || std::holds_alternative<LazyExpr>(expr.kind)
+                        || std::holds_alternative<SeqExpr>(expr.kind))
+                        for (auto const child: expr.children)
+                            forget(child);
+                });
+        }
+
+        /// What runs later does not know what a variable of the top level is then.
+        void forgetVariables()
+        {
+            std::erase_if(_state.locals,
+                          [](auto const& each) { return std::to_underlying(each.first) >= FirstVariable; });
         }
 
         void visitBelow(ExprId id, std::function<void(Expr const&)> const& visit)
@@ -1355,7 +1423,13 @@ namespace
         void bind(std::span<Param const> params)
         {
             for (auto const& param: params)
-                define(param.local, param.name, unknown(param.type, param.name));
+            {
+                auto const value = unknown(param.type, param.name);
+                // Somebody has made it, so it was in memory.
+                if (std::holds_alternative<ListType>(tree().types()[param.type]))
+                    terms().always(value, terms().atMost(lengthOf(value), terms().number(MaxLength)));
+                define(param.local, param.name, value);
+            }
         }
 
         // }}}
@@ -1567,9 +1641,40 @@ namespace
             return unknown(expr.type);
         }
 
+        /// @return Whether a `fun` can be evaluated where it is called: it has no conditions of its own, and
+        ///         nothing in it leaves it early.
+        [[nodiscard]] bool isPlainCode(LambdaExpr const& lambda, Expr const& expr)
+        {
+            auto const contract = contractOf({ .tree = _tree,
+                                               .params = lambda.params,
+                                               .body = expr.children.front(),
+                                               .isTransparent = false,
+                                               .group = {},
+                                               .local = {} });
+            if (!contract.needs.empty() || !contract.promises.empty() || !contract.measures.empty())
+                return false;
+            auto isPlain = true;
+            visitBelow(expr.children.front(), [&](Expr const& each) {
+                isPlain = isPlain && !std::holds_alternative<ExitWithExpr>(each.kind);
+            });
+            return isPlain;
+        }
+
         TermId evaluate(CallIndirectExpr const&, Expr const& expr)
         {
             auto const& function = tree().expr(expr.children.front());
+            // `5 |> (_ + 1)` runs the `fun` here and now, with these arguments.
+            if (auto const* const lambda = std::get_if<LambdaExpr>(&function.kind);
+                lambda != nullptr && lambda->params.size() == expr.children.size() - 1
+                && isPlainCode(*lambda, function))
+            {
+                auto given = std::vector<TermId> {};
+                for (auto const child: expr.children | std::views::drop(1))
+                    given.push_back(evaluate(child));
+                for (auto const& [param, value]: std::views::zip(lambda->params, given))
+                    define(param.local, param.name, value);
+                return evaluate(function.children.front());
+            }
             auto const* const local = std::get_if<LocalExpr>(&function.kind);
             auto const callee = local == nullptr ? std::nullopt : calleeOf(local->local);
             if (!callee)
@@ -1589,9 +1694,12 @@ namespace
             // What another file calls so is something else.
             if (_tree != _own)
                 return unknown(expr.type);
-            // Anything that is called can change these.
             if (tree().binding(kind.target.binding).isMutable)
-                return unknown(expr.type);
+            {
+                // Anything that is called can change these, unless only the statements of the file do.
+                auto const known = _state.locals.find(variableOf(kind.target.binding));
+                return known == _state.locals.end() ? unknown(expr.type) : known->second;
+            }
             if (auto const value = _values.find(kind.target.binding); value != _values.end())
                 return value->second;
             return _globals.at(std::to_underlying(kind.target.binding));
@@ -1601,6 +1709,12 @@ namespace
         {
             auto const value = evaluate(expr.children.front());
             _values.insert_or_assign(kind.binding, value);
+            if (_ownVariables.contains(kind.binding))
+            {
+                auto const variable = variableOf(kind.binding);
+                _names[variable] = tree().binding(kind.binding).name;
+                _state.locals.insert_or_assign(variable, value);
+            }
             return unknown(expr.type);
         }
 
@@ -1621,8 +1735,8 @@ namespace
         TermId evaluate(AssignExpr const& kind, Expr const& expr)
         {
             auto const value = evaluate(expr.children.front());
-            if (auto const* const local = std::get_if<LocalRef>(&kind.target))
-                _state.locals.insert_or_assign(local->local, value);
+            if (auto const local = assignedBy(kind))
+                _state.locals.insert_or_assign(*local, value);
             return unknown(expr.type);
         }
 
@@ -2210,6 +2324,7 @@ namespace
                                  .mark = {},
                                  .usedBefore = {} });
             aside([&] {
+                forgetVariables();
                 bind(kind.params);
                 if (given && given->parameter < kind.params.size()
                     && terms()[given->value].sort == sortOf(kind.params[given->parameter].type))
@@ -2256,13 +2371,19 @@ namespace
 
         TermId evaluate(LazyExpr const&, Expr const& expr)
         {
-            aside([&] { evaluate(expr.children.front()); });
+            aside([&] {
+                forgetVariables();
+                evaluate(expr.children.front());
+            });
             return unknown(expr.type);
         }
 
         TermId evaluate(SeqExpr const&, Expr const& expr)
         {
-            aside([&] { evaluate(expr.children.front()); });
+            aside([&] {
+                forgetVariables();
+                evaluate(expr.children.front());
+            });
             return unknown(expr.type);
         }
 
@@ -2373,7 +2494,8 @@ namespace
             if (!isOther && std::cmp_greater_equal(binding - bindings.begin(), _current))
                 return terms().truth(true);
             auto const* const function = std::get_if<Function>(&binding->definition);
-            if (function == nullptr || _depth >= MaxDepth)
+            // One that depends on values says nothing here, where nobody knows them.
+            if (function == nullptr || function->params.size() != 1 || _depth >= MaxDepth)
                 return terms().truth(true);
             auto const callee = Callee { .tree = home,
                                          .params = function->params,
@@ -2493,7 +2615,26 @@ namespace
         std::optional<TermId> callLength(Expr const& expr, std::span<TermId const> arguments)
         {
             // The function gives it, so it fits in the type.
-            return withLimits(expr.type, lengthOf(arguments[0]));
+            return ofMemory(withLimits(expr.type, lengthOf(arguments[0])));
+        }
+
+        /// The length of a text, in bytes or larger units.
+        template <auto& Name>
+        std::optional<TermId> callTextLength(Expr const& expr, std::span<TermId const> arguments)
+        {
+            auto const length = partOf(arguments[0], Name, expr.type);
+            terms().always(length, terms().atMost(terms().number(0), length));
+            return ofMemory(length);
+        }
+
+        /// @param length How long something is that the program has at this place.
+        /// @return The same. It has a limit, unless a condition only speaks of it, which may never be
+        /// computed.
+        TermId ofMemory(TermId length)
+        {
+            if (_mode == Mode::Follow && !_isInCondition)
+                assume(terms().atMost(length, terms().number(MaxLength)));
+            return length;
         }
 
         std::optional<TermId> callIsEmpty(Expr const&, std::span<TermId const> arguments)
@@ -2582,6 +2723,9 @@ namespace
                 { .name = "forall", .meaning = &Walk::callForall },
                 { .name = "isEmpty", .meaning = &Walk::callIsEmpty },
                 { .name = "length", .meaning = &Walk::callLength },
+                { .name = "byte_length", .meaning = &Walk::callTextLength<BytesOfText> },
+                { .name = "codepoint_length", .meaning = &Walk::callTextLength<CodepointsOfText> },
+                { .name = "grapheme_length", .meaning = &Walk::callTextLength<GraphemesOfText> },
                 { .name = "map", .meaning = &Walk::callMap },
                 { .name = "max", .meaning = &Walk::callMax },
                 { .name = "min", .meaning = &Walk::callMin },
@@ -2636,6 +2780,7 @@ namespace
         };
 
         std::optional<Given> _given;
+        std::set<BindingId> _ownVariables; ///< See findOwnVariables().
         /// Those found so far. Those without a mark are about conditions in other files.
         std::map<std::optional<MarkId>, std::vector<Question>> _questions;
         std::set<MarkId> _neededMarks;         ///< Those of each `requires`.

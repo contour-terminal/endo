@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <core/Overloaded.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <expected>
 #include <span>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include <codegen/Linking.hpp>
 #include <codegen/Lowering.hpp>
@@ -90,13 +92,57 @@ namespace
 
     // ---- Branches
 
+    /// @return Whether a check can fail while an expression is computed. Of a call of a function of a
+    /// program, that is
+    ///         not known.
+    [[nodiscard]] bool canFail(ModuleContext const& module, ExprId root)
+    {
+        auto const& tree = module.tree();
+        auto const isOfProgram = [](Target const& target) {
+            return std::holds_alternative<TopLevelRef>(target) || std::holds_alternative<ImportRef>(target);
+        };
+        auto pending = std::vector { root };
+        while (!pending.empty())
+        {
+            auto const& expr = tree.expr(pending.back());
+            pending.pop_back();
+            if (std::ranges::any_of(expr.marks, [&](MarkId mark) {
+                    return isComputed(tree.mark(mark).kind) && !module.isProven(mark);
+                }))
+                return true;
+            if (std::holds_alternative<CallIndirectExpr>(expr.kind))
+                return true;
+            // A function that is given to a built-in one can be called there.
+            if (auto const* const call = std::get_if<CallDirectExpr>(&expr.kind);
+                call != nullptr && isOfProgram(call->target))
+                return true;
+            if (auto const* const partial = std::get_if<PartialExpr>(&expr.kind);
+                partial != nullptr && isOfProgram(partial->target))
+                return true;
+            if (auto const* const name = std::get_if<TopLevelExpr>(&expr.kind);
+                name != nullptr && std::holds_alternative<FunctionType>(tree.types()[expr.type]))
+                return true;
+            pending.append_range(expr.children);
+            for (auto const& arm: armsOf(expr))
+            {
+                if (arm.guard)
+                    pending.push_back(*arm.guard);
+                pending.push_back(arm.body);
+            }
+        }
+        return false;
+    }
+
     Lowered lowerIf(Lowering& lowering, Expr const& expr, IfExpr const& /*kind*/)
     {
-        // The condition of a clause has no effects, so it is not computed if it is proven to hold.
+        // The condition of a clause has no effects, so it is not computed if it is proven to hold. But that
+        // is only proven for a program that gets there: what follows can rely on the checks in the condition
+        // as well.
         auto const& otherwise = lowering.module().tree().expr(expr.children[2]);
         if (std::holds_alternative<UnreachableExpr>(otherwise.kind))
             if (auto const kind = lowering.module().tree().mark(otherwise.marks.front()).kind;
-                isOfClause(kind) && !lowering.openMark(otherwise, kind))
+                isOfClause(kind) && !lowering.openMark(otherwise, kind)
+                && !canFail(lowering.module(), expr.children[0]))
                 return lowering.lower(expr.children[1]);
         return representationOf(lowering.module(), expr.type).and_then([&](Representation const& result) {
             return lowering.lower(expr.children[0]).and_then([&] {

@@ -188,6 +188,7 @@ class Layouter
     void layout(frontend::syntax::WordList const& node, Expr const& expr);
 
     void layout(frontend::syntax::ValueParameter const& node, Expr const& expr);
+    void layout(frontend::syntax::ValueFulfils const& node, Expr const& expr);
     void layout(frontend::syntax::Placeholder const& node, Expr const& expr);
     void layout(frontend::syntax::PlaceholderLambda const& node, Expr const& expr);
     void layout(frontend::syntax::Paren const& node, Expr const& expr);

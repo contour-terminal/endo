@@ -161,6 +161,10 @@ class NameCollector
     {
         if (auto const* const named = std::get_if<syntax::NamedType>(&type.node))
             _names.usedTypes.insert(named->name);
+        // A condition can name what a function gets.
+        if (auto const* const function = std::get_if<syntax::FunctionType>(&type.node))
+            for (auto const& parameter: function->parameters)
+                _names.defined.insert(parameter.name);
         visitParts(type);
     }
 
