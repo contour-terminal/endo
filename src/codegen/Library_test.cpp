@@ -293,6 +293,7 @@ struct Program: test::TestTree
         for (auto const kind: { MarkKind::Overflow,
                                 MarkKind::DivisionByZero,
                                 MarkKind::NegativeExponent,
+                                MarkKind::NotANumber,
                                 MarkKind::ShiftAmount })
             if (toString(kind) == name)
                 return kind;

@@ -1746,10 +1746,10 @@ namespace
                     return *value;
             for (auto const mark: expr.marks)
             {
-                auto const kind = tree().mark(mark).kind;
+                auto const asked = tree().mark(mark).kind;
                 // A whole number always is one, also as the result of a function for all kinds.
-                auto const isSure = kind == MarkKind::NotANumber && isWhole(expr.type);
-                ask(expr, kind, isSure ? std::optional { terms().truth(true) } : std::nullopt);
+                auto const isSure = asked == MarkKind::NotANumber && isWhole(expr.type);
+                ask(expr, asked, isSure ? std::optional { terms().truth(true) } : std::nullopt);
             }
             return unknown(expr.type);
         }
