@@ -870,9 +870,13 @@ class Catalogue::Loader
 std::expected<Catalogue, std::vector<Diagnostic>> Catalogue::load(std::span<LibraryFile const> files,
                                                                   FunctionLimits const& limits,
                                                                   std::span<ShellProperty const> properties,
-                                                                  MissingLimits missing)
+                                                                  MissingLimits missing,
+                                                                  PrivateFunctions privates)
 {
-    return Loader { limits, missing }.load(files, properties);
+    return Loader { limits, missing }.load(files, properties).transform([&](Catalogue catalogue) {
+        catalogue._privates = privates;
+        return catalogue;
+    });
 }
 
 std::string libraryNameOf(std::string_view file, std::string_view name)

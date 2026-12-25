@@ -311,7 +311,10 @@ NameTable namesOf(Catalogue const& catalogue)
     };
     for (auto const name: LanguageValues)
         names.add(name, builtin(name));
-    for (auto const& function: catalogue.functions() | std::views::filter(isForPrograms))
+    auto const isNamed = [&](CatalogueFunction const& function) {
+        return isForPrograms(function) || catalogue.privateFunctions() == PrivateFunctions::ForLibrary;
+    };
+    for (auto const& function: catalogue.functions() | std::views::filter(isNamed))
     {
         auto const place = placeOf(names, function.name);
         place.table.add(place.name, builtin(function.name));

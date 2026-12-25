@@ -66,6 +66,11 @@ namespace
 
 void Inferrer::declareTypes()
 {
+    // A built-in type without visible parts can have parameters, each of which stands for a type.
+    for (auto const& type: _catalogue.types())
+        if (type.parameters > 0)
+            _declared.addName({ .module = std::string { BuiltinModule }, .name = type.name },
+                              TypeParameters(type.parameters));
     declareBuiltinRecords();
     declareBuiltinUnions();
     declareImports();
