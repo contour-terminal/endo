@@ -473,7 +473,7 @@ if(NOT EMSCRIPTEN)
     set(ENDO_USE_ISOLINE ON)
 endif()
 if(ENDO_USE_ISOLINE)
-    set(_endo_isoline_commit 29830117c9a4dcfde596d11b1351fb8f2f71633d)
+    set(_endo_isoline_commit 7ce85274ea2bef13bf521a297724890c6dba1316)
     # Isoline has to know about the sanitizer itself: it reserves more stack per nested call and tells
     # the sanitizer about its stack switches. So enable_sanitizers() is not applied to its targets.
     set(_endo_isoline_sanitize "")
@@ -485,7 +485,7 @@ if(ENDO_USE_ISOLINE)
     CPMAddPackage(
         NAME isoline
         URL https://github.com/contour-terminal/isoline/archive/${_endo_isoline_commit}.tar.gz
-        URL_HASH SHA256=f73580ae00a1c6bdae1f0cf56fb6db26bbab5bdf6c8022230091cff27a7eacb8
+        URL_HASH SHA256=b7b1e38119eec84fa5d636300d33710747cc5073562aefe14645d542d6af312c
         EXCLUDE_FROM_ALL YES
         SYSTEM YES
         OPTIONS
