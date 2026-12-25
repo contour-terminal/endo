@@ -5,8 +5,8 @@
 # expect: None
 # expect: close 2
 # expect: Some 2
-# expect: close 3
 # expect: round
+# expect: close 3
 # expect: close 4
 # mode: check
 
