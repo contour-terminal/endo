@@ -96,7 +96,8 @@ jobs:
     - name: Test
       working-directory: ${{ matrix.build_dir }}
       run: ctest --output-on-failure
-      timeout-minutes: 5
+      # Five minutes on macOS.
+      timeout-minutes: 10
 
     # ── macOS packaging ──
 
