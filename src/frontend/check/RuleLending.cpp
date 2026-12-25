@@ -48,10 +48,6 @@ namespace
 
         void found(syntax::Stmt const& /*whole*/, syntax::TypeDecl const& node)
         {
-            if (node.owned)
-                refuse(*node.owned, "own type");
-            else if (node.closing)
-                refuse(node.closing->range, "closed by");
             if (auto const* const record = std::get_if<syntax::RecordDecl>(&node.definition))
                 for (auto const& field: record->fields)
                     if (field.changing)
@@ -63,16 +59,15 @@ namespace
         void lookAt(auto const& parameters)
         {
             for (auto const& each: parameters)
-                if (each.passing != syntax::Passing::Look)
-                    refuse(each.range, each.passing == syntax::Passing::Take ? "own" : "mut");
+                if (each.passing == syntax::Passing::Change)
+                    refuse(each.range, "mut");
         }
 
         void refuse(SourceRange const& range, std::string_view word)
         {
-            _reports.error(
-                range,
-                std::format("'{}' is not available here yet", word),
-                "leave it out; values that need it, such as connections, are closed with 'let use'");
+            _reports.error(range,
+                           std::format("'{}' is not available here yet", word),
+                           "give the new value back as the result");
         }
 
         Reports& _reports;

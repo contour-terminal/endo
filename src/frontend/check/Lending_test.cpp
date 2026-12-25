@@ -9,6 +9,7 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 #include <frontend/check/Lending.hpp>
@@ -60,7 +61,7 @@ constexpr auto Module = std::string_view { "own type T = { mut n: i64; s: str; i
                              .ownership = nullptr };
     auto const ownership = findOwnership(input, others);
     input.ownership = &ownership;
-    findLendingMistakes(input, reports);
+    std::ignore = findLendingMistakes(input, reports);
     auto diagnostics = Diagnostics { "t.endo" };
     std::move(reports).moveTo(diagnostics);
     for (auto const& each: diagnostics.all())

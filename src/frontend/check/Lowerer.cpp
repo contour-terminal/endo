@@ -105,6 +105,14 @@ std::optional<typedtree::Tree> Lowerer::run() &&
     collectTopLevel(_file.resolved.file.statements);
     leaveOut(clausesOfMain(_file.resolved.file.statements));
     lowerTop(_file.resolved.file.statements);
+    for ([[maybe_unused]] auto const index: std::views::iota(uint32_t { 0 }, _topFlagCount))
+        _tree.addBinding({ .name = {},
+                           .type = primitive(Primitive::Bool),
+                           .generics = {},
+                           .isMutable = true,
+                           .outlivesCommand = outlivesCommand(),
+                           .isPrivate = true,
+                           .definition = typedtree::Value {} });
     if (!_reported.empty() || _isBroken)
         return std::nullopt;
     _tree.setMain({ .statements = std::move(_main),

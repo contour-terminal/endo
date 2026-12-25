@@ -240,7 +240,7 @@ class Lowerer
     void top(syntax::Stmt const& statement, syntax::ModuleDecl const& module);
     void topFunction(syntax::Let const& let, syntax::Binding const& binding, TopLevelRef target);
     void topValue(syntax::Let const& let, syntax::Binding const& binding, SourceRange range);
-    void closeAtEnd(syntax::Pattern const& target);
+    void closeAtEnd(syntax::Pattern const& target, std::optional<typedtree::BindingId> when);
     void addTopValue(syntax::Let const& let, syntax::Pattern const& name);
 
     /// @return Whether the bindings of the top level stay when the file has run, as those of a session file
@@ -471,7 +471,38 @@ class Lowerer
                                       FunctionParts const& function,
                                       TypeId result);
     /// @return The body between the checks of its clauses.
-    [[nodiscard]] ExprId betweenClauses(FunctionParts const& function, TypeId result);
+    [[nodiscard]] ExprId betweenClauses(FunctionParts const& function, TypeId result, Position position);
+
+    // }}}
+    // {{{ LowererOwners.cpp: names that finish their value at their end, see OwnerEnds
+
+    /// What tells while the program runs whether a name still has its value: a `bool`.
+    using Flag = std::variant<LocalRef, TopLevelRef>;
+
+    /// @return Whether a name finishes its value at its end; nothing if it does not.
+    [[nodiscard]] std::optional<OwnerEnds::Holds> endOf(syntax::Pattern const& name) const;
+    /// Makes the flag of a local name.
+    /// @param statements Receives the statement that defines it.
+    /// @return It; nothing if the name always has its value at its end.
+    std::optional<LocalId> addFlag(syntax::Pattern const& name, std::vector<ExprId>& statements);
+    /// The same for a name at the top level.
+    std::optional<typedtree::BindingId> addTopFlag(syntax::Pattern const& name);
+    /// @return A statement that says whether a name has its value from now on.
+    [[nodiscard]] ExprId setFlag(Flag const& flag, bool hasValue, SourceRange range);
+    /// Gives the value of an expression on, after which its name does not have it any more.
+    [[nodiscard]] ExprId handedOver(syntax::Expr const& expr, syntax::NodeId name, ExprId value);
+    /// Finishes the old value of a name in front of an assignment.
+    /// @param assign Makes the assignment from the new value.
+    [[nodiscard]] ExprId replacing(syntax::Expr const& expr,
+                                   syntax::Expr const& name,
+                                   syntax::NodeId pattern,
+                                   ExprId value,
+                                   std::function<ExprId(ExprId)> const& assign);
+    /// Lowers a body and finishes the parameters behind it that the function has taken over.
+    /// @param lowerBody Lowers it, when the parameters have their names.
+    [[nodiscard]] ExprId finishingParameters(FunctionParts const& function,
+                                             TypeId result,
+                                             std::function<ExprId(Position)> const& lowerBody);
     /// @return Code that stops the program if a condition does not hold.
     [[nodiscard]] ExprId checkOf(syntax::Expr const& condition, typedtree::MarkKind kind, SourceRange range);
     /// Adds the checks of all clauses of a kind.
@@ -883,10 +914,13 @@ class Lowerer
     std::vector<LocalId> _placeholders;              ///< What `_` stands for, the innermost last.
     std::vector<ExprId> _main;                       ///< The statements of `main` so far.
     std::vector<typedtree::BindingCleanup> _cleanup; ///< What is closed at the end of `main`.
-    std::set<std::string_view> _reported;            ///< What was reported as not supported.
-    bool _isBroken = false;                          ///< Whether an internal error was reported.
-    std::optional<LocalId> _clauseResult;            ///< What `result` or `self` is in the clause at hand.
-    std::size_t _exprCount = 0;                      ///< The number of expressions in the tree.
+    std::unordered_map<syntax::NodeId, Flag> _flags; ///< By the pattern of the name.
+    uint32_t _topFlagCount =
+        0; ///< How many flags are at the top level. They stand behind all other values there.
+    std::set<std::string_view> _reported; ///< What was reported as not supported.
+    bool _isBroken = false;               ///< Whether an internal error was reported.
+    std::optional<LocalId> _clauseResult; ///< What `result` or `self` is in the clause at hand.
+    std::size_t _exprCount = 0;           ///< The number of expressions in the tree.
 };
 
 } // namespace endo::frontend

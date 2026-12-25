@@ -434,7 +434,7 @@ namespace
             if (std::ranges::adjacent_find(main.cleanup, std::greater_equal {}, &BindingCleanup::binding)
                 != main.cleanup.end())
                 report("the cleanup of main is not in the order of binding");
-            for (auto const& [closed, close]: main.cleanup)
+            for (auto const& [closed, close, when]: main.cleanup)
             {
                 auto const definition = _facts.resolve(TopLevelRef { closed }, std::nullopt);
                 if (!definition || !_facts.resolve(close, std::nullopt))
@@ -443,6 +443,15 @@ namespace
                     report(std::format("main closes the function '{}'", _tree.binding(closed).name));
                 else
                     _facts.checkCloses(definition->type, close, std::nullopt);
+                if (when)
+                    if (auto const flag = _facts.resolve(TopLevelRef { *when }, std::nullopt);
+                        flag
+                        && (flag->arity != 0 || !_tree.binding(*when).isMutable
+                            || _tree.types()[flag->type] != Type { PrimitiveType { Primitive::Bool } }))
+                        report(std::format(
+                            "main closes '{}' only if '{}' is true, but that is no 'bool' that can change",
+                            _tree.binding(closed).name,
+                            _tree.binding(*when).name));
                 if (auto const* const own = std::get_if<TopLevelRef>(&close);
                     own && _tree.binding(closed).outlivesCommand
                     && !_tree.binding(own->binding).outlivesCommand)

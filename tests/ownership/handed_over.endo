@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: who takes a value over closes it, on the ways that hand it over
+# expect: take 1
+# expect: close 1
+# expect: close 2
+# mode: check
+
+uses console
+
+own type T closed by T.close = { n: i64 }
+
+module T =
+    let close (t: own T): unit = println $"close {t.n}"
+
+let make (n: i64): own T = { n = n }
+let look (t: T): i64 = t.n
+let take (t: own T): unit = println $"take {t.n}"
+
+let f (n: i64) (gives: bool): unit =
+    let t = make n
+    if gives then take t
+
+f 1 true
+f 2 false

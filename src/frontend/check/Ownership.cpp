@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include <frontend/check/Lending.hpp>
 #include <frontend/check/OwnershipAnalysis.hpp>
 #include <frontend/check/ValueParts.hpp>
 #include <frontend/syntax/LostNames.hpp>
@@ -16,7 +17,13 @@ namespace endo::frontend
 
 Ownership findOwnership(RuleInput const& input, Reports& reports)
 {
-    return OwnershipAnalysis { input, reports }.run();
+    auto ownership = OwnershipAnalysis { input, reports }.run();
+    // Who takes a value over is known from the functions.
+    auto withFunctions = input;
+    withFunctions.ownership = &ownership;
+    if (mentionsLending(input))
+        ownership.ends = findLendingMistakes(withFunctions, reports);
+    return ownership;
 }
 
 OwnershipAnalysis::OwnershipAnalysis(RuleInput const& input, Reports& reports):

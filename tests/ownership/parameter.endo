@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a parameter with own is closed at the end of the function, unless it is given back
+# expect: seen 1
+# expect: close 1
+# expect: seen 2
+# expect: close 2
+# mode: check
+
+uses console
+
+own type T closed by T.close = { n: i64 }
+
+module T =
+    let close (t: own T): unit = println $"close {t.n}"
+
+let make (n: i64): own T = { n = n }
+let look (t: T): i64 = t.n
+let take (t: own T): unit = println $"take {t.n}"
+
+let see (t: own T): unit = println $"seen {look t}"
+let same (t: own T): own T = t
+
+see (make 1)
+see (same (make 2))

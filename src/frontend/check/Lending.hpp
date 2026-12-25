@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <frontend/check/Ownership.hpp>
 #include <frontend/check/RuleParts.hpp>
 
 /// @file Lending.hpp
@@ -12,10 +13,18 @@
 namespace endo::frontend
 {
 
+/// @return Whether a file or one of its modules has a word that findLendingMistakes() is about. Without one,
+/// there is
+///         nothing to find.
+[[nodiscard]] bool mentionsLending(RuleInput const& input);
+
 /// Reports each use of a value that is gone, kept by somebody who only borrows it, or changed while somebody
 /// else uses it.
 /// @param input The file. It has no errors in its types.
 /// @param reports Receives the errors.
-void findLendingMistakes(RuleInput const& input, Reports& reports);
+/// @return Which names finish their value at their end: those of a type that the program declares with
+/// `closed by`,
+///         and parameters with `own`.
+OwnerEnds findLendingMistakes(RuleInput const& input, Reports& reports);
 
 } // namespace endo::frontend

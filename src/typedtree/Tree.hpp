@@ -220,6 +220,8 @@ struct LocalCleanup
 {
     LocalId local {}; ///< The local to close.
     Target close;     ///< The closing function of its type.
+    /// A `bool` that can change, bound in front of it: the local is closed only if this is true at the end.
+    std::optional<LocalId> when {};
 };
 
 /// A top-level value that is closed when the program ends.
@@ -227,6 +229,8 @@ struct BindingCleanup
 {
     BindingId binding {}; ///< The value to close.
     Target close;         ///< The closing function of its type.
+    /// A `bool` that can change: the value is closed only if this is true at the end.
+    std::optional<BindingId> when {};
 };
 
 /// One arm of a `match` or `tryWith`.

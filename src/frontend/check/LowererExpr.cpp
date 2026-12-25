@@ -42,7 +42,9 @@ namespace
 
 ExprId Lowerer::lower(syntax::Expr const& expr, Position position)
 {
-    return std::visit([&](auto const& node) { return visit(expr, node, position); }, expr.node);
+    auto const value = std::visit([&](auto const& node) { return visit(expr, node, position); }, expr.node);
+    auto const name = _ownership.ends.handedOver.find(expr.id);
+    return name == _ownership.ends.handedOver.end() ? value : handedOver(expr, name->second, value);
 }
 
 std::vector<ExprId> Lowerer::lowerAll(std::span<syntax::ExprPtr const> exprs)

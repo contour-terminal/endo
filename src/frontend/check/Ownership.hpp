@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <set>
@@ -42,6 +43,24 @@ struct ArmEnd
     std::set<typedtree::LocalId> givenOn; ///< The names of new values that the body gives on instead.
 };
 
+/// The names that finish their value at their end without a word, see findLendingMistakes().
+struct OwnerEnds
+{
+    /// Whether a name still has its value at its end.
+    enum class Holds : uint8_t
+    {
+        Always,
+        Maybe, ///< It can be handed over before, so the program has to know.
+    };
+
+    /// By the pattern of the name: a `let`, or a parameter with `own`.
+    std::unordered_map<syntax::NodeId, Holds> names;
+    /// The expressions that hand over what such a name has, with its pattern.
+    std::unordered_map<syntax::NodeId, syntax::NodeId> handedOver;
+    /// The assignments that put another value into such a name, with its pattern. The old value ends there.
+    std::unordered_map<syntax::NodeId, syntax::NodeId> replaced;
+};
+
 /// Who finishes the values that have to be finished.
 struct Ownership
 {
@@ -54,6 +73,8 @@ struct Ownership
     /// Whose the values are that each function gives, also a local one, and each half of a property; by its
     /// pattern, see ResolvedBinding::node. For other files, see ModuleValue::sources.
     std::unordered_map<syntax::NodeId, ResultSources> functions;
+
+    OwnerEnds ends; ///< What ends without a word.
 
     /// @param pattern The pattern of an arm.
     /// @return What happens at its end; null if there is nothing to say.

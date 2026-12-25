@@ -201,7 +201,15 @@ namespace
                                                                              .typeArguments = {} },
                                                    range);
                           },
-                      .pushIsNeeded = [&] { module.value(resource.binding).readIsSet(code); } });
+                      .pushIsNeeded =
+                          [&] {
+                              module.value(resource.binding).readIsSet(code);
+                              if (!resource.when)
+                                  return;
+                              // Its flag gets its value in front of it.
+                              module.value(*resource.when).read(code);
+                              code.emit(wasm::Opcode::I32And);
+                          } });
             };
         return body().transform([&] {
             if (code.ranges().empty())

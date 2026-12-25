@@ -43,13 +43,15 @@ Lowerer::Parameters Lowerer::bindParameters(std::span<syntax::Parameter const> p
 
 ExprId Lowerer::functionBody(Parameters const& parameters, FunctionParts const& function, TypeId resultType)
 {
-    auto result = betweenClauses(function, resultType);
+    auto result = finishingParameters(function, resultType, [&](Position position) {
+        return betweenClauses(function, resultType, position);
+    });
     for (auto const& part: parameters.parts | std::views::reverse)
         result = takeApart(localAt(part.local, part.range), part.pattern, result, function.body->range);
     return result;
 }
 
-ExprId Lowerer::betweenClauses(FunctionParts const& function, TypeId result)
+ExprId Lowerer::betweenClauses(FunctionParts const& function, TypeId result, Position position)
 {
     using enum syntax::ClauseKind;
     auto const& body = *function.body;
@@ -71,8 +73,8 @@ ExprId Lowerer::betweenClauses(FunctionParts const& function, TypeId result)
             && !conditionOf(function.result)))
     {
         if (statements.empty())
-            return lower(body, Position::Tail);
-        statements.push_back(lower(body, Position::Tail));
+            return lower(body, position);
+        statements.push_back(lower(body, position));
         return add(typedtree::BlockExpr {}, result, body.range, std::move(statements));
     }
 

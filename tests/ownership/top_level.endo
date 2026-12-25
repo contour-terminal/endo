@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a top-level owner is closed when the program ends
+# expect: in 1
+# expect: close 1
+# mode: check
+
+uses console
+
+own type T closed by T.close = { n: i64 }
+
+module T =
+    let close (t: own T): unit = println $"close {t.n}"
+
+let make (n: i64): own T = { n = n }
+let look (t: T): i64 = t.n
+let take (t: own T): unit = println $"take {t.n}"
+
+let t = make 1
+println $"in {look t}"

@@ -81,9 +81,13 @@ ExprId Lowerer::block(std::span<syntax::StmtPtr const> statements,
         }
 
     // A call is no tail call if something is closed after it.
-    auto const isUse = [](syntax::StmtPtr const& statement) {
+    auto const isUse = [&](syntax::StmtPtr const& statement) {
         auto const* const let = std::get_if<syntax::Let>(&statement->node);
-        return let != nullptr && let->kind == syntax::LetKind::Use;
+        return let != nullptr
+               && (let->kind == syntax::LetKind::Use
+                   || std::ranges::any_of(let->bindings, [&](auto const& binding) {
+                          return endOf(*binding.target).has_value();
+                      }));
     };
     if (!cleanup.empty() || std::ranges::any_of(statements, isUse))
         position = Position::Inner;
@@ -198,11 +202,13 @@ void Lowerer::local(syntax::Stmt const& statement, syntax::Let const& let, OpenB
         auto const range = all.size() == 1 ? statement.range : all[index].range;
         if (!deferGeneric(all.subspan(index, 1), range, let.recursion, block))
         {
+            auto const& name = *all[index].target;
+            auto const flag = addFlag(name, block.statements.back());
             auto const local = letValue(let, all[index], range, block);
-            if (let.kind != syntax::LetKind::Use)
+            if (let.kind != syntax::LetKind::Use && !endOf(name))
                 continue;
             if (auto const close = _uses.closingFunctionOf(_body.locals.at(std::to_underlying(local)).type))
-                block.cleanup.push_back({ .local = local, .close = *close });
+                block.cleanup.push_back({ .local = local, .close = *close, .when = flag });
         }
     }
 }
@@ -642,7 +648,7 @@ ExprId Lowerer::roundOf(syntax::Stmt const& statement, syntax::For const& loop)
     // In the tree, a block closes only what it binds itself.
     auto children = std::vector<ExprId> {};
     auto cleanup = std::vector<typedtree::LocalCleanup> {};
-    for (auto const& [element, close]: cleanupOf(finished->second))
+    for (auto const& [element, close, when]: cleanupOf(finished->second))
     {
         auto const value = localAt(element, loop.pattern->range);
         auto const local = newLocal(_tree.expr(value).type);

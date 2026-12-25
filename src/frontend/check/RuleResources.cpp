@@ -108,6 +108,8 @@ namespace
             auto const* const type = typeOfNode(_input.file, pattern.id);
             if (type != nullptr && mustBeClosed(_input.file, *type))
             {
+                if (_input.ownership != nullptr && _input.ownership->ends.names.contains(pattern.id))
+                    return; // It is closed at the end of its name.
                 _reports.error(pattern.range,
                                "this value must be closed",
                                place == LetPlace::Module

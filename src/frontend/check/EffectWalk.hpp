@@ -471,6 +471,8 @@ class EffectWalk
     [[nodiscard]] OwnedKind const* finisherOf(syntax::NodeId pattern);
     /// `let use`: something is finished when the block ends.
     void finishLater(syntax::Pattern const& pattern);
+    /// Parameters with `own`: what the function still has is finished when it ends.
+    void finishParameters(std::span<syntax::Parameter const> parameters);
     /// The end of an arm, or of a round of a `for`, finishes some values.
     /// @param pattern The pattern that names them.
     void finishValues(syntax::Pattern const& pattern, std::span<FinishedValue const> values);
