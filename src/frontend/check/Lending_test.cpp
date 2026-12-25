@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -114,8 +115,10 @@ TEST_CASE("Lending: programs that are right")
         "let f () =\n    let mut ns = [1; 2]\n    for n in ns do\n        ns <- [n]",
         // Generic functions that change something, with plain values
         "let copy (a: mut 'a) (b: 'a) = a <- b\nlet f () =\n    let mut x = 1\n    copy (mut x) 2",
-        "let push (a: mut list<'a>) (b: 'a) = a <- b :: a\nlet f () =\n    let mut x = [1]\n    push (mut x) "
-        "2",
+        R"(let push (a: mut list<'a>) (b: 'a) = a <- b :: a
+let f () =
+    let mut x = [1]
+    push (mut x) 2)",
         "let swap2 (a: mut 'a) (b: mut 'a): unit =\n    let old = a\n    a <- b\n    b <- old",
         // Each way by itself
         "let f (t: own T) (b: bool) = if b then take t else take t",
@@ -151,8 +154,10 @@ TEST_CASE("Lending: programs that are right")
         // Generic functions that only look
         "let f (ts: list<T>) = length ts",
         "let f (ts: list<T>) = ts |> each (fun t -> ignore (look t))",
-        "let f (ts: list<T>) = ts |> each (fun t -> ignore (look t))\nlet g (ts: own list<T>) =\n    f ts\n  "
-        "  ts",
+        R"(let f (ts: list<T>) = ts |> each (fun t -> ignore (look t))
+let g (ts: own list<T>) =
+    f ts
+    ts)",
         "let f (ts: list<T>) = each (fun t -> ignore (look t)) ts",
         "let f (ts: list<T>) = map look ts",
         "let count (xs: list<'a>): i64 = length xs\nlet f (ts: list<T>) = count ts",
@@ -164,11 +169,15 @@ TEST_CASE("Lending: programs that are right")
         "let f (t: T) = t.s",
         "let f (t: T) = (t.n, t.s)",
         // Cleaning up
-        "let f () =\n    let t = make 1\n    try\n        ignore (look t)\n    finally\n        ignore (look "
-        "t)",
+        R"(let f () =
+    let t = make 1
+    try
+        ignore (look t)
+    finally
+        ignore (look t))",
     }));
     CAPTURE(source);
-    CHECK(mistakesIn(source) == "");
+    CHECK_THAT(mistakesIn(source), Catch::Matchers::Equals(""));
 }
 
 TEST_CASE("Lending: programs that are refused")
