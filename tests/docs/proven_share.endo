@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function whose contract is proven, and a call that keeps it
+# expect: 22
+# expect:
+# mode: check
+
+uses console
+
+/// What each person pays, and never more than there is to pay.
+let share (total: i64) (people: i64): i64
+    requires total >= 0 && people > 0
+    ensures result >= 0 && result <= total
+  = total / people
+
+println (share 90 4)

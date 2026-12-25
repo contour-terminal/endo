@@ -5,7 +5,8 @@ description: What endo checks, what it only trusts, and which holes in its check
 
 # What Endo Promises
 
-No check is better than what it rests on. This page says what that is, and where the checks still have holes.
+[Safety](../safety.md) shows what Endo proves. No check is better than what it rests on. This page says what that is,
+and where the checks still have holes.
 
 ## What Is Checked Before a Program Runs
 
@@ -87,7 +88,7 @@ let forget (path: str): result<unit, str>
 ignore (forget "notes.txt")
 ```
 
-Both go when a type can say who owns a value. That is planned, and so are threads.
+A type of your own does not have these holes if it is an [`own type`](ownership.md). Files do not use that yet.
 
 ## What Endo Does Not Promise
 

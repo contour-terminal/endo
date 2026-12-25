@@ -7,7 +7,7 @@
 
 # Endo
 
-**A cross-platform shell with F#-inspired functional programming.**
+**A cross-platform shell whose scripts are proven safe before they run.**
 
 [![Linux](https://img.shields.io/badge/Linux-supported-brightgreen?logo=linux&logoColor=white)](#installation)
 [![macOS](https://img.shields.io/badge/macOS-supported-brightgreen?logo=apple&logoColor=white)](#installation)
@@ -32,10 +32,39 @@ Endo is an interactive shell and scripting language that combines familiar comma
 conventions with ideas from functional programming — primarily F#. It runs natively on
 Linux, macOS, and Windows.
 
+- **Proven before it runs** — contracts and formal verification for scripts, see [Safety](https://endo-lang.org/safety/)
 - **Structured pipelines** — data flows as typed values, not only plain text
 - **Pattern matching and algebraic types** — `Option`, `Result`, discriminated unions
 - **Type inference** — types are checked but rarely need to be written
 - **Familiar at the prompt** — redirects, globs, `&&`/`||`, and command execution work as expected
+
+## Safe Before It Runs
+
+Endo proves a script before it starts it. No division by zero, no index outside of a list, no number that gets too large,
+no broken contract and no loop without an end: **if one of them is possible, nothing of the script runs.**
+
+```fsharp
+uses console
+
+/// What each person pays, and never more than there is to pay.
+let share (total: i64) (people: i64): i64
+    requires total >= 0 && people > 0
+    ensures result >= 0 && result <= total
+  = total / people
+
+println (share 90 4)
+# => 22
+```
+
+With `share 90 0` instead, the script does not start:
+
+```text
+share.endo:9:10: this can break a 'requires' of the function (look first whether its condition holds)
+```
+
+That is formal verification, a proof for every input, done by Endo itself with the theorem prover Z3. A script also says
+which effects it has, such as writing files, and values can have one owner. The prompt needs no proof: what you type there
+runs at once. [Safety](https://endo-lang.org/safety/) tells more, also what a proof does not cover.
 
 ## Features
 
