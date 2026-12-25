@@ -36,6 +36,8 @@
     #include <termios.h>
     #include <unistd.h>
     #if defined(__linux__)
+        #include <sys/syscall.h>
+
         #include <linux/close_range.h>
         #include <platform/linux/ProcStatusParser.hpp>
     #endif
@@ -570,7 +572,8 @@ void PosixProcessManager::closeExtraHandlesExcept(
             if (std::cmp_greater_equal(fd, first))
                 kept = std::min(kept, static_cast<unsigned>(fd));
         if (kept > first)
-            close_range(first, kept == Last ? Last : kept - 1, 0);
+            // The call itself: glibc has a function for it, and musl none.
+            ::syscall(SYS_close_range, first, kept == Last ? Last : kept - 1, 0U);
         if (kept == Last)
             return;
         first = kept + 1;

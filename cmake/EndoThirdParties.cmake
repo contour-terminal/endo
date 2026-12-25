@@ -442,9 +442,9 @@ endif()
 CPMAddPackage(
     NAME core-cpp
     GITHUB_REPOSITORY contour-terminal/core-cpp
-    # v0.27.0 and core-cpp#157, which keeps typed-ahead input; back to a tag with the next release.
-    GIT_TAG 29f2a37367052a6c0e6abc9abb64fff7332fed32
-    VERSION 0.27.0
+    # v0.28.0 and core-cpp#163, which reads directories without glibc; back to a tag with the next release.
+    GIT_TAG d99aea84c5db5780f268cb9b1c7e74eba7c5bc12
+    VERSION 0.28.0
     EXCLUDE_FROM_ALL YES
     SYSTEM YES
     OPTIONS
