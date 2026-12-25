@@ -372,6 +372,15 @@ def program(seed: int) -> str:
     writer.count, writer.helpers = count, helpers
     writer.names, writer.lent = [("top", True)], {"top"}
     lines = writer.block(4, source.randint(3, 9))
+    calls = []
+    for helper in range(helpers):  # Each once in any case, so that its mistakes can show.
+        name = f"c{helper}"
+        calls += [
+            f"    let mut {name} = {writer.make()}",
+            f"    ignore (h{helper} {writer.make()} (mut {name}) fixed)",
+            f"    ignore (look {name})",
+        ]
+    lines = [*calls, *lines]
     if source.random() < 0.25:
         # Only between statements of the function itself, and not in front of an arm or an `else`.
         statement = re.compile(r"    (let|ignore|take|renew|swap|give|println) ")

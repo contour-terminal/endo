@@ -110,6 +110,16 @@ TEST_CASE("Lending: programs that are right")
         "let f () =\n    let mut a = make 1\n    let mut b = make 2\n    swap (mut a) (mut b)",
         // The function starts when all arguments are there
         "let f () =\n    let mut t = make 1\n    changeBy (mut t) (look t + 1)",
+        // The function in the argument has returned when the other one starts.
+        R"(let f () =
+    let mut n = 0
+    let next () =
+        n <- n + 1
+        n
+    let add (k: i64) =
+        n <- n + k
+        n
+    add (next ()) + (next () |> add))",
         // A plain value can change while a pattern has names for its old one
         "let f () =\n    let mut n = 1\n    match n with\n    | m -> n <- m + 1",
         "let f () =\n    let mut ns = [1; 2]\n    for n in ns do\n        ns <- [n]",

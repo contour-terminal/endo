@@ -1027,6 +1027,7 @@ namespace
             auto const* const sources =
                 function == _file.resolved.targets.end() ? nullptr : sourcesOf(function->second);
             auto const isWaiting = !isCase && isPartial(application, whole, sources);
+            auto used = std::optional<decltype(LentPlace::name)> {}; // A function with a name
             auto const lookAtCallee = [&] {
                 // What a function with a name does with its arguments is looked at below.
                 if (!isCase && !std::holds_alternative<syntax::Name>(callee.node))
@@ -1039,7 +1040,7 @@ namespace
                     noteUse(*place, LentFor::Looking);
                     if (isWaiting)
                         checkKept(whole, capturesOf(place->place));
-                    lendCaptures(place->place.name, callee.range);
+                    used = place->place.name;
                 }
                 // Nobody sees any more what it does with the arguments that are still missing.
                 if (isWaiting)
@@ -1093,6 +1094,10 @@ namespace
                 if (application.isPiped && index == application.order.front())
                     lookAtCallee();
             }
+            // Only now, since the functions in the arguments have returned: `add (next ())` is right if both
+            // change the same variable.
+            if (used)
+                lendCaptures(*used, callee.range);
             for (auto const* const argument: lent)
                 give(*argument, Passing::Change);
             _reserved.resize(reserved);
@@ -1124,6 +1129,19 @@ namespace
             return known == _captured.end() || !place.parts.empty() ? Captures {} : known->second;
         }
 
+        /// @return What happened to a place that a function uses, behind "which".
+        [[nodiscard]] static std::string whyNot(LendingConflict const& conflict)
+        {
+            using enum LendingConflict::Kind;
+            switch (conflict.kind)
+            {
+                case Gone: return std::format("was handed over in line {}", conflict.earlier.line);
+                case LentToLook: return "the same call looks at";
+                case LentToChange: return "the same call lends for a change";
+            }
+            std::unreachable();
+        }
+
         /// Lends what a function uses to a call, until that returns.
         void lend(Captures const& captures, SourceRange const& range)
         {
@@ -1133,12 +1151,7 @@ namespace
                     checkChange(place, range, nullptr);
                 if (auto const conflict = _paths.lend(place, use, range))
                     error(range,
-                          std::format(
-                              "this function uses '{}', {}",
-                              textOf(place),
-                              conflict->kind == LendingConflict::Kind::Gone
-                                  ? std::format("which was handed over in line {}", conflict->earlier.line)
-                                  : std::string { "which the same call lends for a change" }),
+                          std::format("this function uses '{}', which {}", textOf(place), whyNot(*conflict)),
                           "give the function what it needs as a parameter");
                 if (auto const holder = _holders.find(place.name); holder != _holders.end())
                     noteUse({ .place = place, .holder = &holder->second, .indices = {} }, use);
