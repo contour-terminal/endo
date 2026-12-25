@@ -78,7 +78,8 @@ namespace
         });
         if (tree == trees->end())
             return std::unexpected { errorAt(std::format("there is no module '{}'", name), {}, {}) };
-        auto module = codegen::compileLibrary(*tree);
+        // There is no solver in a browser, so all checks stay in.
+        auto module = codegen::compileLibrary(*tree, {});
         if (!module)
             return std::unexpected { describe(std::move(module).error(), std::string { tree->fileName() }) };
         return known.emplace_back(*std::move(module));
@@ -115,9 +116,8 @@ Compilation compile(std::string source, std::string const& file)
         return compilation;
     if (!checked.tree)
     {
-        for (auto const& entry: checked.notChecked)
-            if (entry.kind == frontend::NotCheckedKind::NotSupported)
-                diagnostics.push_back(errorAt(entry.what, file, entry.range));
+        for (auto const& entry: checked.notSupported)
+            diagnostics.push_back(errorAt(entry.what, file, entry.range));
         // Without modules there has to be an error, also if that is a defect.
         if (!std::ranges::contains(diagnostics, Severity::Error, &Diagnostic::severity))
             diagnostics.push_back(errorAt("the front end gives neither a tree nor a reason", file, {}));
