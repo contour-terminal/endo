@@ -3,7 +3,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string_view>
 
 /// The enumerations here name the i32 numbers that the module, its host and generated code exchange.
 namespace endo::runtime
@@ -70,6 +72,11 @@ enum class RuntimeCheck : uint8_t
     LazyNeedsItself = 0, ///< The body of a lazy value forces that value.
     ValueReleased = 1,   ///< A value of a prompt command is read that the shell has released.
 };
+
+/// @param module The module number in a `failure`.
+/// @param check The number of the check there.
+/// @return What users read about it; nothing if it is no check of the runtime module.
+[[nodiscard]] std::optional<std::string_view> describeRuntimeCheck(int32_t module, int32_t check) noexcept;
 
 /// What the program is doing when it asks for Ctrl-C: the parameter of the host function `host.poll`.
 enum class InterruptPhase : uint8_t

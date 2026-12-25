@@ -65,6 +65,10 @@ plugins:
 extra_css:
   - assets/stylesheets/extra.css
 
+extra_javascript:
+  - path: assets/playground/page.mjs
+    type: module
+
 nav:
   - Home: index.md
   - Getting Started: getting-started.md

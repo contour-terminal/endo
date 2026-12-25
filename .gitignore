@@ -10,3 +10,8 @@ compile_commands.json
 site/
 __pycache__/
 *.egg-info/
+
+# What the build of the playground puts beside its page
+/docs/assets/playground/endo-playground.*
+/docs/assets/playground/run.mjs
+/docs/assets/playground/values.wasm

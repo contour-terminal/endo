@@ -1,0 +1,33 @@
+# description: Numbers that the host computes, at the edges of what fits
+# expect: 340282366920938463444927863358058659839
+# expect: 340282366920938463481821351505477763073
+# expect: -6277101735386680764176071790128604879565730051895802724352
+# expect: -18446744073709551615
+# expect: 1
+# expect: -6277101735386680764856636523970481806547819498980467802113
+# expect: 3.402823669209385e38
+# expect: 0.1
+# expect: -1.5
+# expect: 1.4142135623730951
+# expect: inf
+# expect: [97; 252; 119070]
+# expect: -1,234,567
+uses console
+
+let large: bigint = 340282366920938463463374607431768211456
+
+let small: bigint = -18446744073709551617
+
+println (large + small)
+println (large - small)
+println (large * small)
+println (large / small)
+println (large % small)
+println (small ** 3)
+println (f64 large)
+println (f32 0.1)
+println (-7.5 % 2.0)
+println (2.0 ** 0.5)
+println (1.0 / 0.0)
+println (codepoints "aü𝄞")
+println (formatNumber "," -1234567)

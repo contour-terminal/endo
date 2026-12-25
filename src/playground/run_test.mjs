@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Tests of run.mjs that no test of endo-test can stand for: `node --test run_test.mjs`.
+
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import createEndoCompiler from './endo-playground.mjs';
+import { Playground } from './run.mjs';
+
+const playground = await Playground.create(
+    createEndoCompiler, await readFile(new URL('values.wasm', import.meta.url)));
+
+/// Runs a program, which must have no mistake.
+async function run(source, poll) {
+    const { modules, diagnostics } = playground.compile(source, 'test.endo');
+    assert.deepEqual(diagnostics.filter(({ severity }) => severity === 0), []);
+    const output = ['', ''];
+    const ending = await playground.run(modules, (stream, text) => (output[stream] += text), poll);
+    return { ...ending, output: output[0], errors: output[1] };
+}
+
+test('a program that is ended on the spot is stopped, and the next one runs', async () => {
+    const deep = await run(`uses console
+let rec down (n: i64): i64 = if n == 0 then 0 else 1 + down (n - 1)
+println (down 100000000)
+`);
+    assert.equal(deep.message, 'test.endo: out of stack');
+    assert.equal(deep.stopped, true);
+    const large = await run(`uses console
+println (repeat 9000000000000 "x")
+`);
+    assert.equal(large.message, 'test.endo: out of memory');
+    assert.equal(large.stopped, true);
+    const next = await run('uses console\nprintln 1\n');
+    assert.deepEqual([next.code, next.stopped, next.output], [0, false, '1\n']);
+});
+
+test('a failed check is the end that endo gives it', async () => {
+    const { code, message, stopped } = await run(`uses console
+let divide (a: i64) (b: i64): i64 = a / b
+println (divide 1 0)
+`);
+    assert.deepEqual([code, message, stopped], [1, 'test.endo:2:37: check failed: division by zero', false]);
+});
+
+test('a program that needs a system does not start', async () => {
+    const { output, unavailable } = await run('uses console, process\nprintln 1\n& echo hello\n');
+    assert.deepEqual([output, unavailable], ['', ['&']]);
+});
+
+test('a program that prints nothing asks again and again', async () => {
+    let count = 0;
+    await run(`uses console
+let rec count (n: i64): i64 = if n == 0 then 0 else count (n - 1)
+println (count 100000)
+`, () => (count += 1));
+    assert.ok(count > 10, `${count} times`);
+});
+
+test('U+0000 does not end the source', () => {
+    const { modules, diagnostics } = playground.compile('uses console\nprintln "before"\n\0println "behind"\n');
+    assert.equal(modules.length, 0);
+    assert.ok(diagnostics.some(({ range }) => range.line === 3));
+});
+
+test('only the first of many mistakes have their line', () => {
+    const { diagnostics } = playground.compile(Array.from({ length: 300 }, (_, n) => `let a${n}: str = 1\n`).join(''));
+    assert.ok(diagnostics.length >= 300);
+    assert.equal(diagnostics.filter(({ text }) => text !== '').length, 100);
+});
