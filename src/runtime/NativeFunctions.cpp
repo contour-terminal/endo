@@ -561,7 +561,7 @@ std::vector<HostFunction> lockFunctions()
     using Results = std::span<api::Value>;
     constexpr auto Refusal = api::ValueType { .kind = api::ValueKind::I32 };
     constexpr auto Number = api::ValueType { .kind = api::ValueKind::I64 };
-    constexpr auto lockIn = [](api::Value const& value) {
+    auto const lockIn = [](api::Value const& value) {
         return static_cast<int64_t>(std::get<api::I64>(value).bits);
     };
     return {

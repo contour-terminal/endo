@@ -729,7 +729,7 @@ TEST_CASE("EffectInference: a very large type is an error", "[frontend][effects]
     for ([[maybe_unused]] auto const index: std::views::iota(0, Steps))
         projection += ".fst";
     CHECK(mainOf(analysed(source + std::format("p{}{} 1\n", Steps - 1, projection)))
-          == "process, state, gc, threads");
+          == "process, state, gc, threads, shared 0");
 
     // In a field, whose limits would be lost.
     auto functions = std::string { "loud" };
@@ -808,7 +808,7 @@ TEST_CASE("EffectInference: what is not known can do anything", "[frontend][effe
     {
         INFO(code);
         auto const file = fileWith(code);
-        CHECK(mainOf(file) == "process, state, gc, threads");
+        CHECK(mainOf(file) == "process, state, gc, threads, shared 0");
         CHECK(mismatchesOf(file).empty());
         CHECK_FALSE(file.effects.notKnown.empty());
     }

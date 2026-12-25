@@ -524,8 +524,6 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         for (auto& native: natives)
             functions.push_back(std::move(native.function));
     };
-    functions.append_range(threadFunctions());
-    functions.append_range(lockFunctions());
     addNatives(pureFunctions());
     addNatives(promptNatives());
     if (options.library != nullptr)

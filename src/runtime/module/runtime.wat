@@ -3084,18 +3084,19 @@
       (then (throw $failure (i32.const -1) (i32.add (local.get $refusal) (i32.const 1)))))
     (array.get $arguments (call $copied_in (local.get $code) (local.get $kinds)) (i32.const 0)))
 
-  ;; `Lock.read`. The function gets a copy, so the lock is free again before it runs.
+  ;; `Lock.read`. The lock is held until the function has returned, as for a change.
   (func (export "lock_read")
     (param $lock (ref $object_number)) (param $function (ref $function)) (param $kinds (ref $kinds)) (result eqref)
-    (local $number i64) (local $value eqref)
+    (local $number i64) (local $result eqref)
     (local.set $number (struct.get $object_number 1 (local.get $lock)))
     (block $threw (result exnref)
       (try_table (catch_all_ref $threw)
-        (local.set $value (call $lock_take (local.get $number) (local.get $kinds))))
+        (local.set $result
+          (call $apply_many (local.get $function)
+            (array.new_fixed $arguments 1 (call $lock_take (local.get $number) (local.get $kinds))))))
       (call $host_lock_leave (local.get $number))
-      (return
-        (call $apply_many (local.get $function) (array.new_fixed $arguments 1 (local.get $value)))))
-    ;; Nothing was changed. If the lock was not taken, this does nothing.
+      (return (local.get $result)))
+    ;; Nothing was changed, so the lock stays whole. If it was not taken, this does nothing.
     (call $host_lock_leave (local.get $number))
     (throw_ref))
 

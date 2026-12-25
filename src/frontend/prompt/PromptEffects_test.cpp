@@ -163,7 +163,7 @@ TEST_CASE("PromptEffects: each definition of a session has its own effects", "[f
     // It declares nothing, so what it does is what counts.
     CHECK(getOf("home") == "env");
     // Nor does it say what the function in its value does.
-    CHECK(typeOf("act") == "process, state, gc, threads");
+    CHECK(typeOf("act") == "process, state, gc, threads, shared 0");
 }
 
 TEST_CASE("PromptEffects: what each part of a line does", "[frontend][prompt][effects]")

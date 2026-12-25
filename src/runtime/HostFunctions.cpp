@@ -14,6 +14,7 @@
 #include <runtime/CommandFunctions.hpp>
 #include <runtime/FloatFunctions.hpp>
 #include <runtime/HostFunctions.hpp>
+#include <runtime/NativeFunctions.hpp>
 #include <runtime/PromptFunctions.hpp>
 #include <runtime/RuntimeModule.hpp>
 
@@ -148,6 +149,8 @@ std::vector<HostFunction> hostFunctions()
     functions.append_range(bigintFunctions());
     functions.append_range(commandFunctions());
     functions.append_range(promptFunctions());
+    functions.append_range(threadFunctions());
+    functions.append_range(lockFunctions());
     return functions;
 }
 

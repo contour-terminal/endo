@@ -288,11 +288,12 @@ EffectWalk::Value EffectWalk::useLock(syntax::NodeId node,
 
 void EffectWalk::keepStateFrom(ShapeId taker, std::string const& name, SourceRange range)
 {
-    auto const limited = _shapes.limited(
-        { .kind = EffectMismatch::Kind::Thread,
-          .allowed = { typedtree::Effect::Process, typedtree::Effect::Gc, typedtree::Effect::Threads }
-                     | typedtree::EffectSet::locksFrom(0),
-          .taker = name });
+    auto const limited = _shapes.limited({ .kind = EffectMismatch::Kind::Thread,
+                                           .allowed = typedtree::EffectSet { typedtree::Effect::Process,
+                                                                             typedtree::Effect::Gc,
+                                                                             typedtree::Effect::Threads }
+                                                      | typedtree::EffectSet::locksFrom(0),
+                                           .taker = name });
     auto const place = _shapes.addPlace({ .range = range, .kind = std::nullopt, .name = {} });
     while (_shapes[taker].kind == ShapeKind::Function)
     {

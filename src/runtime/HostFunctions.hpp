@@ -125,7 +125,8 @@ struct HostFunction
 /// - `write (stream i32, text (ref array))` writes text, an array of i8, to a Stream.
 /// - `report_failure (module i32, mark i32)` prints a check that failed during cleanup to Stream::Error.
 /// - `defined (binding i32)` notes that a top-level value of a session got its value.
-/// - floatFunctions(), bigintFunctions(), commandFunctions() and promptFunctions().
+/// - floatFunctions(), bigintFunctions(), commandFunctions(), promptFunctions(), threadFunctions() and
+///   lockFunctions().
 /// @return Them.
 [[nodiscard]] std::vector<HostFunction> hostFunctions();
 

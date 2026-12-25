@@ -80,8 +80,9 @@ EffectSet effectsIn(syntax::EffectList const& effects)
     for (auto const& written: effects.effects)
         if (auto const effect = typedtree::effectNamed(written.name))
             result = result
-                     | (written.level && *effect == Effect::Shared ? EffectSet::locksFrom(*written.level)
-                                                                   : EffectSet { *effect });
+                     | (written.level && *effect == typedtree::Effect::Shared
+                            ? EffectSet::locksFrom(*written.level)
+                            : EffectSet { *effect });
     return result;
 }
 

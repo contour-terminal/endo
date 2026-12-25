@@ -30,6 +30,10 @@ File.size: fs.read
 File.writeAll: fs.write
 FileMode.fromBits: none
 Json.query: none
+Lock.at: shared
+Lock.change: shared
+Lock.make: shared
+Lock.read: shared
 Markdown.render: console
 Markdown.toHtml: none
 Markdown.toText: none

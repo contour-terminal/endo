@@ -9,7 +9,8 @@ uses console, shared 0, threads
 let counter = Lock.make 1
 
 let change (n: i64): i64 =
-    if n == 0 then Lock.change counter (fun (c: mut i64) -> c <- 10 / n; c)
-    else Lock.read counter (fun c -> c)
+    Lock.change counter (fun (c: mut i64) ->
+        c <- 10 / n
+        c)
 
 println (Thread.map change [0])

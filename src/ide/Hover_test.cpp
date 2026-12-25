@@ -2,10 +2,13 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <charconv>
+#include <cstdint>
 #include <format>
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -25,6 +28,22 @@ using endo::ide::testing::Workspace;
 
 namespace
 {
+
+/// @param signature Names the effect.
+/// @return The effect, with the level of locks if there is one behind the name.
+[[nodiscard]] endo::typedtree::EffectSet shownAs(endo::typedtree::EffectInfo const& info,
+                                                 std::string_view signature)
+{
+    auto const name = std::string { info.name } + " ";
+    auto const found = signature.find(name);
+    if (info.effect != endo::typedtree::Effect::Shared || found == std::string_view::npos)
+        return { info.effect };
+    auto level = std::uint32_t { 0 };
+    auto const text = signature.substr(found + name.size());
+    auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), level);
+    return error == std::errc {} ? endo::typedtree::EffectSet::locksFrom(level)
+                                 : endo::typedtree::EffectSet { info.effect };
+}
 
 /// @return The hover at the `^`: signature, effects, what is not known, and text, each on a line of its own
 /// if
@@ -617,7 +636,7 @@ TEST_CASE("Hover: the names of the test programs", "[ide][hover][effects]")
                 auto shown = endo::typedtree::EffectSet {};
                 for (auto const& info: endo::typedtree::EffectInfos)
                     if (hover->signature.contains(info.name))
-                        shown = shown | endo::typedtree::EffectSet { info.effect };
+                        shown = shown | shownAs(info, hover->signature);
                 auto const done = body->second.effects.own | body->second.complete;
                 CHECK(done.isSubsetOf(endo::typedtree::withImplied(shown)));
             }
@@ -675,7 +694,7 @@ TEST_CASE("Hover: the functions of the test programs, local ones too, and who ca
                     auto shown = endo::typedtree::EffectSet {};
                     for (auto const& info: endo::typedtree::EffectInfos)
                         if (hover->signature.contains(info.name))
-                            shown = shown | endo::typedtree::EffectSet { info.effect };
+                            shown = shown | shownAs(info, hover->signature);
                     auto const done = body->second.effects.own | body->second.complete;
                     CHECK(done.isSubsetOf(endo::typedtree::withImplied(shown)));
                     CHECK_FALSE((isLocal && body->second.hasOthers));

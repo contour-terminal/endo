@@ -821,6 +821,22 @@ TEST_CASE("verifier.conditions_on_elements")
     CHECK(verdictsOn(source) == verdicts);
 }
 
+TEST_CASE("verifier.threads_and_locks")
+{
+    auto const [source, verdicts] = GENERATE(values<Row>({
+        { "let small: list<(i64 where self < 100)> = [1; 2]\nlet more = small |> Thread.map (fun n -> n + "
+          "1)\nassert length more == length small\n",
+          "ensures, overflow, assert" },
+        { "let f (xs: list<i64>): list<i64> = xs |> Thread.map (fun n -> n + 1)\n", "overflow!" },
+        { "type Count = i64 where self >= 0\nlet total: Lock<Count> = Lock.make (Count 0)\nLock.change total "
+          "(fun "
+          "(n: mut Count) -> n <- Count (n - 1))\n",
+          "where, overflow, where!" },
+    }));
+    CAPTURE(source);
+    CHECK(verdictsOn(source) == verdicts);
+}
+
 TEST_CASE("verifier.variables_of_a_script")
 {
     auto const [source, verdicts] = GENERATE(values<Row>({

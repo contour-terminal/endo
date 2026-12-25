@@ -1117,7 +1117,7 @@ namespace
                 return "write a type with a name of its own for its parts";
             if (mismatch.kind == Kind::Lock)
                 return tooMuchIn(mismatch).contains(Effect::Shared)
-                           ? "give the lock that is taken second a higher level: Lock.at 10 …"
+                           ? "give the lock that is taken second a higher level"
                            : "do that before or after the lock is held";
             if (mismatch.kind == Kind::Thread)
                 return "give out a result instead, and put the results together afterwards";
