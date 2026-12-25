@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <frontend/check/Target.hpp>
 #include <typedtree/Types.hpp>
@@ -54,6 +55,16 @@ class OwnedKinds
     void add(std::string const& module, std::string const& name, OwnedKind kind)
     {
         _kinds[module].insert_or_assign(name, std::move(kind));
+    }
+
+    /// @return All kinds. They stay where they are when this object is moved.
+    [[nodiscard]] std::vector<std::reference_wrapper<OwnedKind const>> all() const
+    {
+        auto kinds = std::vector<std::reference_wrapper<OwnedKind const>> {};
+        for (auto const& ofModule: _kinds | std::views::values)
+            for (auto const& kind: ofModule | std::views::values)
+                kinds.emplace_back(kind);
+        return kinds;
     }
 
     /// @return Whether a function finishes the values of a kind.

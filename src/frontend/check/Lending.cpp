@@ -1218,7 +1218,8 @@ namespace
         {
             if (onlyLooks(sources, argument))
                 return true;
-            if (sources == nullptr || sources->isUnsure || argument >= sources->stored.size()
+            // Whose the result is does not matter here, but whether a function can be in it.
+            if (sources == nullptr || argument >= sources->stored.size()
                 || sources->stored[argument].canBeStored)
                 return false;
             auto const type = _file.typeOf.find(whole.id);

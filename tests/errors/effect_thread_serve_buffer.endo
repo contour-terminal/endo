@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A Buffer cannot be handed over to a thread yet
+# expect-error: 'Thread.serve' copies what its threads get and give, but this has a 'Buffer'
+# mode: check
+
+uses console, diverge, threads
+
+let next (): option<Buffer<i64>> = None
+
+Thread.serve 2 next (fun (buffer: own Buffer<i64>) -> println (Buffer.length buffer))

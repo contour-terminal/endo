@@ -67,6 +67,7 @@ Size.fromTB: none
 Thread.both: threads
 Thread.each: threads
 Thread.map: threads
+Thread.serve: threads, diverge
 TimeSpan.fromDays: none
 TimeSpan.fromHours: none
 TimeSpan.fromMilliseconds: none

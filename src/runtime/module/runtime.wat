@@ -269,6 +269,12 @@
   (import "host" "thread_give" (func $host_thread_give (param $work i32) (param $arguments (ref array))))
   ;; Waits for the results of the next `thread_give`. Results: as `enter`, and what the function returned.
   (import "host" "thread_take" (func $host_thread_take (param $work i32) (result i32 i32 i32 (ref array))))
+  ;; Waits until fewer than $limit calls have not ended, and forgets the results of the others. Results: as `enter`.
+  (import "host" "thread_wait"
+    (func $host_thread_wait (param $work i32) (param $limit i32) (result i32 i32 i32)))
+  ;; Ends a work, but also makes the calls that nobody has started, stopped from the beginning: each closes what was
+  ;; handed over to it.
+  (import "host" "thread_finish" (func $host_thread_finish (param $work i32)))
   ;; Ends a work, also one that is not complete: when it returns, no call of it runs any more.
   (import "host" "thread_end" (func $host_thread_end (param $work i32)))
 
@@ -375,12 +381,12 @@
     (call $ask (local.get $phase)))
 
   ;; Ends a cleanup, however it ended.
-  (func (export "end_cleanup")
+  (func $end_cleanup (export "end_cleanup")
     (global.set $cleaning (i32.sub (global.get $cleaning) (i32.const 1))))
 
   ;; Called after the cleanup of a body that ended normally: throws `cancelled` if Ctrl-C was pressed
   ;; meanwhile, once no cleanup is running any more.
-  (func (export "cleaned")
+  (func $cleaned (export "cleaned")
     (if (global.get $cleaning) (then (return)))
     (if (global.get $stop_later)
       (then
@@ -2947,12 +2953,20 @@
     (local $ending i32) (local $first i32) (local $second i32) (local $code (ref array))
     (call $host_thread_take (local.get $work))
     (local.set $code) (local.set $second) (local.set $first) (local.set $ending)
-    (if (i32.eqz (local.get $ending))
-      (then (return (call $copied_in (local.get $code) (local.get $kinds)))))
+    (call $end_as (local.get $ending) (local.get $first) (local.get $second))
+    (call $copied_in (local.get $code) (local.get $kinds)))
+
+  ;; Ends in the same way as a call on another thread, see `enter`. Does nothing if that has returned.
+  (func $end_as (param $ending i32) (param $first i32) (param $second i32)
+    (if (i32.eqz (local.get $ending)) (then (return)))
     (if (i32.eq (local.get $ending) (i32.const 1))
       (then (throw $failure (local.get $first) (local.get $second))))
     (if (i32.eq (local.get $ending) (i32.const 2)) (then (throw $exit (local.get $first))))
     (throw $cancelled))
+
+  ;; Waits until fewer than $limit calls have not ended.
+  (func $wait_for_fewer (param $work i32) (param $limit i32)
+    (call $end_as (call $host_thread_wait (local.get $work) (local.get $limit))))
 
   ;; How many elements of a list go to a thread at once. A list of up to 512 elements goes one by one, since each can
   ;; take long. A longer one makes 512 calls at most, so that many small calls cost little.
@@ -3020,6 +3034,40 @@
     (call $host_thread_end (local.get $work))
     (throw_ref))
 
+  ;; `Thread.serve` for a work that has no calls yet. At most $count of them run at once.
+  (func (export "thread_serve")
+    (param $work i32) (param $kinds (ref $kinds)) (param $count i64) (param $next (ref $function))
+    (local $limit i32) (local $value eqref)
+    (local.set $limit
+      (i32.wrap_i64
+        (select (i64.const 1)
+          (select (i64.const 1024) (local.get $count) (i64.gt_s (local.get $count) (i64.const 1024)))
+          (i64.lt_s (local.get $count) (i64.const 1)))))
+    (block $threw (result exnref)
+      (try_table (catch_all_ref $threw)
+        (block $end
+          (loop $again
+            (call $count)
+            ;; First, so that no value waits here for its turn.
+            (call $wait_for_fewer (local.get $work) (local.get $limit))
+            (local.set $value
+              (call $apply_many (local.get $next) (array.new_fixed $arguments 1 (global.get $the_unit))))
+            ;; `None`
+            (br_if $end (i32.eqz (ref.test (ref $object_value) (local.get $value))))
+            ;; Nobody owns the value until it is given, so Ctrl-C has to wait, as in a cleanup.
+            (call $begin_cleanup)
+            (call $give (local.get $work)
+              (array.new_fixed $arguments 1 (struct.get $object_value 1 (ref.cast (ref $object_value) (local.get $value))))
+              (local.get $kinds))
+            (call $end_cleanup)
+            (call $cleaned)
+            (br $again)))
+        (call $wait_for_fewer (local.get $work) (i32.const 1)))
+      (call $host_thread_finish (local.get $work))
+      (return))
+    (call $host_thread_finish (local.get $work))
+    (throw_ref))
+
   ;; `Thread.both` for two works that have no calls yet.
   (func (export "thread_both")
     (param $left i32) (param $left_kinds (ref $kinds)) (param $right i32) (param $right_kinds (ref $kinds))
@@ -3047,7 +3095,10 @@
     (local $known (ref $kinds)) (local $function (ref $function)) (local $values (ref $arguments)) (local $index i32)
     (local.set $known (ref.cast (ref $kinds) (local.get $kinds)))
     (local.set $function (ref.cast (ref $function) (local.get $callee)))
+    ;; If values were handed over, nobody owns them before the call, so Ctrl-C has to wait.
+    (call $begin_cleanup)
     (local.set $values (call $copied_in (local.get $code) (local.get $known)))
+    (call $end_cleanup)
     (block $end
       (loop $next
         (br_if $end (i32.eq (local.get $index) (array.len (local.get $values))))

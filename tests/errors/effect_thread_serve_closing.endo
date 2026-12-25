@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: What closes a value runs on the thread that has it, so it can only use what can be copied
+# expect-error: 'Thread.serve' copies 'log' to its threads, but that has a 'lazy'
+# mode: check
+
+uses console, diverge, threads
+
+let log = lazy 1
+
+own type Job closed by Job.finish = { n: i64 }
+
+module Job =
+    let finish (job: own Job): unit = println (job.n + force log)
+
+let next (): option<Job> = None
+
+Thread.serve 2 next (fun (job: own Job) -> println job.n)

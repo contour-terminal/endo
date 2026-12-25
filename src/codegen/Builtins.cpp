@@ -155,6 +155,7 @@ namespace
         { .name = "Thread.both", .home = InPlace, .import = {}, .marks = {} },
         { .name = "Thread.each", .home = InPlace, .import = {}, .marks = {} },
         { .name = "Thread.map", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "Thread.serve", .home = InPlace, .import = {}, .marks = {} },
         { .name = "TimeSpan.fromDays", .home = InPlace, .import = {}, .marks = OverflowMark },
         { .name = "TimeSpan.fromHours", .home = InPlace, .import = {}, .marks = OverflowMark },
         { .name = "TimeSpan.fromMilliseconds", .home = InPlace, .import = {}, .marks = {} },

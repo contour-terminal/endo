@@ -526,7 +526,7 @@ TEST_CASE("Catalogue: a function that keeps another one has the effect state",
 {
     // These call the function that they get, and forget it before they return.
     constexpr auto OnlyCall = std::to_array<std::string_view>(
-        { "httpServe", "time", "Lock.change", "Lock.read", "Thread.both", "Thread.each", "Thread.map" });
+        { "httpServe", "time", "Lock.change", "Lock.read", "Thread.both", "Thread.each", "Thread.map", "Thread.serve" });
     auto keeping = std::vector<std::string_view> {};
     for (auto const& function: Catalogue::builtIn().functions())
     {

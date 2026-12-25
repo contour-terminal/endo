@@ -524,32 +524,70 @@ namespace
         Action _action;
     };
 
-    /// `thread_take`
-    void takeResult(HostServices const& services,
-                    Call& call,
-                    std::span<api::Value const> args,
-                    std::span<api::Value> results)
+    /// @return What runs a call of another thread here.
+    [[nodiscard]] Threads::RunHere runningHere(Call& call)
     {
-        auto const stop = call.stop();
-        auto const ending = call.threads().take(
-            numberIn(args[0]),
-            [&](std::shared_ptr<ThreadFunction const> const& function,
-                std::string const& argument,
-                std::atomic<bool> const& isStopped) {
-                auto const outer = call.host().exchangeStop({ .isStopped = &isStopped });
-                auto const back = Finally { [&] { std::ignore = call.host().exchangeStop(outer); } };
-                return ThreadEnding { .result = call.runCopied(function, argument) };
-            },
-            stop);
+        return [&call](std::shared_ptr<ThreadFunction const> const& function,
+                       std::string const& argument,
+                       std::atomic<bool> const& isStopped) {
+            auto const outer = call.host().exchangeStop({ .isStopped = &isStopped });
+            auto const back = Finally { [&] { std::ignore = call.host().exchangeStop(outer); } };
+            return ThreadEnding { .result = call.runCopied(function, argument) };
+        };
+    }
+
+    /// Ends the program if the wait for a call was given up, or if the call ended in a way that programs
+    /// cannot see.
+    /// @return How it ended.
+    ThreadEnding const& endingFor(Call& call, std::optional<ThreadEnding> const& ending)
+    {
         if (!ending)
             call.end();
         if (ending->trap)
             throw ProgramEnded { api::Abrupt { api::Trap { *ending->trap } } };
         if (!ending->complaint.empty())
             throw std::runtime_error { ending->complaint };
-        results[0] = numberFrom(std::to_underlying(ending->kind));
-        results[1] = numberFrom(ending->first);
-        results[2] = numberFrom(ending->second);
+        return *ending;
+    }
+
+    /// Writes how a call ended, as `enter` in runtime.wat.
+    void writeEnding(ThreadEnding const& ending, std::span<api::Value> results)
+    {
+        results[0] = numberFrom(std::to_underlying(ending.kind));
+        results[1] = numberFrom(ending.first);
+        results[2] = numberFrom(ending.second);
+    }
+
+    /// `thread_wait`
+    void waitForFewer(HostServices const& /*services*/,
+                      Call& call,
+                      std::span<api::Value const> args,
+                      std::span<api::Value> results)
+    {
+        auto const ending = call.threads().waitForFewer(
+            numberIn(args[0]), static_cast<std::size_t>(numberIn(args[1])), runningHere(call), call.stop());
+        writeEnding(endingFor(call, ending), results);
+        call.finish();
+    }
+
+    /// `thread_finish`
+    void finishWork(HostServices const& /*services*/,
+                    Call& call,
+                    std::span<api::Value const> args,
+                    std::span<api::Value> /*results*/)
+    {
+        call.threads().end(numberIn(args[0]), runningHere(call));
+        call.finish();
+    }
+
+    /// `thread_take`
+    void takeResult(HostServices const& services,
+                    Call& call,
+                    std::span<api::Value const> args,
+                    std::span<api::Value> results)
+    {
+        auto const ending = call.threads().take(numberIn(args[0]), runningHere(call), call.stop());
+        writeEnding(endingFor(call, ending), results);
         results[3] = makeBytes(services.store, ending->result);
         call.finish();
     }
@@ -635,6 +673,14 @@ std::vector<HostFunction> threadFunctions()
           .type = { .params = { number }, .results = { number, number, number, AnyArray } },
           .make = makeNative("thread_take", takeResult),
           // The function that it runs here is kept for the next call.
+          .handles = Handles::Kept },
+        { .name = "thread_wait",
+          .type = { .params = { number, number }, .results = { number, number, number } },
+          .make = makeNative("thread_wait", waitForFewer),
+          .handles = Handles::Kept },
+        { .name = "thread_finish",
+          .type = { .params = { number }, .results = {} },
+          .make = makeNative("thread_finish", finishWork),
           .handles = Handles::Kept },
         { .name = "thread_end",
           .type = { .params = { number }, .results = {} },

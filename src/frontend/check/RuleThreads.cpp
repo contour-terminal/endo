@@ -5,6 +5,7 @@
 #include <format>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -17,6 +18,7 @@
 #include <frontend/check/OwnTypes.hpp>
 #include <frontend/check/RuleParts.hpp>
 #include <frontend/check/RuleWalk.hpp>
+#include <frontend/check/ThreadFunctions.hpp>
 #include <frontend/syntax/Parentheses.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -38,6 +40,7 @@ namespace
 
         void found(syntax::Pattern const& pattern, syntax::NamePattern const& /*node*/)
         {
+            _names.push_back(pattern.id);
             if (auto const target = _file.targets.find(pattern.id); target != _file.targets.end())
                 if (auto const* const local = std::get_if<LocalRef>(&target->second))
                     _defined.insert(local->local);
@@ -54,6 +57,9 @@ namespace
             return names;
         }
 
+        /// @return The patterns of the names that it defines.
+        [[nodiscard]] std::span<syntax::NodeId const> names() const noexcept { return _names; }
+
       private:
         void use(syntax::Expr const& expr)
         {
@@ -64,6 +70,7 @@ namespace
         ResolvedFile const& _file;
         std::vector<std::pair<syntax::Expr const*, Target>> _used;
         std::unordered_set<typedtree::LocalId> _defined;
+        std::vector<syntax::NodeId> _names;
     };
 
     /// Finds all definitions of a file.
@@ -97,10 +104,27 @@ namespace
             _ownTypes { input },
             _uncopied { input.file,
                         input.imported,
-                        [this](typedtree::Type const& type) { return !whyNotCopied(type).empty(); } },
+                        [this](typedtree::Type const& type) {
+                            return !whyNot(type, Crossing::Copied).empty();
+                        } },
+            _unhanded { input.file,
+                        input.imported,
+                        [this](typedtree::Type const& type) {
+                            return !whyNot(type, Crossing::HandedOver).empty();
+                        } },
             _reports { reports },
             _definitions { definitionsIn(input.file.resolved.file) }
         {
+            for (auto const& kind: input.file.ownedKinds.all())
+                if (auto const* const own = std::get_if<TopLevelRef>(&kind.get().function))
+                    _closing.emplace_back(
+                        *own,
+                        HeldTypes { input.file,
+                                    input.imported,
+                                    [&input, wanted = &kind.get()](typedtree::Type const& type) {
+                                        return input.file.ownedKinds.find(type) == wanted;
+                                    },
+                                    HeldTypes::Content::AlsoLater });
         }
 
         void found(syntax::Expr const& /*expr*/, syntax::Binary const& binary)
@@ -117,7 +141,8 @@ namespace
             auto const* const function = threadFunction(callee);
             if (function == nullptr)
                 return;
-            auto const needed = functionsOf(*function);
+            auto const& info = *findThreadFunction(function->name);
+            auto const needed = info.first + info.count;
             auto const given = call.arguments.size() + (_piped.contains(expr.id) ? 1 : 0);
             if (call.arguments.size() < needed || given < function->arity)
                 return;
@@ -129,8 +154,9 @@ namespace
                                "put this into a script or a module");
                 return;
             }
-            checkTypes(callee, *function);
-            for (auto const& argument: call.arguments | std::views::take(needed))
+            checkTypes(callee, *function, info.crossing);
+            for (auto const& argument:
+                 call.arguments | std::views::take(needed) | std::views::drop(info.first))
                 checkFunction(syntax::withoutParentheses(*argument), function->name);
         }
 
@@ -139,10 +165,10 @@ namespace
         void found(syntax::Expr const& expr, syntax::Field const& /*node*/) { checkUse(expr); }
 
       private:
-        /// @return Why a value of a type cannot be copied to another thread, as `a function`; empty if it
-        /// can,
-        ///         as far as what it holds can.
-        [[nodiscard]] std::string whyNotCopied(typedtree::Type const& type) const
+        /// @return Why a value of a type cannot go to another thread, as `a function`; empty if it can, as
+        /// far as what
+        ///         it holds can.
+        [[nodiscard]] std::string whyNot(typedtree::Type const& type, Crossing crossing) const
         {
             return std::visit(
                 core::Overloaded {
@@ -158,8 +184,8 @@ namespace
                         if (named.module == BuiltinModule && named.name == LockName)
                             return std::string {};
                         auto const isHidden = known != nullptr && known->declaration == nullptr;
-                        return isHidden || _ownTypes(type) ? std::format("a '{}'", named.name)
-                                                           : std::string {};
+                        auto const hasOwner = crossing == Crossing::Copied && _ownTypes(type);
+                        return isHidden || hasOwner ? std::format("a '{}'", named.name) : std::string {};
                     },
                     [](auto const&) { return std::string {}; },
                 },
@@ -194,25 +220,10 @@ namespace
             if (arguments == _input.file.typeArguments.end() || arguments->second.empty()
                 || !_uncopied.canHold(arguments->second.front()))
                 return;
-            _reports.error(
-                callee.range,
-                std::format("a lock can only guard data, but this has {}", heldBy(arguments->second.front())),
-                "guard the data that is needed for it");
-        }
-
-        /// @return How many functions it takes. They are its first arguments.
-        [[nodiscard]] static std::size_t functionsOf(CatalogueFunction const& function)
-        {
-            auto count = std::size_t { 0 };
-            auto type = function.type.type;
-            while (auto const* const each = std::get_if<typedtree::FunctionType>(&function.type.types[type]))
-            {
-                if (!std::holds_alternative<typedtree::FunctionType>(function.type.types[each->parameter]))
-                    break;
-                ++count;
-                type = each->result;
-            }
-            return count;
+            _reports.error(callee.range,
+                           std::format("a lock can only guard data, but this has {}",
+                                       heldBy(arguments->second.front(), Crossing::Copied)),
+                           "guard the data that is needed for it");
         }
 
         void checkUse(syntax::Expr const& expr)
@@ -225,29 +236,30 @@ namespace
         }
 
         /// Checks what the threads get and give, by what the type variables of the function stand for.
-        void checkTypes(syntax::Expr const& callee, CatalogueFunction const& function)
+        void checkTypes(syntax::Expr const& callee, CatalogueFunction const& function, Crossing crossing)
         {
+            auto& refused = crossing == Crossing::Copied ? _uncopied : _unhanded;
             auto const arguments = _input.file.typeArguments.find(callee.id);
             if (arguments == _input.file.typeArguments.end())
                 return;
             for (auto const type: arguments->second)
-                if (_uncopied.canHold(type))
+                if (refused.canHold(type))
                 {
                     _reports.error(callee.range,
                                    std::format("'{}' copies what its threads get and give, but this has {}",
                                                function.name,
-                                               heldBy(type)),
+                                               heldBy(type, crossing)),
                                    std::string { OnlyData });
                     return;
                 }
         }
 
         /// @return What stands in the way of copying a value of a type.
-        [[nodiscard]] std::string heldBy(typedtree::TypeId type)
+        [[nodiscard]] std::string heldBy(typedtree::TypeId type, Crossing crossing)
         {
-            auto const* const held = _uncopied.find(type);
+            auto const* const held = (crossing == Crossing::Copied ? _uncopied : _unhanded).find(type);
             return held == nullptr ? std::string { "a type that is too large to look through" }
-                                   : whyNotCopied(*held);
+                                   : whyNot(*held, crossing);
         }
 
         /// Checks a function that runs on other threads.
@@ -314,12 +326,32 @@ namespace
                         std::string const& taker,
                         std::unordered_set<syntax::NodeId>& seen)
         {
+            // Nothing is around a function of the top level, so all locals in it are its own.
+            auto const hasOuterLocals = seen.empty();
             for (auto const& [name, target]: code.fromOutside())
             {
-                if (std::holds_alternative<LocalRef>(target))
+                if (std::holds_alternative<LocalRef>(target) && hasOuterLocals)
                     checkCopied(*name, name->range, taker);
                 if (auto const* const own = std::get_if<TopLevelRef>(&target))
                     checkTopLevel(*own, *name, range, taker, seen);
+            }
+            // What a name holds is closed at its end, without a call that is written.
+            for (auto const name: code.names())
+                if (auto const type = _input.file.typeOf.find(name); type != _input.file.typeOf.end())
+                    checkClosing(type->second, range, taker, seen);
+        }
+
+        /// Checks the functions that close what a value of a type holds.
+        void checkClosing(typedtree::TypeId type,
+                          SourceRange range,
+                          std::string const& taker,
+                          std::unordered_set<syntax::NodeId>& seen)
+        {
+            for (auto& [function, held]: _closing)
+            {
+                auto const node = _input.file.resolved.bindings[std::to_underlying(function.binding)].node;
+                if (!seen.contains(node) && held.canHold(type))
+                    checkFunctionBody(function, range, taker, seen);
             }
         }
 
@@ -339,6 +371,17 @@ namespace
                     checkCopied(use, seen.empty() ? use.range : range, taker);
                 return;
             }
+            checkFunctionBody(own, range, taker, seen);
+        }
+
+        /// Checks what a function of the file uses.
+        void checkFunctionBody(TopLevelRef const& own,
+                               SourceRange range,
+                               std::string const& taker,
+                               std::unordered_set<syntax::NodeId>& seen)
+        {
+            auto const& file = _input.file.resolved;
+            auto const& binding = file.bindings[std::to_underlying(own.binding)];
             if (!seen.insert(binding.node).second)
                 return;
             auto const definition = _definitions.find(binding.node);
@@ -346,6 +389,10 @@ namespace
                 return;
             auto code = UsedNames { file };
             code.visit(*definition->second->body);
+            for (auto const& parameter: definition->second->parameters)
+                if (auto const type = _input.file.typeOf.find(parameter.pattern->id);
+                    type != _input.file.typeOf.end())
+                    checkClosing(type->second, range, taker, seen);
             checkNames(code, range, taker, seen);
         }
 
@@ -362,7 +409,7 @@ namespace
                 std::format("'{}' copies {} to its threads, but that has {}",
                             taker,
                             name == nullptr ? std::string { "this" } : std::format("'{}'", name->name),
-                            heldBy(type->second)),
+                            heldBy(type->second, Crossing::Copied)),
                 std::string { OnlyData });
         }
 
@@ -372,7 +419,10 @@ namespace
 
         RuleInput const& _input;
         OwnTypes _ownTypes;
-        HeldTypes _uncopied;
+        HeldTypes _uncopied; ///< Finds what cannot be copied.
+        HeldTypes _unhanded; ///< Finds what cannot even be handed over.
+        /// The functions of this file that close values, and what finds those values.
+        std::vector<std::pair<TopLevelRef, HeldTypes>> _closing;
         Reports& _reports;
         std::unordered_set<syntax::NodeId> _piped;  ///< What stands behind a `|>`.
         std::unordered_set<syntax::NodeId> _called; ///< The names that are looked at with their call.

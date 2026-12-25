@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A name from outside is looked at although the function has called another one before
+# expect-error: 'Thread.map' copies 'later' to its threads, but that has a 'lazy'
+# mode: check
+
+uses console, threads
+
+let twice (n: i64): i64 = n * 2
+
+let run (): list<i64> =
+    let later = lazy 3
+    [1; 2] |> Thread.map (fun n -> twice n + force later)
+
+println (run ())

@@ -11,6 +11,7 @@
 #include <frontend/check/CallArguments.hpp>
 #include <frontend/check/EffectWalk.hpp>
 #include <frontend/check/LockLevels.hpp>
+#include <frontend/check/ThreadFunctions.hpp>
 
 /// Expressions: which function goes where, and what is called.
 namespace endo::frontend
@@ -295,10 +296,11 @@ void EffectWalk::keepStateFrom(ShapeId taker, std::string const& name, SourceRan
                                                       | typedtree::EffectSet::locksFrom(0),
                                            .taker = name });
     auto const place = _shapes.addPlace({ .range = range, .kind = std::nullopt, .name = {} });
-    while (_shapes[taker].kind == ShapeKind::Function)
+    auto const& info = *findThreadFunction(name);
+    for (auto index = std::size_t { 0 }; _shapes[taker].kind == ShapeKind::Function; ++index)
     {
         auto const parameter = _shapes.part(taker, 0);
-        if (_shapes[parameter].kind == ShapeKind::Function)
+        if (info.runsArgument(index))
             _shapes.connect({ .from = _shapes[parameter].arrow, .to = limited, .place = place });
         taker = _shapes.part(taker, 1);
     }

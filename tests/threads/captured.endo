@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: What a function of a thread uses from outside can stand before and behind a call of another function
+# expect: [1102; 1104; 1106]
+# expect:
+# mode: check
+
+uses console, threads
+
+let twice (n: i64): i64 =
+    let half = n
+    half + half
+
+let run (m: i64) (k: i64): list<i64> =
+    [1; 2; 3] |> Thread.map (fun n -> m + twice n + k)
+
+println (run 100 1000)

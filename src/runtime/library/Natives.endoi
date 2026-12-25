@@ -611,6 +611,11 @@ val Thread.map : ('a -> 'b) -> list<'a> -> list<'b> uses threads keeps nothing c
 /// all calls have.
 val Thread.each : ('a -> unit) -> list<'a> -> unit uses threads keeps nothing crosses
 
+/// Handles values on several threads as they come: how many at once, where they come from, function. The second one is
+/// called here, again and again until it gives `None`. Each value is handed over to a call of the last one. It returns
+/// when all calls have.
+val Thread.serve : i64 -> (unit -> option<'a>) -> (own 'a -> unit) -> unit uses threads, diverge keeps nothing crosses
+
 /// A lock with the level 0 and what it guards.
 val Lock.make : 'a -> Lock<'a> uses shared
 

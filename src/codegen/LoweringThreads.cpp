@@ -56,18 +56,35 @@ namespace
             if (auto const* const lambda = std::get_if<LambdaExpr>(&function.kind))
                 _captured = std::set(lambda->captures.begin(), lambda->captures.end());
             look(function);
+            lookAtPending();
+            // The locals of another function have the same numbers. So those come once the function is done.
+            _captured.clear();
+            while (!_bodies.empty())
+            {
+                _pending.push_back(_bodies.back());
+                _bodies.pop_back();
+                lookAtPending();
+            }
+            return std::move(_used);
+        }
+
+      private:
+        void lookAtPending()
+        {
             while (!_pending.empty())
             {
                 auto const next = _pending.back();
                 _pending.pop_back();
                 look(_tree.expr(next));
             }
-            return std::move(_used);
         }
 
-      private:
         void look(Expr const& expr)
         {
+            // What closes a value is called as well, although no call of it is written.
+            if (auto const* const block = std::get_if<BlockExpr>(&expr.kind))
+                for (auto const& each: block->cleanup)
+                    use(each.close);
             if (auto const* const local = std::get_if<LocalExpr>(&expr.kind);
                 local != nullptr && _captured.erase(local->local) > 0)
                 _used.locals.emplace_back(local->local, expr.type);
@@ -99,16 +116,10 @@ namespace
             if (!_seen.insert(binding).second)
                 return;
             if (auto const* const function = std::get_if<Function>(&_tree.binding(binding).definition))
-            {
-                // The locals of another function have the same numbers.
-                _captured.clear();
-                _pending.push_back(function->body);
-            }
+                _bodies.push_back(function->body);
+            // Those of a module are made anew in each store.
             else if (_tree.kind() != FileKind::Module)
-            {
-                // Those of a module are made anew in each store.
                 _used.values.insert(binding);
-            }
         }
 
         Tree const& _tree;
@@ -116,6 +127,7 @@ namespace
         std::set<LocalId> _captured; ///< Those whose type is not known yet.
         std::set<BindingId> _seen;
         std::vector<ExprId> _pending;
+        std::vector<ExprId> _bodies; ///< Those of the other functions that it calls.
     };
 
     /// Finds all kinds of objects that values of some types can be made of.
@@ -376,6 +388,27 @@ namespace
         });
     }
 
+    /// Lowers `Thread.serve`.
+    Lowered lowerServe(Lowering& lowering, Expr const& expr)
+    {
+        auto& module = lowering.module();
+        auto& code = lowering.code();
+        auto const count = code.temporary(wasm::ValueType { .kind = wasm::ValueKind::I64 });
+        auto const next = code.temporary(refTo(module.runtimeType("function")));
+        if (auto lowered = lowering.lower(expr.children.at(0)); !lowered)
+            return lowered;
+        code.emit(LocalSet, count);
+        if (auto lowered = lowering.lower(expr.children.at(1)); !lowered)
+            return lowered;
+        code.emit(LocalSet, next);
+        return begin(lowering, expr.children.at(2)).transform([&](Place const& place) {
+            code.emit(GlobalGet, place.kinds);
+            code.emit(LocalGet, count);
+            code.emit(LocalGet, next);
+            lowering.call(module.runtimeFunction("thread_serve"));
+        });
+    }
+
     // ---- Locks
 
     /// Pushes the kinds of objects that a lock guards.
@@ -444,6 +477,7 @@ namespace
         { .name = "Thread.both", .lower = lowerBoth },
         { .name = "Thread.each", .lower = lowerEach },
         { .name = "Thread.map", .lower = lowerMap },
+        { .name = "Thread.serve", .lower = lowerServe },
     });
 } // namespace
 

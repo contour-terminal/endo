@@ -332,6 +332,15 @@ export class Playground {
                 const { locks, held } = this.#threads;
                 if (held.at(-1) === locks[number]) held.pop().broken = true;
             },
+            // Makes all calls that wait, so none has to wait for a free thread.
+            thread_wait: (work) => {
+                const { runtime, works } = this.#threads;
+                const known = works[work];
+                known.function ??= known.make();
+                while (known.calls.length > 0) runtime.call_copied(known.function, known.calls.shift(), known.kinds);
+                return [0, 0, 0];
+            },
+            thread_finish: (work) => { this.#threads.works[work] = null; },
             thread_end: (work) => { this.#threads.works[work] = null; },
         };
 

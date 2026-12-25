@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A function of a thread can give functions to others, since these are made there
+# expect: [11; 21; 31]
+# expect: [7; 8]
+# expect:
+# mode: check
+
+uses console, threads
+
+let apply (f: i64 -> i64) (n: i64): i64 = f n
+
+let next (n: i64): i64 = apply (fun m -> m + 1) (n * 10)
+
+println ([1; 2; 3] |> Thread.map next)
+
+let add (many: list<i64>): i64 = many |> fold 0 (fun sum n -> sum + apply (fun m -> m) n)
+
+println ([[3; 4]; [8]] |> Thread.map add)
