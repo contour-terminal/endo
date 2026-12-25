@@ -542,6 +542,56 @@ TEST_CASE("natives.Files.existsAndRemove")
     CHECK(files.exists(fixture.path("file")));
 }
 
+TEST_CASE("natives.Files.without_a_working_directory")
+{
+    /// A directory that was deleted while it is the working directory.
+    class Deleted final: public core::platform::WorkingDirectory
+    {
+      public:
+        [[nodiscard]] std::expected<void, core::platform::PlatformError> changeDirectory(
+            std::filesystem::path const& /*path*/) override
+        {
+            return {};
+        }
+
+        [[nodiscard]] std::filesystem::path currentDirectory() const override
+        {
+            throw std::filesystem::filesystem_error {
+                "deleted", std::make_error_code(std::errc::no_such_file_or_directory)
+            };
+        }
+    };
+
+    auto const fixture = Fixture {};
+    fixture.write("file", "text");
+    auto const deleted = Deleted {};
+    auto const files = natives::Files { { .files = fixture.system,
+                                          .directory = deleted,
+                                          .entries = *fixture.entries,
+                                          .pathStyle = fixture.style } };
+
+    // Each says why, and none lets the exception out.
+    auto const reason = "cannot find the working directory"sv;
+    auto const read = files.readAll("file");
+    REQUIRE_FALSE(read);
+    CHECK(read.error().starts_with("cannot read 'file': "));
+    CHECK(read.error().contains(reason));
+    auto const written = files.writeAll("file", "other");
+    REQUIRE_FALSE(written);
+    CHECK(written.error().contains(reason));
+    auto const listed = files.list("*");
+    REQUIRE_FALSE(listed);
+    CHECK(listed.error().contains(reason));
+    auto const removed = files.remove("file");
+    REQUIRE_FALSE(removed);
+    CHECK(removed.error().contains(reason));
+    CHECK_FALSE(files.exists("file"));
+
+    // An absolute path does not need it.
+    CHECK(files.exists(fixture.path("file")));
+    CHECK(files.readAll(fixture.path("file")) == "text");
+}
+
 TEST_CASE("natives.Files.symbolicLinks")
 {
     auto const fixture = Fixture {};
