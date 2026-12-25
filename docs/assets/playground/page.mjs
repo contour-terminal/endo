@@ -14,8 +14,8 @@ const NeedsExnref = new Uint8Array([
     0x0a, 0x06, 0x01, 0x04, 0x01, 0x01, 0x69, 0x0b, // its code: one local of exnref, and the end
 ]);
 
-const Examples = ['hello', 'contracts', 'ownership', 'buffers', 'threads', 'atomics', 'functions', 'matching', 'recursion',
-    'pipelines', 'results'];
+const Examples = ['hello', 'contracts', 'ownership', 'buffers', 'threads', 'locks', 'atomics', 'functions', 'matching',
+    'recursion', 'pipelines', 'results'];
 
 const SeverityNames = ['error', 'warning', 'note'];
 
@@ -23,6 +23,9 @@ const Loading = 'Loading …';
 
 /// How the part of an address begins that holds a program. It stays in the browser: no server gets to see it.
 const SharedPrefix = '#program=';
+
+/// How it begins if it names one of the examples, as links of other pages do.
+const ExamplePrefix = '#example=';
 
 /// How many letters of an address are unpacked, and how many bytes a program from there can have. A few letters can stand
 /// for a huge text, which would freeze the page of whoever opens the address.
@@ -115,7 +118,9 @@ class Page {
 
     /// Shows the program that the address holds, or an example. It does not run by itself: somebody else wrote it.
     async #showFirst() {
-        if (!location.hash.startsWith(SharedPrefix)) return this.#show(Examples[0]);
+        const example = location.hash.startsWith(ExamplePrefix) ? location.hash.slice(ExamplePrefix.length) : '';
+        if (!location.hash.startsWith(SharedPrefix))
+            return this.#show(Examples.includes(example) ? example : Examples[0]);
         try {
             this.#source.value = await unpack(location.hash.slice(SharedPrefix.length));
         } catch (error) {
