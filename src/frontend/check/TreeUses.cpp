@@ -235,11 +235,18 @@ typedtree::UsedFunction const* TreeUses::accessor(ImportRef const& property, syn
 std::optional<typedtree::Target> TreeUses::closingFunctionOf(TypeId type)
 {
     auto const* const named = std::get_if<typedtree::NamedType>(&_tree.types()[type]);
-    auto const* const known =
-        named == nullptr || named->module != BuiltinModule ? nullptr : _catalogue.findType(named->name);
-    if (known == nullptr || known->closedBy.empty())
+    auto const* const kind = named == nullptr ? nullptr : _declarations.kindOf(*named);
+    if (kind == nullptr)
         return std::nullopt;
-    return typedtree::toTarget(function(known->closedBy).target);
+    if (auto const* const builtin = std::get_if<BuiltinRef>(&kind->function))
+        return typedtree::toTarget(function(builtin->name).target);
+    if (auto const* const other = std::get_if<ImportRef>(&kind->function))
+    {
+        if (import(*other) == nullptr)
+            return std::nullopt;
+        return typedtree::Target { *other };
+    }
+    return typedtree::Target { std::get<TopLevelRef>(kind->function) };
 }
 
 bool TreeUses::declareImported(TypeName const& name)

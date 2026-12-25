@@ -154,7 +154,7 @@ std::vector<std::string> ownersOfSymbol(Analysis const& analysis,
         { .type = *type, .sources = owners->sources, .kind = owners->kind, .parameters = parameters },
         analysis.typed(),
         analysis.imported(),
-        catalogue.ownedKinds());
+        analysis.typed().ownedKinds);
 }
 
 } // namespace endo::frontend

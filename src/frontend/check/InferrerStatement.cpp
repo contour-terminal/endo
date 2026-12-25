@@ -38,6 +38,7 @@ InferredTypes Inferrer::run() &&
                          ? Exit { .kind = ExitKind::Nothing, .name = "a module, outside of functions" }
                          : Exit { .kind = ExitKind::File, .type = _unifier.any() });
     declareTypes();
+    findClosedTypes();
     defineImports();
     visitAll(_file.file.statements);
     checkClosings();

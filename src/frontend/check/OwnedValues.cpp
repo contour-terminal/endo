@@ -13,7 +13,8 @@ namespace
     using typedtree::TypeId;
 
     /// What messages say about a value of which only the type variable is known.
-    constexpr auto AnyKind = OwnedKind { .finishedBy = {}, .verb = "finish", .participle = "finished" };
+    constexpr auto AnyKind =
+        OwnedKind { .finishedBy = {}, .function = {}, .verb = "finish", .participle = "finished" };
 
     [[nodiscard]] bool isCodeOrOpen(typedtree::Type const& type)
     {
@@ -41,7 +42,7 @@ bool isCode(typedtree::Type const& type)
 OwnedValues::OwnedValues(RuleInput const& input):
     _catalogue { input.catalogue },
     _file { input.file },
-    _kinds { input.catalogue.ownedKinds() },
+    _kinds { input.file.ownedKinds },
     _held { input.file, input.imported, oneOf(_kinds, false), HeldTypes::Content::AlsoLater },
     _code { input.file, input.imported, &isCode, HeldTypes::Content::AlsoLater },
     _codeOrOpen { input.file, input.imported, &isCodeOrOpen, HeldTypes::Content::AlsoLater },
@@ -170,8 +171,7 @@ OwnedKind const& OwnedValues::kindIn(syntax::NodeId node, syntax::NodeId otherwi
 bool OwnedValues::isFinishing(syntax::Expr const& function) const
 {
     auto const* const target = targetOf(functionIn(function).id);
-    auto const* const builtin = target == nullptr ? nullptr : std::get_if<BuiltinRef>(target);
-    return builtin != nullptr && _kinds.isFinishing(builtin->name);
+    return target != nullptr && _kinds.isFinishing(*target);
 }
 
 } // namespace endo::frontend

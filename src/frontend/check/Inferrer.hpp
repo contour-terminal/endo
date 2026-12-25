@@ -256,6 +256,9 @@ class Inferrer
     void defineImports();
     /// Checks the function behind each `closed by`, when the types of all functions are known.
     void checkClosings();
+    void findClosedTypes();
+    /// @return Whether a type is `closed by` a function.
+    [[nodiscard]] bool isClosed(TypeName const& type) const;
     void declareRecord(syntax::TypeDecl const& type, syntax::RecordDecl const& record, TypeName const& name);
     /// Reads a part of a type.
     /// @param self The type.
@@ -692,6 +695,7 @@ class Inferrer
     // }}}
 
     ResolvedFile const& _file;
+    std::set<std::string, std::less<>> _closedTypes; ///< The types of the file with `closed by`.
     Catalogue const& _catalogue;
     ModuleExports const& _imported;
     DeclaredTypes& _declared;

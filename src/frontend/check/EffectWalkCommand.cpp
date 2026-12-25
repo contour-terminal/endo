@@ -411,18 +411,48 @@ void EffectWalk::writeForeignProperty(std::string const& name,
 // }}}
 // {{{ What ends a block
 
-EffectSet EffectWalk::effectsOfFinishing(std::string_view function)
+void EffectWalk::countFinishing(OwnedKind const* kind, std::string name, SourceRange range)
 {
-    auto const* const known = _catalogue.findFunction(function);
-    return known == nullptr ? _shapes.notKnown()
-                            : effectsAtArgument(known->type, known->effects, known->arity).own;
+    auto const countBuiltin = [&](std::string_view function) {
+        auto const* const known = _catalogue.findFunction(function);
+        countEffects(known == nullptr ? _shapes.notKnown()
+                                      : effectsAtArgument(known->type, known->effects, known->arity).own,
+                     CauseKind::Finishes,
+                     std::move(name),
+                     range);
+    };
+    auto const countOwn = [&](KnownName const* function) {
+        if (function == nullptr)
+            countEffects(_shapes.notKnown(), CauseKind::Finishes, std::move(name), range);
+        else
+            count(_shapes[_shapes.instance(function->type, {}, kind->finishedBy, function->definition)].arrow,
+                  CauseKind::Finishes,
+                  std::move(name),
+                  range);
+    };
+    if (kind == nullptr)
+        countOwn(nullptr);
+    else if (auto const* const builtin = std::get_if<BuiltinRef>(&kind->function))
+        countBuiltin(builtin->name);
+    else if (auto const* const import = std::get_if<ImportRef>(&kind->function))
+        countOwn(importedName(*import));
+    else if (auto const* const topLevel = std::get_if<TopLevelRef>(&kind->function))
+    {
+        // A function that stands in front of the closing one can end a value, too.
+        auto const shared = _group.find(topLevel->binding);
+        auto const& known = _topLevel[std::to_underlying(topLevel->binding)];
+        if (shared != _group.end())
+            count(_shapes[shared->second.shape].arrow, CauseKind::Finishes, std::move(name), range);
+        else
+            countOwn(known ? &*known : nullptr);
+    }
 }
 
-std::string_view EffectWalk::finisherOf(syntax::NodeId pattern)
+OwnedKind const* EffectWalk::finisherOf(syntax::NodeId pattern)
 {
     auto const* const type = typeAt(pattern);
     auto const* named = type == nullptr ? nullptr : std::get_if<typedtree::NamedType>(type);
-    while (named != nullptr && named->module != BuiltinModule)
+    while (named != nullptr && named->module != BuiltinModule && _file.ownedKinds.find(*named) == nullptr)
     {
         // Such as `type Log = FileHandle where …`.
         auto const* const parts = _shapes.partsOf({ .module = named->module, .name = named->name });
@@ -434,18 +464,14 @@ std::string_view EffectWalk::finisherOf(syntax::NodeId pattern)
         auto const& function = std::get<typedtree::FunctionType>(base.types[base.type]);
         named = std::get_if<typedtree::NamedType>(&base.types[function.result]);
     }
-    auto const* const kind = named == nullptr ? nullptr : _catalogue.ownedKinds().find(*named);
-    return kind == nullptr ? std::string_view {} : kind->finishedBy;
+    return named == nullptr ? nullptr : _file.ownedKinds.find(*named);
 }
 
 void EffectWalk::finishLater(syntax::Pattern const& pattern)
 {
     auto const* const name = std::get_if<syntax::NamePattern>(&pattern.node);
     // The types make sure that it has to be finished.
-    countEffects(effectsOfFinishing(finisherOf(pattern.id)),
-                 CauseKind::Finishes,
-                 name == nullptr ? std::string {} : name->name,
-                 pattern.range);
+    countFinishing(finisherOf(pattern.id), name == nullptr ? std::string {} : name->name, pattern.range);
 }
 
 void EffectWalk::finishValues(syntax::Pattern const& pattern, std::span<FinishedValue const> values)
@@ -461,10 +487,7 @@ void EffectWalk::finishValues(syntax::Pattern const& pattern, std::span<Finished
                 first = &name;
         });
         auto const* const name = std::get_if<syntax::NamePattern>(&first->node);
-        countEffects(effectsOfFinishing(value.kind->finishedBy),
-                     CauseKind::Finishes,
-                     name == nullptr ? std::string {} : name->name,
-                     first->range);
+        countFinishing(value.kind, name == nullptr ? std::string {} : name->name, first->range);
     }
 }
 

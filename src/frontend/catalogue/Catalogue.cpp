@@ -521,7 +521,10 @@ class Catalogue::Loader
             if (!type.closedBy.empty())
                 kinds[std::string { BuiltinModule }].emplace(
                     type.name,
-                    OwnedKind { .finishedBy = type.closedBy, .verb = "close", .participle = "closed" });
+                    OwnedKind { .finishedBy = type.closedBy,
+                                .function = BuiltinRef { type.closedBy },
+                                .verb = "close",
+                                .participle = "closed" });
         return OwnedKinds { std::move(kinds) };
     }
 

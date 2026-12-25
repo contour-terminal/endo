@@ -29,7 +29,7 @@ struct RuleInput
 [[nodiscard]] typedtree::Type const* typeOfNode(TypedFile const& file, syntax::NodeId node);
 
 /// @return Whether a value of a type must be closed.
-[[nodiscard]] bool mustBeClosed(Catalogue const& catalogue, typedtree::Type const& type);
+[[nodiscard]] bool mustBeClosed(TypedFile const& file, typedtree::Type const& type);
 
 /// Reports values that a statement gives and nobody uses. The value of a part of a typed line is used, but it
 /// can be a function without its argument, or nothing that decides about the next part.

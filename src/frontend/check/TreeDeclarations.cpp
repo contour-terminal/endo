@@ -65,6 +65,14 @@ TypeParts const* TreeDeclarations::findParts(TypeName const& name) const
     return type == module->types.end() || !type->second.parts ? nullptr : &*type->second.parts;
 }
 
+OwnedKind const* TreeDeclarations::kindOf(typedtree::NamedType const& type) const
+{
+    auto own = type;
+    if (own.module == _ownModule)
+        own.module.clear();
+    return _file.ownedKinds.find(own);
+}
+
 std::optional<typedtree::TypeDecl> TreeDeclarations::declarationOf(TypeName const& name)
 {
     auto const* const parts = findParts(name);
@@ -104,6 +112,13 @@ std::optional<typedtree::TypeDecl> TreeDeclarations::declarationOf(TypeName cons
                        [](ConversionParts const& /*conversions*/) { return false; },
                    },
                    parts->definition);
+    if (auto const* const kind = kindOf({ .module = name.module, .name = name.name, .arguments = {} }))
+        std::visit(
+            [&]<typename Function>(Function const& function) {
+                if constexpr (std::is_same_v<Function, TopLevelRef> || std::is_same_v<Function, ImportRef>)
+                    result.closedBy = function;
+            },
+            kind->function);
     return isComplete ? std::optional { std::move(result) } : std::nullopt;
 }
 

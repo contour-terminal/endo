@@ -74,6 +74,8 @@ struct TypedFile
     /// may be any.
     std::optional<EffectsOfFile> effects;
     Endings endings; ///< What repeats in it. Empty without `effects`.
+    /// The types whose values somebody has to finish: those of the catalogue, of the file and of its modules.
+    OwnedKinds ownedKinds;
 };
 
 /// @param file A file with its types.

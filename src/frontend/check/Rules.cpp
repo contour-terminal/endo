@@ -27,9 +27,9 @@ typedtree::Type const* typeOfNode(TypedFile const& file, syntax::NodeId node)
     return found == file.typeOf.end() ? nullptr : &file.types[found->second];
 }
 
-bool mustBeClosed(Catalogue const& catalogue, typedtree::Type const& type)
+bool mustBeClosed(TypedFile const& file, typedtree::Type const& type)
 {
-    return catalogue.ownedKinds().find(type) != nullptr;
+    return file.ownedKinds.find(type) != nullptr;
 }
 
 Ownership checkRules(TypedFile const& file,
