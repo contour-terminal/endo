@@ -183,6 +183,38 @@ std::expected<std::optional<std::string>, std::string> Files::readLine(Handle ha
     return line;
 }
 
+std::expected<std::size_t, std::string> Files::read(Handle handle, std::span<char> into)
+{
+    auto const found = _open.find(handle);
+    if (found == _open.end())
+        return std::unexpected("cannot read: the file is closed");
+    auto* const reader = found->second.reader.get();
+    if (reader == nullptr)
+        return std::unexpected("cannot read: the file was not opened to be read");
+    // A file can have grown since its end was reached.
+    reader->clear();
+    reader->read(into.data(), static_cast<std::streamsize>(into.size()));
+    if (reader->bad())
+        return std::unexpected("cannot read: the system reports an error");
+    return static_cast<std::size_t>(reader->gcount());
+}
+
+std::expected<void, std::string> Files::write(Handle handle, std::string_view bytes)
+{
+    auto const found = _open.find(handle);
+    if (found == _open.end())
+        return std::unexpected("cannot write: the file is closed");
+    auto* const writer = found->second.writer.get();
+    if (writer == nullptr)
+        return std::unexpected("cannot write: the file was not opened to be written");
+    writer->write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    // Otherwise nobody would learn that the disk is full.
+    writer->flush();
+    if (!*writer)
+        return std::unexpected("cannot write: the system reports an error");
+    return {};
+}
+
 std::expected<std::string, std::string> Files::readAll(std::string_view path) const
 {
     constexpr auto Action = std::string_view { "read" };

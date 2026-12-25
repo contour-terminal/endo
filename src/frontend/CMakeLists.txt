@@ -323,7 +323,7 @@ endo_embed_files(endo-frontend-objects
     FUNCTION endo::frontend::embeddedLibraryFiles
     HEADER frontend/catalogue/LibraryFile.hpp
     DIRECTORY "${PROJECT_SOURCE_DIR}/src/runtime/library"
-    FILES Natives.endoi Prelude.endo Seq.endo
+    FILES Natives.endoi Prelude.endo Seq.endo Buffer.endo Connection.endo File.endo
 )
 
 # The types of all functions of the library, and what those written in Endo need of their type variables. To find that
@@ -354,7 +354,7 @@ else()
         OUTPUT "${catalogue}"
         COMMAND endo-write-catalogue "${catalogue}"
         DEPENDS endo-write-catalogue
-        COMMENT "Checking Prelude.endo and Seq.endo"
+        COMMENT "Checking the library written in Endo"
         VERBATIM
     )
 endif()

@@ -263,6 +263,42 @@
     (struct.set $growing $items (local.get $buffer) (global.get $nothing))
     (if (local.get $address) (then (call $give (local.get $address)))))
 
+  ;; ---- Bytes for the system, see File.read
+
+  ;; Makes room for $most more bytes, and gives the address of the first of them.
+  (func (export "reserve") (param $ref (ref $ref)) (param $most i64) (result i64)
+    (local $buffer (ref $growing)) (local $count i32) (local $needed i64) (local $address i32) (local $old i32)
+    (local.set $buffer (call $growing_in (local.get $ref)))
+    (local.set $count (struct.get $growing $count (local.get $buffer)))
+    (local.set $old (struct.get $growing $address (local.get $buffer)))
+    (if (i64.gt_s (local.get $most) (i64.const 0))
+      (then
+        ;; Both are less than 2^31 before, or there cannot be so many anyway.
+        (if (i64.gt_s (local.get $most) (i64.const 0x7ffffff8)) (then (drop (call $too_large))))
+        (local.set $needed (i64.add (i64.extend_i32_u (local.get $count)) (local.get $most)))
+        (if (i32.or
+              (i32.eqz (local.get $old))
+              (i64.gt_u (local.get $needed)
+                (if (result i64) (local.get $old)
+                  (then (i64.extend_i32_u (call $room (local.get $old))))
+                  (else (i64.const 0)))))
+          (then
+            (local.set $address (call $new_block (local.get $needed) (i32.const 4)))
+            (memory.copy (local.get $address) (local.get $old) (local.get $count))
+            (struct.set $growing $address (local.get $buffer) (local.get $address))
+            (struct.set $growing $kind (local.get $buffer) (i32.const 4))
+            (if (local.get $old) (then (call $give (local.get $old))))))))
+    (i64.extend_i32_u (i32.add (struct.get $growing $address (local.get $buffer)) (local.get $count))))
+
+  (func (export "extend") (param $ref (ref $ref)) (param $more i64)
+    (local $buffer (ref $growing))
+    (local.set $buffer (call $growing_in (local.get $ref)))
+    (struct.set $growing $count (local.get $buffer)
+      (i32.add (struct.get $growing $count (local.get $buffer)) (i32.wrap_i64 (local.get $more)))))
+
+  (func (export "address") (param $buffer (ref $growing)) (result i64)
+    (i64.extend_i32_u (struct.get $growing $address (local.get $buffer))))
+
   ;; ---- Atomic
   ;;
   ;; One value of 8 bytes, whatever its type is. It looks like a buffer, so that it crosses to other threads in the same

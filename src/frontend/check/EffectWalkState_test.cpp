@@ -328,8 +328,10 @@ TEST_CASE("EffectWalkText: which functions of the catalogue make a text", "[fron
             names += std::format("{}{} ", function.name, makesText(function.name) ? "!" : "");
     CHECK(names
           == "Atomic.change Atomic.exchange Atomic.get Atomic.make Atomic.replace Atomic.set "
-             "Buffer.append Buffer.free Buffer.itemAt Buffer.length Buffer.make Buffer.ofList Buffer.putAt "
-             "Buffer.shorten Buffer.toList Lock.at Lock.change Lock.make Lock.read Prompt.get Prompt.set "
+             "Buffer.append Buffer.free Buffer.itemAt Buffer.length Buffer.make "
+             "Buffer.ofList Buffer.putAt "
+             "Buffer.shorten Buffer.toList Lock.at Lock.change Lock.make Lock.read Prompt.get "
+             "Prompt.set "
              "Prompt.show! Thread.both Thread.each Thread.map Thread.serve exit length print! println! "
              "time toText! ");
 

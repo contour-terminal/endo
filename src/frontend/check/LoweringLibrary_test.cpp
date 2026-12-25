@@ -205,9 +205,9 @@ TEST_CASE("Lowering: the trees of the library")
     auto const trees = lowerLibrary(library);
     if (!trees)
         FAIL(messages(trees.error()));
-    REQUIRE(trees->size() == 2);
+    REQUIRE(trees->size() == 5);
     CHECK(trees->front().fileName() == "Prelude.endo");
-    CHECK(trees->back().fileName() == "Seq.endo");
+    CHECK(trees->back().fileName() == "File.endo");
 
     for (auto const& tree: *trees)
     {

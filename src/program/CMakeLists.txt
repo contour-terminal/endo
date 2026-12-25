@@ -44,7 +44,7 @@ std::span<endo::program::EmbeddedModule const> endo::program::embeddedModules() 
             OUTPUT "${embedded}"
             COMMAND endo-precompile-library "${embedded}"
             DEPENDS endo-precompile-library
-            COMMENT "Proving Prelude.endo and Seq.endo, and compiling them to machine code"
+            COMMENT "Proving the library written in Endo, and compiling it to machine code"
             VERBATIM
         )
     endif()

@@ -268,6 +268,8 @@ val Connection.path : Connection -> result<str, str> uses net
 /// Sends a client the body of its answer. There can be only one.
 val Connection.answer : own Connection -> str -> result<unit, str> uses net
 
+val private Connection.answerAt : own Connection -> i64 -> i64 -> result<unit, str> uses net
+
 /// Closes a connection. That happens by itself at its end.
 val Connection.close : own Connection -> unit uses net
 
@@ -508,8 +510,19 @@ val private Buffer.putAt : mut Buffer<'a> -> i64 -> 'a -> unit keeps
 # Removes the last element. There must be one.
 val private Buffer.shorten : mut Buffer<'a> -> unit
 
+# For functions that read and write bytes. An address is only good until the buffer changes.
+#
+# Makes room for more bytes behind the last one, and gives the address of the first of them.
+val private Buffer.reserve : mut Buffer<u8> -> i64 -> i64
+# Counts as many of them as elements.
+val private Buffer.extend : mut Buffer<u8> -> i64 -> unit
+val private Buffer.address : Buffer<u8> -> i64
+
 /// Closes a file. Does nothing if it is closed already.
 val File.close : FileHandle -> unit uses fs.write
+
+val private File.readAt : FileHandle -> i64 -> i64 -> result<i64, str> uses fs.read
+val private File.writeAt : FileHandle -> i64 -> i64 -> result<unit, str> uses fs.write
 
 /// Reads the next line, without the line feed at its end; a carriage return in front of that stays. `Ok None`
 /// at the end of the file; a line feed at the end starts no further line. An `Error` if the file cannot be

@@ -147,6 +147,8 @@ division by zero and a negative exponent, the `checked…` functions give `None`
 | `File.delete path` | removes a file or an empty folder. `Ok` as well if there was nothing |
 | `File.open path mode` | an open file, as a `result`. The modes stand below |
 | `File.readLine file` | `Ok (Some line)`, `Ok None` at the end, or an `Error` |
+| `File.read file (mut buffer) most` | adds up to `most` bytes to a [`Buffer<u8>`](ownership.md#buffers), and tells how many there were |
+| `File.write file buffer` | writes all bytes of a `Buffer<u8>` to a file that was opened with `"w"` or `"a"` |
 | `File.close file` | closes it; see [Files that must be closed](memory-model.md#files-that-must-be-closed) |
 | `ls path` | the entries of a folder, as a `result` with a list of `FileInfo`. The last part of the path can be a pattern, see below |
 

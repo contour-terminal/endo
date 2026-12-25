@@ -66,7 +66,10 @@ TEST_CASE("Library: the files that are written in Endo have no errors")
         CHECK_THAT(messages(library.error()), Equals(""));
     REQUIRE(library.has_value());
     CHECK(std::ranges::equal(
-        library->files, std::array { "Prelude.endo", "Seq.endo" }, {}, &CheckedLibraryFile::name));
+        library->files,
+        std::array { "Prelude.endo", "Seq.endo", "Buffer.endo", "Connection.endo", "File.endo" },
+        {},
+        &CheckedLibraryFile::name));
 
     // Each function has the type that its head states.
     auto count = std::ptrdiff_t { 0 };

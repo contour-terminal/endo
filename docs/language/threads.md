@@ -91,6 +91,7 @@ answer was given, or if Ctrl-C comes before the call has begun.
 | `Server.next server` | waits for the next client |
 | `Connection.path client` | the path of the request, or an `Error` if none comes within 10 seconds |
 | `Connection.answer client body` | sends the answer, and closes the connection |
+| `Connection.answerBytes client buffer` | the same with the bytes of a `Buffer<u8>` |
 
 HTTPS does not work yet, and nor does anything of a request but its path.
 

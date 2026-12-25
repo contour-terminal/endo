@@ -25,4 +25,10 @@ std::expected<api::SharedMemory, api::SharedMemoryError> ProgramMemory::get(api:
     return *_memory;
 }
 
+std::optional<api::SharedMemory> ProgramMemory::existing() const
+{
+    auto const lock = std::scoped_lock { _mutex };
+    return _memory;
+}
+
 } // namespace endo::runtime

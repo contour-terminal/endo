@@ -524,6 +524,7 @@ std::expected<std::unique_ptr<Session::State>, std::string> Session::State::crea
         .findCommand = state->hostSide->findCommand,
         .threads = state->hostSide->threads,
         .locks = state->hostSide->locks,
+        .memory = state->memory,
         .heldLocks = state->hostSide->heldLocks,
         .madeFunction = state->hostSide->madeFunction,
         .findThreadPlace = state->hostSide->findThreadPlace,

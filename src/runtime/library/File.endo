@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The built-in functions for open files that are written in Endo. Their names start with `File.`
+
+/// Reads the next bytes of a file, and adds them to the end of a buffer: file, buffer, how many at most.
+/// @return How many there were. If they are fewer, that is the end of the file.
+let read (file: FileHandle) (buffer: mut Buffer<u8>) (most: i64): result<i64, str> uses fs.read =
+    let start = Buffer.reserve (mut buffer) most
+    match File.readAt file start most with
+    | Ok count ->
+        Buffer.extend (mut buffer) count
+        Ok count
+    | Error reason -> Error reason
+
+/// Writes all bytes of a buffer to a file that was opened to be written.
+let write (file: FileHandle) (buffer: Buffer<u8>): result<unit, str> uses fs.write =
+    File.writeAt file (Buffer.address buffer) (Buffer.length buffer)

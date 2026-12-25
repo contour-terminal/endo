@@ -4,13 +4,16 @@ Atomic.get: shared
 Atomic.make: shared
 Atomic.replace: shared
 Atomic.set: shared
+Buffer.address: none
 Buffer.append: none
+Buffer.extend: none
 Buffer.free: none
 Buffer.itemAt: none
 Buffer.length: none
 Buffer.make: none
 Buffer.ofList: none
 Buffer.putAt: none
+Buffer.reserve: none
 Buffer.shorten: none
 Buffer.toList: none
 Command.data: none
@@ -24,6 +27,7 @@ Completion.entry: none
 Completion.register: state
 Completion.text: none
 Connection.answer: net
+Connection.answerAt: net
 Connection.close: net
 Connection.path: net
 DateTime.fromEpoch: none
@@ -35,9 +39,11 @@ File.delete: fs.write
 File.exists: fs.read
 File.open: fs.read, fs.write
 File.readAll: fs.read
+File.readAt: fs.read
 File.readLine: fs.read
 File.size: fs.read
 File.writeAll: fs.write
+File.writeAt: fs.write
 FileMode.fromBits: none
 Json.query: none
 Lock.at: shared

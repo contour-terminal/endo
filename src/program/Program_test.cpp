@@ -560,25 +560,32 @@ TEST_CASE("Program.a_server_answers_on_several_threads_and_closes_each_connectio
     // A port that was free a moment ago.
     auto const port = http::LocalTcpListener {}.start().value();
     // `ends` counts what ends without an answer, as every third one does.
-    auto program = compiled(
-        std::format("let taken = Lock.make 0\n"
-                    "let next (server: Server): option<Connection> =\n"
-                    "    let n = Lock.change taken (fun (n: mut i64) ->\n"
-                    "        n <- n + 1\n"
-                    "        n)\n"
-                    "    if n > {} then None else Server.next server\n"
-                    "let answer (client: own Connection): unit =\n"
-                    "    match Connection.path client with\n"
-                    "    | Ok path -> if path != \"/none\" then ignore (Connection.answer client path)\n"
-                    "    | Error reason -> println reason\n"
-                    "let serve (): result<unit, str> =\n"
-                    "    let server = (Server.listen {})?\n"
-                    "    println \"open\"\n"
-                    "    Thread.serve 8 (fun () -> next server) answer\n"
-                    "    Ok ()\n"
-                    "println (serve ())\n",
-                    Clients * Requests,
-                    port));
+    auto program =
+        compiled(std::format("let taken = Lock.make 0\n"
+                             "let fill (): Buffer<u8> =\n"
+                             "    let mut letters = Buffer.make 0 (u8 0)\n"
+                             "    for i in 0 .. 69999 do Buffer.append (mut letters) (u8 (97 + i % 26))\n"
+                             "    letters\n"
+                             "let letters = fill ()\n"
+                             "let next (server: Server): option<Connection> =\n"
+                             "    let n = Lock.change taken (fun (n: mut i64) ->\n"
+                             "        n <- n + 1\n"
+                             "        n)\n"
+                             "    if n > {} then None else Server.next server\n"
+                             "let answer (client: own Connection): unit =\n"
+                             "    match Connection.path client with\n"
+                             "    | Ok \"/none\" -> ()\n"
+                             "    | Ok \"/letters\" -> ignore (Connection.answerBytes client letters)\n"
+                             "    | Ok path -> ignore (Connection.answer client path)\n"
+                             "    | Error reason -> println reason\n"
+                             "let serve (): result<unit, str> =\n"
+                             "    let server = (Server.listen {})?\n"
+                             "    println \"open\"\n"
+                             "    Thread.serve 8 (fun () -> next server) answer\n"
+                             "    Ok ()\n"
+                             "println (serve ())\n",
+                             Clients * Requests,
+                             port));
     if (!program)
         for (auto const& diagnostic: program.error().diagnostics)
             UNSCOPED_INFO(program::toLine(diagnostic));
@@ -588,6 +595,11 @@ TEST_CASE("Program.a_server_answers_on_several_threads_and_closes_each_connectio
     auto session = system.createSession(host);
     REQUIRE(session.has_value());
     auto wrong = std::atomic<int> { 0 };
+    // More than go into the memory of the program at once.
+    auto const letters =
+        std::views::iota(0, 70'000)
+        | std::views::transform([](int index) { return static_cast<char>('a' + (index % 26)); })
+        | std::ranges::to<std::string>();
     auto clients = std::vector<std::future<void>> {};
     for (auto const client: std::views::iota(0, Clients))
         clients.push_back(std::async(std::launch::async, [&, client] {
@@ -598,8 +610,14 @@ TEST_CASE("Program.a_server_answers_on_several_threads_and_closes_each_connectio
             };
             for (auto const request: std::views::iota(0, Requests))
             {
-                auto const path =
-                    request % 3 == 2 ? std::string { "/none" } : std::format("/{}/{}", client, request);
+                auto const paths = std::array { std::format("/{}/{}", client, request),
+                                                std::string { "/letters" },
+                                                std::string { "/none" } };
+                auto const answers = std::array { std::optional { paths[0] },
+                                                  std::optional { letters },
+                                                  std::optional<std::string> {} };
+                auto const kind = static_cast<std::size_t>(request % 3);
+                auto const& path = paths.at(kind);
                 auto body = get(path);
                 // The first ones can come before the port is open. No request is counted for them.
                 for (auto tries = 0; request == 0 && !body && tries < 500; ++tries)
@@ -607,7 +625,7 @@ TEST_CASE("Program.a_server_answers_on_several_threads_and_closes_each_connectio
                     std::this_thread::sleep_for(std::chrono::milliseconds { 20 });
                     body = get(path);
                 }
-                if (body != (path == "/none" ? std::nullopt : std::optional { path }))
+                if (body != answers.at(kind))
                     ++wrong;
             }
         }));
