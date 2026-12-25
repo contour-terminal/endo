@@ -35,6 +35,21 @@ enum class ProofDemand : std::uint8_t
     WholeProgram, ///< All of its files.
 };
 
+/// What becomes of the checks in a running program that are proven not to fail.
+enum class ProvenChecks : std::uint8_t
+{
+    Kept,    ///< The program computes them all the same: a mistake of the prover ends it, and does nothing
+             ///< worse.
+    Omitted, ///< The program leaves them out, and is faster.
+};
+
+/// What the user asks for about the proofs of a program.
+struct ProofChoice
+{
+    ProofDemand demand = ProofDemand::WhereAsked; ///< What has to be proven before it runs.
+    ProvenChecks checks = ProvenChecks::Kept;     ///< What becomes of the checks that are.
+};
+
 /// Whether something may rest on what nobody has proven.
 enum class Assumptions : std::uint8_t
 {
@@ -45,8 +60,9 @@ enum class Assumptions : std::uint8_t
 /// What came out for a file.
 struct ProofCounts
 {
-    std::size_t proven = 0;  ///< How many places cannot fail.
-    std::size_t assumed = 0; ///< How many are an `assume` without a proof.
+    std::size_t proven = 0;      ///< How many places cannot fail.
+    std::size_t assumed = 0;     ///< How many are an `assume` without a proof.
+    typedtree::ProofTable table; ///< What the code generator may count on, see verifier::tableOf().
 };
 
 /// Proves what a file needs, and adds an error to its diagnostics for each place without a proof.

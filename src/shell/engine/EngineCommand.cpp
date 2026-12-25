@@ -99,10 +99,10 @@ namespace
 
     /// Reads and compiles a file with a typed tree.
     [[nodiscard]] std::expected<program::Program, Messages> compileTree(std::string_view path,
-                                                                        ProofDemand demand)
+                                                                        ProofChoice proofs)
     {
         // Nothing says of a tree which loops and conditions no proof is about.
-        if (demand == ProofDemand::WholeProgram)
+        if (proofs.demand == ProofDemand::WholeProgram)
             return std::unexpected { Messages { "endo: '--proven' needs a file with source" } };
         auto const text = readScriptSource(path);
         if (!text)
@@ -147,7 +147,7 @@ namespace
         std::filesystem::path const& path,
         std::string source,
         std::vector<std::filesystem::path> const& moduleFolders,
-        ProofDemand demand)
+        ProofChoice proofs)
     {
         auto modules =
             frontend::FileModuleSource { core::platform::NativeFileSystem::instance(), moduleFolders };
@@ -157,7 +157,7 @@ namespace
                                 program::EmbeddedLibrary::instance(),
                                 frontend::DefaultEffectChecks,
                                 codegen::InterruptChecks::InLongRuns,
-                                { .demand = demand, .solver = [&] { return solverFor(path); } })
+                                { .choice = proofs, .solver = [&] { return solverFor(path); } })
             .transform_error([&](program::Rejection const& rejection) {
                 auto lines = linesOf(rejection.diagnostics);
                 if (rejection.isWaivable)
@@ -172,14 +172,14 @@ namespace
 
     /// Reads and compiles a file with source.
     [[nodiscard]] std::expected<program::Program, Messages> compileSource(
-        std::string_view name, std::vector<std::filesystem::path> const& moduleFolders, ProofDemand demand)
+        std::string_view name, std::vector<std::filesystem::path> const& moduleFolders, ProofChoice proofs)
     {
         auto const path = std::filesystem::path { name };
         auto source = core::platform::NativeFileSystem::instance().readFile(path);
         if (!source)
             return std::unexpected { Messages { std::format(
                 "endo: {}: {}", frontend::printable(name), frontend::printable(source.error())) } };
-        return compileText(path, *std::move(source), moduleFolders, demand);
+        return compileText(path, *std::move(source), moduleFolders, proofs);
     }
 
     /// Runs a program that has the terminal of endo.
@@ -261,22 +261,22 @@ int runFile(TTY& tty,
             std::string_view path,
             std::vector<std::string> const& arguments,
             std::vector<std::filesystem::path> const& moduleFolders,
-            ProofDemand demand)
+            ProofChoice proofs)
 {
     return run(tty,
                path,
-               path.ends_with(TreeExtension) ? compileTree(path, demand)
-                                             : compileSource(path, moduleFolders, demand),
+               path.ends_with(TreeExtension) ? compileTree(path, proofs)
+                                             : compileSource(path, moduleFolders, proofs),
                arguments);
 }
 
 int runInput(std::vector<std::string> const& arguments,
              std::vector<std::filesystem::path> const& moduleFolders,
-             ProofDemand demand)
+             ProofChoice proofs)
 {
     constexpr auto Name = std::string_view { "<stdin>" };
     auto source = std::string { std::istreambuf_iterator<char> { std::cin }, {} };
-    auto program = compileText(std::filesystem::path { Name }, std::move(source), moduleFolders, demand);
+    auto program = compileText(std::filesystem::path { Name }, std::move(source), moduleFolders, proofs);
     if (!program)
         program.error().emplace_back(
             "endo: standard input is read as a script; for a command as at the prompt, "
@@ -326,9 +326,9 @@ int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders)
 int runFile(std::string_view path,
             std::vector<std::string> const& arguments,
             std::vector<std::filesystem::path> const& moduleFolders,
-            ProofDemand demand)
+            ProofChoice proofs)
 {
-    return runFile(NativeTTY::instance(), path, arguments, moduleFolders, demand);
+    return runFile(NativeTTY::instance(), path, arguments, moduleFolders, proofs);
 }
 
 int runLines(std::vector<std::filesystem::path> const& moduleFolders)

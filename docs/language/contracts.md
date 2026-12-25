@@ -171,6 +171,9 @@ A line of the file can say something else. It stands before the first statement,
 - `requires proof` counts for the file and for all modules that it imports. `endo check` proves such a file without an
   option.
 - `endo --proven FILE` asks for a proof also of files that say `without proof`.
+- The running program computes the proven checks all the same. So if the prover ever made a mistake, the program would stop
+  instead of going on with something wrong. `endo --omit-proven-checks FILE` leaves them out, for a program that has to be
+  as fast as possible. What is not proven keeps its checks, and so does each `requires` of a module.
 - An `assume` and a condition that is [only read so far](#what-does-not-work-yet) need `without proof`, since nothing
   proves them. So does a loop or recursion that is not shown to end, unless the file says `uses diverge`.
 - The prompt, `endo -c` and session files such as `init.endo` run without a proof.
