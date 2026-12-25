@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Zero divided by zero stops the program
+# expect: before
+# expect-exit: 1
+# mode: check
+
+uses console
+
+let zero = 0.0
+println "before"
+println (zero / zero)
+println "behind"

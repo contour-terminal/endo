@@ -79,31 +79,6 @@ namespace
         return row != rows.end() ? std::string { row->text } : api::specMessage(trap);
     }
 
-    /// What users read about a check of the runtime module.
-    struct CheckText
-    {
-        RuntimeCheck check;    ///< The check.
-        std::string_view text; ///< What users read.
-    };
-
-    constexpr auto CheckTexts = std::array {
-        CheckText { .check = RuntimeCheck::LazyNeedsItself, .text = "a lazy value needs its own value" },
-        CheckText { .check = RuntimeCheck::ValueReleased,
-                    .text = "a value is used that the shell has released" },
-    };
-
-    /// @return What users read about a `failure` with these numbers; nothing if it is none of the runtime
-    ///         module.
-    std::optional<std::string_view> describeRuntimeCheck(int32_t module, int32_t check)
-    {
-        if (module != RuntimeModuleNumber)
-            return std::nullopt;
-        auto const rows = std::span { CheckTexts };
-        auto const row = std::ranges::find(
-            rows, check, [](CheckText const& it) { return int32_t { std::to_underlying(it.check) }; });
-        return row != rows.end() ? std::optional { row->text } : std::nullopt;
-    }
-
     /// Closes the files that programs left open.
     struct CloseFiles
     {

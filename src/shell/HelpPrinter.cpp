@@ -300,7 +300,8 @@ void printHelp()
     h.option("--dap", "Let an editor debug a script (Debug Adapter Protocol)");
     h.option("--log-file=FILE", "Log protocol messages to FILE");
     h.option("--no-profile", "Skip loading ~/.config/endo/init.endo on startup");
-    h.option("--proven", "Run a script only if it is proven that no check in it can fail");
+    h.option("--unproven", "Run a script also if it is not proven that no check in it can fail");
+    h.option("--proven", "Ask for a proof also of files that say 'without proof'");
     h.option("--module-path=DIR", "Add DIR to module search path");
     h.option("--log=PATTERNS", "Enable logging for matching categories (comma-separated)");
     h.option("--log-list", "List all available log categories and exit");

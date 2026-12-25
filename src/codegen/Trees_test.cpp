@@ -2196,22 +2196,22 @@ TEST_CASE("Trees.arithmetic_of_floats")
     {
         rows.append_range(std::vector<ArithRow> {
             { type, Sub, "0.0", "0.0", "0.0" },
-            { type, Sub, "inf", "inf", "nan" },
+            { type, Sub, "inf", "inf", NotANumber },
             { type, Mul, "-1.0", "0.0", "-0.0" },
             { type, Div, "1.0", "0.0", "inf" },
             { type, Div, "-1.0", "0.0", "-inf" },
-            { type, Div, "0.0", "0.0", "nan" },
+            { type, Div, "0.0", "0.0", NotANumber },
             { type, Div, "1.0", "2.0", "0.5" },
             { type, Mod, "5.5", "2.0", "1.5" },
             { type, Mod, "-5.5", "2.0", "-1.5" },
             { type, Mod, "5.5", "-2.0", "1.5" },
             { type, Mod, "-4.0", "2.0", "-0.0" },
-            { type, Mod, "1.0", "0.0", "nan" },
+            { type, Mod, "1.0", "0.0", NotANumber },
             { type, Mod, "1.0", "inf", "1.0" },
-            { type, Mod, "inf", "1.0", "nan" },
+            { type, Mod, "inf", "1.0", NotANumber },
             { type, Pow, "2.0", "-1.0", "0.5" },
             { type, Pow, "nan", "0.0", "1.0" },
-            { type, Pow, "-1.0", "0.5", "nan" },
+            { type, Pow, "-1.0", "0.5", NotANumber },
             { type, Pow, "0.0", "-1.0", "inf" },
         });
     }

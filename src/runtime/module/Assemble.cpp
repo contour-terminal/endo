@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// endo-assemble-wat: the build tool that turns the runtime module's text into a C++ source with its bytes.
+// endo-assemble-wat: the build tool that turns the text of a module into its bytes, as they are or in a C++
+// source.
 //
+//     endo-assemble-wat <input.wat> <output.wasm>
 //     endo-assemble-wat <input.wat> <output.cpp>
 //
-// The output defines endo::runtime::runtimeModule() (RuntimeModule.hpp). The tool runs on the machine that
+// A C++ source defines endo::runtime::runtimeModule() (RuntimeModule.hpp). The tool runs on the machine that
 // builds endo; see CMakeLists.txt for cross-compiling.
 
 #include <cstddef>
@@ -105,6 +107,14 @@ std::string sourceWith(std::span<std::byte const> bytes)
     return source;
 }
 
+/// @param bytes The module.
+/// @return The same bytes as text, to write them.
+std::string textOf(std::span<std::byte const> bytes)
+{
+    return bytes | std::views::transform([](std::byte byte) { return std::to_integer<char>(byte); })
+           | std::ranges::to<std::string>();
+}
+
 /// Writes @p content to the file @p path.
 /// @param path The file.
 /// @param content What it is to hold.
@@ -125,12 +135,15 @@ std::expected<void, std::string> writeFile(std::filesystem::path const& path, st
 std::expected<void, std::string> run(std::span<char const* const> arguments)
 {
     if (arguments.size() != 2)
-        return std::unexpected { std::string { "usage: endo-assemble-wat <input.wat> <output.cpp>" } };
+        return std::unexpected { std::string {
+            "usage: endo-assemble-wat <input.wat> <output.wasm|output.cpp>" } };
     auto const input = std::filesystem::path { arguments[0] };
     auto const output = std::filesystem::path { arguments[1] };
     return readFile(input)
         .and_then([&](std::string const& source) { return assemble(input, source); })
-        .and_then([&](std::vector<std::byte> const& bytes) { return writeFile(output, sourceWith(bytes)); });
+        .and_then([&](std::vector<std::byte> const& bytes) {
+            return writeFile(output, output.extension() == ".wasm" ? textOf(bytes) : sourceWith(bytes));
+        });
 }
 
 } // namespace

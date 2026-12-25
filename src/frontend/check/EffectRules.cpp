@@ -987,6 +987,28 @@ namespace
             return word;
         }
 
+        /// @param mismatch One whose kind is Kept.
+        [[nodiscard]] static std::string messageForKept(EffectMismatch const& mismatch)
+        {
+            using Reason = EffectMismatch::Reason;
+            auto const& taker = mismatch.taker;
+            switch (mismatch.reason)
+            {
+                case Reason::Parameter:
+                    return std::format("'{}' keeps '{}', whose effects are not known", taker, mismatch.what);
+                case Reason::TooLarge:
+                    return std::format(
+                        "'{}' keeps this, but its type is too large to look through, so it may "
+                        "hold a ref",
+                        taker);
+                case Reason::Ref: return std::format("'{}' keeps this, so it cannot hold a ref", taker);
+                case Reason::Effects:
+                case Reason::Kept:
+                case Reason::Holder: break;
+            }
+            return std::format("'{}' keeps this, so it cannot be a function that uses state", taker);
+        }
+
         [[nodiscard]] std::string messageFor(EffectMismatch const& mismatch) const
         {
             using Kind = EffectMismatch::Kind;
@@ -1001,11 +1023,20 @@ namespace
                                  mismatch.taker)
                            : std::format("'{}' makes a text of this, so it cannot hold a ref",
                                          mismatch.taker);
+            if (mismatch.kind == Kind::Kept)
+                return messageForKept(mismatch);
             auto const tooMuch = tooMuchIn(mismatch);
             if (auto const word = wordFor(mismatch.kind); !word.empty())
             {
                 if (mismatch.reason == Reason::Ref)
                     return std::format("{} has to be pure, but this uses the ref '{}'", word, mismatch.what);
+                if (mismatch.reason == Reason::Holder)
+                    return std::format(
+                        "{} has to be pure, but this keeps '{}', which holds a ref", word, mismatch.what);
+                if (mismatch.reason == Reason::Kept)
+                    return std::format("{} has to be pure, but this keeps '{}', whose effects are not known",
+                                       word,
+                                       mismatch.what);
                 if (mismatch.reason == Reason::Parameter)
                     return std::format("{} has to be pure, but this calls '{}', whose effects are not known",
                                        word,
@@ -1016,7 +1047,7 @@ namespace
             }
             if (mismatch.kind == Kind::Written && mismatch.reason != Reason::Effects
                 && !mismatch.taker.empty())
-                return std::format("'{0}' gives out a function that calls '{1}', so the type of '{1}' has to "
+                return std::format("'{0}' gives out a function that uses '{1}', so the type of '{1}' has to "
                                    "state its effects",
                                    mismatch.taker,
                                    mismatch.what);
@@ -1040,12 +1071,17 @@ namespace
             using Reason = EffectMismatch::Reason;
             if (mismatch.kind == Kind::TooLarge)
                 return "write a type with a name of its own for its parts";
-            if (mismatch.kind == Kind::Text)
+            if (mismatch.kind == Kind::Text
+                || (mismatch.kind == Kind::Kept && mismatch.reason == Reason::Ref))
                 return mismatch.what.empty() ? std::string {}
                                              : std::format("give it the content: {}.value", mismatch.what);
+            if (mismatch.kind == Kind::Kept && mismatch.reason != Reason::Parameter)
+                return {};
             if (mismatch.reason == Reason::Ref)
                 return std::format("read its value before the {}", wordInHint(mismatch.kind));
-            if (mismatch.reason == Reason::Parameter)
+            if (mismatch.reason == Reason::Holder)
+                return std::format("take what is needed out of it before the {}", wordInHint(mismatch.kind));
+            if (mismatch.reason == Reason::Parameter || mismatch.reason == Reason::Kept)
                 return hintForParameter(mismatch);
             if (mismatch.kind == Kind::Lazy)
                 return "make it a function: fun () -> …";
@@ -1083,7 +1119,10 @@ namespace
         {
             auto const* const parameter = _places.parameterAt(mismatch.what, mismatch.range);
             // A `seq` may never end, but nobody has to say that of the parameter.
-            auto const allowed = mismatch.kind == EffectMismatch::Kind::Seq ? EffectSet {} : mismatch.allowed;
+            // What is kept may do much, but the simplest is to do nothing.
+            auto const isShorter =
+                mismatch.kind == EffectMismatch::Kind::Seq || mismatch.kind == EffectMismatch::Kind::Kept;
+            auto const allowed = isShorter ? EffectSet {} : mismatch.allowed;
             auto const text = parameter == nullptr ? std::nullopt : parameterWith(*parameter, allowed);
             if (!text)
                 return {};

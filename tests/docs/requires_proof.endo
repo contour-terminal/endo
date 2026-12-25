@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: A file that runs only because it is proven
+# description: A file that starts because all of it is proven
 # expect: Some 3
 # expect: None
 # expect:
 # mode: check
 
 uses console
-requires proof
 
 let share (total: i64 where self >= 0) (people: i64): option<i64> =
     if people > 0 then Some (total / people)

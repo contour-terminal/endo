@@ -4,7 +4,7 @@
 # needs-endo:
 
 # aux-file: Math.endo
-let square (x: i64): i64 = x * x
+let square (x: i32): i64 = i64 x * i64 x
 # aux-file: compute.endo
 uses console
 

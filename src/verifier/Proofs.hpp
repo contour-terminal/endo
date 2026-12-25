@@ -2,6 +2,7 @@
 #pragma once
 
 #include <expected>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -30,6 +31,23 @@ struct Proof
 [[nodiscard]] std::expected<std::vector<Proof>, SolverError> prove(typedtree::Tree const& tree,
                                                                    Modules const& modules,
                                                                    Solver& solver);
+
+/// What findEndings() has found out.
+struct Endings
+{
+    std::vector<Repetition> shown;    ///< These end.
+    std::vector<Repetition> notShown; ///< Of these, nobody knows.
+};
+
+/// @param tree A valid tree.
+/// @param modules The modules that it imports, see questionsAbout().
+/// @param isWanted Tells for which of what repeats without a `decreases` an answer is needed.
+/// @return Which of these end, since a guess is proven, and which may not.
+[[nodiscard]] std::expected<Endings, SolverError> findEndings(
+    typedtree::Tree const& tree,
+    Modules const& modules,
+    Solver& solver,
+    std::function<bool(Repetition const&)> const& isWanted);
 
 /// @return Whether a proof is about something that is wrong, or could be.
 [[nodiscard]] bool isMistake(Proof const& proof);

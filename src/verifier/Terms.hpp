@@ -22,6 +22,8 @@ enum class Sort : std::uint8_t
     Integer, ///< A whole number without limits.
     Truth,   ///< `true` or `false`.
     Value,   ///< Anything else. Only what functions such as `length` say about it is known.
+    Float32, ///< An `f32`, with infinities and not-a-number as in IEEE 754.
+    Float64, ///< An `f64`, in the same way.
 };
 
 /// How a term is made of others.
@@ -43,6 +45,7 @@ enum class Operation : std::uint8_t
     Or,     ///< Of two truth values.
     Choose, ///< The second one if the first one is true, or else the third.
     Apply,  ///< A function of which nothing is known but that equal arguments give equal results.
+    Theory, ///< A function or value that a solver knows, as SMT-LIB writes it.
 };
 
 /// Identifies a term within its Terms. The parts of a term have smaller numbers than it has.
@@ -55,7 +58,8 @@ struct Term
 {
     Operation operation {};
     Sort sort {};
-    std::string text; ///< The digits of a Number, the name of a Symbol, or the function of an Apply.
+    std::string
+        text; ///< The digits of a Number, the name of a Symbol, or the function of an Apply or Theory.
     std::vector<TermId> parts;
     auto operator<=>(Term const&) const = default;
 };
@@ -90,6 +94,13 @@ class Terms
     [[nodiscard]] TermId choose(TermId condition, TermId then, TermId otherwise);
     /// @param function Its name. One name always has the same sorts.
     [[nodiscard]] TermId apply(std::string function, Sort sort, std::vector<TermId> arguments);
+
+    /// @param sort Float32 or Float64.
+    /// @param value A value that the sort holds exactly.
+    [[nodiscard]] TermId floating(Sort sort, double value);
+
+    /// @param function A function of floats in SMT-LIB, such as `fp.lt` or `fp.add RNE`.
+    [[nodiscard]] TermId theory(std::string function, Sort sort, std::vector<TermId> arguments);
 
     /// @param term A term.
     /// @param parts As many as it has.

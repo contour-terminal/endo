@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <array>
 #include <compare>
 #include <concepts>
 #include <cstddef>
@@ -284,5 +285,27 @@ template <FixedInteger T>
 /// @param question Asked whether to go on.
 /// @return The value, or `Malformed` or `Stopped`.
 [[nodiscard]] std::expected<Bigint, Error> fromText(std::string_view text, StopQuestion const& question);
+
+/// An operation on two numbers that programs call as a host function.
+struct Operation
+{
+    std::string_view name; ///< The name of the host function.
+    /// Computes it.
+    std::expected<Bigint, Error> (*compute)(BigintView left, BigintView right, StopQuestion const& question);
+};
+
+/// All of them. Every engine makes its host functions from this table.
+inline constexpr auto Operations = std::to_array<Operation>({
+    { .name = "bigint_add",
+      .compute = [](BigintView left, BigintView right, StopQuestion const& /*question*/)
+          -> std::expected<Bigint, Error> { return add(left, right); } },
+    { .name = "bigint_subtract",
+      .compute = [](BigintView left, BigintView right, StopQuestion const& /*question*/)
+          -> std::expected<Bigint, Error> { return subtract(left, right); } },
+    { .name = "bigint_multiply", .compute = multiply },
+    { .name = "bigint_divide", .compute = divide },
+    { .name = "bigint_remainder", .compute = remainder },
+    { .name = "bigint_power", .compute = power },
+});
 
 } // namespace endo::runtime::bigint

@@ -25,16 +25,16 @@ and `try`. `ignore (f x)` drops one on purpose. A few ways to lose one are
 ```endo
 uses console
 
-let sumAll (texts: list<str>): result<i64, str> =
-    let mut total = 0
+let readAll (texts: list<str>): result<list<i64>, str> =
+    let mut numbers = []
     for text in texts do
-        total <- total + (parseI64 text)?
-    Ok total
+        numbers <- numbers @ [(parseI64 text)?]
+    Ok numbers
 
-println (sumAll ["1"; "2"])
-# => Ok 3
+println (readAll ["1"; "2"])
+# => Ok [1; 2]
 
-println (sumAll ["1"; "two"; "3"])
+println (readAll ["1"; "two"; "3"])
 # => Error "not a whole number"
 ```
 
@@ -67,8 +67,8 @@ println (person?.name, person?.nickname)
 println (person?.nickname ?| "no nickname")
 # => no nickname
 
-println (Some 20 |> Option.map (_ + 1) |> Option.defaultValue 0)
-# => 21
+println (Some 20 |> Option.map toText |> Option.defaultValue "none")
+# => 20
 
 println (parseI64 "x" ?| 0, person.isSome)
 # => (0, true)

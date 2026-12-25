@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A known hole: nobody notices that a function closes a file that it is only lent
+# mode: check
+
+uses console, fs.read, fs.write
+
+let shut (file: FileHandle): unit
+    uses fs.write
+  = ignore (File.close file)
+
+let firstLine (path: str): result<unit, str>
+    uses console, fs.read, fs.write
+  =
+    let use file = (File.open path "r")?
+    shut file
+    println (File.readLine file)
+    Ok ()
+
+ignore (firstLine "notes.txt")

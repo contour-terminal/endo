@@ -21,6 +21,7 @@ namespace
     constexpr auto ExponentMark = std::array { NegativeExponent };
     constexpr auto OverflowMark = std::array { Overflow };
     constexpr auto ShiftMark = std::array { ShiftAmount };
+    constexpr auto SumMarks = std::array { Overflow, NotANumber };
 
     constexpr auto PreludeModule = std::string_view { "library/Prelude" };
     constexpr auto SeqModule = std::string_view { "library/Seq" };
@@ -210,7 +211,7 @@ namespace
         { .name = "sortBy", .home = Library, .import = "sortBy", .marks = {}, .module = PreludeModule },
         { .name = "split", .home = Host, .import = {}, .marks = {} },
         { .name = "startsWith", .home = Host, .import = {}, .marks = {} },
-        { .name = "sum", .home = InPlace, .import = {}, .marks = OverflowMark },
+        { .name = "sum", .home = InPlace, .import = {}, .marks = SumMarks },
         { .name = "tail", .home = Library, .import = "tail", .marks = {}, .module = PreludeModule },
         { .name = "take", .home = Library, .import = "take", .marks = {}, .module = PreludeModule },
         { .name = "time", .home = Host, .import = {}, .marks = {} },

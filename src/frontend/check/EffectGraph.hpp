@@ -53,7 +53,11 @@ enum class EffectEdgeKind : uint8_t
     /// What `from` really has although it does not declare it: such effects go on where a fixed set stops all
     /// others.
     Undeclared,
+    Hold, ///< Something is kept, but not run: only HeldEffects and what is not known go on.
 };
+
+/// What a function has because of something that it only keeps. Whoever has the function can reach the refs.
+inline constexpr auto HeldEffects = typedtree::EffectSet { typedtree::Effect::State };
 
 /// `from` is contained in `to`.
 struct EffectEdge
@@ -108,6 +112,11 @@ class EffectGraph
 
     /// @return What a set contains, as of the last solve().
     [[nodiscard]] EffectValue const& value(EffectNode node) const { return at(node).value; }
+
+    /// @return What an edge can bring of the set where it starts, as of the last solve().
+    [[nodiscard]] typedtree::EffectSet declaredOver(EffectEdge const& edge) const;
+    /// @return The same with the effects of both kinds.
+    [[nodiscard]] typedtree::EffectSet allOver(EffectEdge const& edge) const;
 
     /// @return The edge that brought an effect into a set first, on one of the shortest ways; nothing if
     /// add()

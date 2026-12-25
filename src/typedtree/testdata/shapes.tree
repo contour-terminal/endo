@@ -73,7 +73,7 @@
           (compare gt 3 @15:21-15:28
             (local 1 1 @15:21-15:22)
             (float 0.0 1 @15:25-15:28)))
-        (arith mul 1 @15:32-15:44
+        (arith mul 1 @15:32-15:44 (marks (0 notANumber))
           (arith mul 1 @15:32-15:40
             (float 3.25 1 @15:32-15:36)
             (local 1 1 @15:39-15:40))
@@ -86,7 +86,7 @@
         (case "Rect" 0 @17:7-17:18
           (bind 2 "w" 1 @17:13-17:14)
           (bind 3 "h" 1 @17:16-17:17))
-        (arith mul 1 @17:22-17:27
+        (arith mul 1 @17:22-17:27 (marks (1 notANumber))
           (local 2 1 @17:22-17:23)
           (local 3 1 @17:26-17:27)))))
   (function 1 "total" (type 6) (arity 1) (generics) (params (0 "tree" 5)) (captures) (notChecked)
@@ -100,8 +100,8 @@
           (bind 1 "left" 5 @22:13-22:17)
           (bind 2 "value" 4 @22:19-22:24)
           (bind 3 "right" 5 @22:26-22:31))
-        (arith add 4 @22:36-22:68 (marks (0 overflow))
-          (arith add 4 @22:36-22:54 (marks (1 overflow))
+        (arith add 4 @22:36-22:68 (marks (2 overflow))
+          (arith add 4 @22:36-22:54 (marks (3 overflow))
             (callDirect (topLevel 1) 4 @22:36-22:46 (typeArgs)
               (local 1 5 @22:42-22:46))
             (local 2 4 @22:49-22:54))
@@ -161,8 +161,8 @@
           (cons 13 @35:8-35:18
             (bind 2 "first" 4 @35:8-35:13)
             (wildcard 13 @35:17-35:18)))
-        (arith sub 4 @35:30-35:44 (marks (2 overflow))
-          (index 4 @35:30-35:36 (marks (3 index))
+        (arith sub 4 @35:30-35:44 (marks (4 overflow))
+          (index 4 @35:30-35:36 (marks (5 index))
             (local 1 13 @35:30-35:33)
             (int 0 4 @35:34-35:35))
           (local 2 4 @35:39-35:44)))))
@@ -184,7 +184,7 @@
     (or 3 @43:28-43:60
       (not 3 @43:28-43:41
         (compare eq 3 @43:30-43:40
-          (arith mod 4 @43:30-43:35 (marks (4 divisionByZero))
+          (arith mod 4 @43:30-43:35 (marks (6 divisionByZero))
             (local 0 4 @43:30-43:31)
             (int 2 4 @43:34-43:35))
           (int 0 4 @43:39-43:40)))
@@ -202,20 +202,20 @@
           (local 1 4 @46:14-46:15)
           (int 0 4 @46:18-46:19))
         (unit 26 @46:5-46:19)
-        (unreachable 26 @46:5-46:19 (marks (5 requires))))
-      (arith div 4 @47:5-47:16 (marks (6 overflow) (7 divisionByZero))
-        (negate 4 @47:5-47:7 (marks (8 overflow))
+        (unreachable 26 @46:5-46:19 (marks (7 requires))))
+      (arith div 4 @47:5-47:16 (marks (8 overflow) (9 divisionByZero))
+        (negate 4 @47:5-47:7 (marks (10 overflow))
           (local 0 4 @47:6-47:7))
-        (arith pow 4 @47:10-47:16 (marks (9 overflow) (10 negativeExponent))
+        (arith pow 4 @47:10-47:16 (marks (11 overflow) (12 negativeExponent))
           (local 1 4 @47:10-47:11)
           (int 2 4 @47:15-47:16)))))
   (function 9 "small" (type 28) (arity 1) (generics) (params (0 "n" 4)) (captures) (notChecked)
-    (convert 27 @49:26-49:38 (marks (11 narrowing))
-      (arith mod 4 @49:30-49:37 (marks (12 divisionByZero))
+    (convert 27 @49:26-49:38 (marks (13 narrowing))
+      (arith mod 4 @49:30-49:37 (marks (14 divisionByZero))
         (local 0 4 @49:30-49:31)
         (int 100 4 @49:34-49:37))))
   (function 10 "bit" private (type 24) (arity 1) (generics) (params (0 "n" 4)) (captures) (notChecked)
-    (callDirect (builtin "shiftLeft") 4 @51:33-51:46 tail (marks (13 shiftAmount)) (typeArgs 4)
+    (callDirect (builtin "shiftLeft") 4 @51:33-51:46 tail (marks (15 shiftAmount)) (typeArgs 4)
       (int 1 4 @51:43-51:44)
       (local 0 4 @51:45-51:46)))
   (value 11 "start" (type 7) (generics))

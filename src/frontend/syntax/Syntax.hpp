@@ -1160,14 +1160,29 @@ struct MoveOnly
     ~MoveOnly() = default;
 };
 
+/// What a file says about its proof.
+enum class ProofWish : uint8_t
+{
+    Required, ///< `requires proof`: it does not run without one.
+    Waived,   ///< `without proof`: it runs without one, and its checks stop it if something is wrong.
+};
+
+/// The line about the proof of a file.
+struct ProofLine
+{
+    SourceRange range; ///< Where it stands.
+    ProofWish wish {}; ///< What it says.
+    bool operator==(ProofLine const&) const = default;
+};
+
 /// A parsed file.
 struct File
 {
-    std::string name;                 ///< The name of the file.
-    std::vector<StmtPtr> statements;  ///< The statements at the top level.
-    std::optional<EffectList> uses;   ///< The effects of the statements; none if not written.
-    std::optional<SourceRange> proof; ///< Its line `requires proof`; none if not written.
-    uint32_t nodeCount;               ///< The number of nodes; every NodeId is below it.
+    std::string name;                ///< The name of the file.
+    std::vector<StmtPtr> statements; ///< The statements at the top level.
+    std::optional<EffectList> uses;  ///< The effects of the statements; none if not written.
+    std::optional<ProofLine> proof;  ///< Its line `requires proof` or `without proof`; none if not written.
+    uint32_t nodeCount;              ///< The number of nodes; every NodeId is below it.
     /// All comments, in the order of their places. In what the parser skips after an error, they are found as
     /// if there were only expressions, so a `#` in a word of a command can be taken for one.
     std::vector<Comment> comments;

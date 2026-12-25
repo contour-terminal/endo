@@ -91,6 +91,44 @@ std::expected<std::vector<Proof>, SolverError> prove(typedtree::Tree const& tree
     return proofs;
 }
 
+std::expected<Endings, SolverError> findEndings(typedtree::Tree const& tree,
+                                                Modules const& modules,
+                                                Solver& solver,
+                                                std::function<bool(Repetition const&)> const& isWanted)
+{
+    auto about = questionsAbout(tree, modules);
+    auto const isProven = [&](std::vector<Question> const& guess) -> std::expected<bool, SolverError> {
+        for (auto const& question: guess)
+        {
+            auto const verdict = verdictOn(question, about.terms, solver);
+            if (!verdict)
+                return std::unexpected(verdict.error());
+            if (verdict->answer != Answer::Proven)
+                return false;
+        }
+        // Without a question, nothing has looked at it.
+        return !guess.empty();
+    };
+    auto endings = Endings {};
+    for (auto& each: about.repetitions)
+    {
+        if (!isWanted(each))
+            continue;
+        auto isShown = false;
+        for (auto const& guess: each.guesses)
+        {
+            if (each.isOpen || isShown)
+                break;
+            auto const answer = isProven(guess);
+            if (!answer)
+                return std::unexpected(answer.error());
+            isShown = *answer;
+        }
+        (isShown ? endings.shown : endings.notShown).push_back(std::move(each));
+    }
+    return endings;
+}
+
 bool isMistake(Proof const& proof)
 {
     return (proof.verdict.answer == Answer::Proven) == (proof.kind == QuestionKind::Contradiction);

@@ -304,9 +304,10 @@ namespace
         [[nodiscard]] std::optional<std::string> add(CatalogueFunction const& function)
         {
             auto const& [name, type, effects, arity, isNative, sources, marks, visibility] = function;
-            auto const& [arrows, shown, hasUnknownName] = effects;
+            auto const& [arrows, shown, kept, hasUnknownName] = effects;
             auto const& [hasNew, isUnsure, owner, parameters, stored] = sources;
-            if (shown || hasUnknownName || std::ranges::any_of(arrows, &LatentEffects::hasUnknownName))
+            if (shown || kept || hasUnknownName
+                || std::ranges::any_of(arrows, &LatentEffects::hasUnknownName))
                 return std::format("the effects of '{}' have something that no head can state", name);
             if (!owner.empty())
                 return std::format("'{}' gives the value of '{}'", name, owner);
@@ -491,7 +492,8 @@ CatalogueFunction functionFrom(EmbeddedCatalogue const& catalogue, EmbeddedFunct
         .type = schemeFrom(catalogue, function.type),
         .effects = { .arrows = entriesOf(catalogue.arrows, function.arrows) | std::views::transform(arrowFrom)
                                | std::ranges::to<std::vector>(),
-                     .shown = {} },
+                     .shown = {},
+                     .kept = {} },
         .arity = function.arity,
         .isNative = function.isNative,
         .sources = { .hasNew = function.hasNew,

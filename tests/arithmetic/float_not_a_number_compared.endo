@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A comparison with not-a-number is never reached
+# expect: before
+# expect-exit: 1
+# mode: check
+
+uses console
+
+let zero = 0.0
+println "before"
+println ((zero / zero) > 1.0)

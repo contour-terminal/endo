@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A lazy cannot keep a value that holds a ref
+# expect-error: a 'lazy' has to be pure, but this keeps 'acct', which holds a ref
+# mode: check
+
+type Account = { owner: str; balance: ref<i64> }
+
+let greeting (acct: Account): lazy<str> = lazy ("Hello " + acct.owner)
+
+ignore greeting

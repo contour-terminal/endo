@@ -125,6 +125,7 @@ namespace
             if (number.isFloat())
             {
                 lowering.call(module.runtimeFunction(number.machine == Machine::F32 ? "sum_f32" : "sum_f64"));
+                emitNumberCheck(lowering, expr, number);
                 return;
             }
             lowering.code().constI32(number.isSigned() ? 1 : 0);

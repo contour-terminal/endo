@@ -167,7 +167,9 @@ namespace
         {
             auto const isOpen = mayBe(facts.furtherEffects);
             facts.waitsForProof = facts.waitsForProof == Answer::Yes ? Answer::Yes : Answer::No;
-            facts.type = EffectScheme { .arrows = {}, .shown = std::vector<uint32_t> {} };
+            facts.type = EffectScheme { .arrows = {},
+                                        .shown = std::vector<uint32_t> {},
+                                        .kept = std::vector<uint32_t> {} };
             return { .text = front + declarationOf(name, *type, *facts.type, {}) + accessors,
                      .effects = {},
                      .remarks =
@@ -175,7 +177,9 @@ namespace
         }
         auto const isWhole = facts.type && facts.type->arrows.size() == arrows;
         if (!isWhole && arrows == 0)
-            facts.type = EffectScheme { .arrows = {}, .shown = std::vector<uint32_t> {} };
+            facts.type = EffectScheme { .arrows = {},
+                                        .shown = std::vector<uint32_t> {},
+                                        .kept = std::vector<uint32_t> {} };
         auto const canBeWritten = isWhole || arrows == 0;
         auto const isOpen = !canBeWritten || mayBe(facts.furtherEffects);
         auto const open = textOfOpen(facts, *type, documentation.parameters.size());

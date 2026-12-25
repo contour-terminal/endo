@@ -1,0 +1,5 @@
+# description: Hello
+# expect: Hello, Endo!
+uses console
+
+println "Hello, Endo!"

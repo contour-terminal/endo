@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# description: max, min and abs; not-a-number counts as the largest, as in sort
+# description: max, min and abs
 # expect: 7
 # expect: apple
 # expect: 5 MB
-# expect: [nan; 1.0; nan; 1.0]
+# expect: [inf; 1.0]
 # expect: 5
 # expect: 2.5
 # expect: 0
@@ -14,12 +14,12 @@
 uses console
 
 let zero = 0.0
-let nan = zero / zero
+let infinite = 1.0 / zero
 
 println (max 3 7)
 println (min "pear" "apple")
 println (max 5MB 5KB)
-println [max nan 1.0; min nan 1.0; max 1.0 nan; min 1.0 nan]
+println [max infinite 1.0; min infinite 1.0]
 println (abs -5)
 println (abs 2.5)
 println (abs (u8 0))

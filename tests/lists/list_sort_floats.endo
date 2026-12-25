@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: sort and sortBy put infinity last, and equal elements keep their order
+# expect: [-inf; -1.0; 1.0; 2.0; inf]
+# expect: [(0.5, "e"); (1.0, "b"); (1.0, "d"); (inf, "a"); (inf, "c")]
+# expect: [inf; 1.0]
+# expect:
+# mode: check
+
+uses console
+
+let zero = 0.0
+let infinite = 1.0 / zero
+
+println (sort [2.0; infinite; -1.0; -infinite; 1.0])
+[(infinite, "a"); (1.0, "b"); (infinite, "c"); (1.0, "d"); (0.5, "e")] |> sortBy (_.fst) |> println
+println (distinct [infinite; 1.0; infinite; 1.0])

@@ -335,7 +335,7 @@
       }
     },
     "effects": {
-      "begin": "(?<![\\w'.])(uses)[ \\t]+(?=(console|fs\\.read|fs\\.write|net|process|env|clock|random|state|diverge|none)(?![\\w.]))",
+      "begin": "(?<![\\w'.])(uses)[ \\t]+(?=(console|fs\\.read|fs\\.write|net|process|env|clock|random|state|diverge|gc|none)(?![\\w.]))",
       "end": "(?!\\G)(?![ \\t]*,)",
       "beginCaptures": {
         "1": {
@@ -344,7 +344,7 @@
       },
       "patterns": [
         {
-          "match": "(,)[ \\t]*(?<![\\w.])(console|fs\\.read|fs\\.write|net|process|env|clock|random|state|diverge|none)(?![\\w.])",
+          "match": "(,)[ \\t]*(?<![\\w.])(console|fs\\.read|fs\\.write|net|process|env|clock|random|state|diverge|gc|none)(?![\\w.])",
           "captures": {
             "1": {
               "name": "punctuation.separator.endo"
@@ -356,7 +356,7 @@
         },
         {
           "name": "support.constant.effect.endo",
-          "match": "(?<![\\w.])(console|fs\\.read|fs\\.write|net|process|env|clock|random|state|diverge|none)(?![\\w.])"
+          "match": "(?<![\\w.])(console|fs\\.read|fs\\.write|net|process|env|clock|random|state|diverge|gc|none)(?![\\w.])"
         }
       ]
     },

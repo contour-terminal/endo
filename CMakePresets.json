@@ -205,6 +205,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
                 "CMAKE_TOOLCHAIN_FILE": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+                "CMAKE_CXX_FLAGS": "-fwasm-exceptions",
                 "ENABLE_ASAN": "OFF",
                 "ENABLE_UBSAN": "OFF",
                 "ENABLE_TSAN": "OFF",

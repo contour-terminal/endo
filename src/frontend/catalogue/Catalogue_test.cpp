@@ -439,7 +439,7 @@ TEST_CASE("Catalogue: functions have the right types", "[frontend][catalogue]")
           .type = "list<'a> -> 'a with 'a: number",
           .arity = 1,
           .origin = Origin::Native,
-          .marks = { MarkKind::Overflow } },
+          .marks = { MarkKind::Overflow, MarkKind::NotANumber } },
         { .name = "abs",
           .type = "'a -> 'a with 'a: number",
           .arity = 1,

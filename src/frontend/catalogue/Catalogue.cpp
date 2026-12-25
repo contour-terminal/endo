@@ -48,6 +48,7 @@ namespace
         MarkKind::DivisionByZero,
         MarkKind::ShiftAmount,
         MarkKind::NegativeExponent,
+        MarkKind::NotANumber,
     });
 
     /// The types beside functions whose values can have code in them, or keep it.

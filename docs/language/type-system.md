@@ -91,9 +91,10 @@ bytes.endo:5:10: check failed: the result does not fit its type
 The same holds for a division of whole numbers by zero, for a negative exponent, for shifting by too many bits, and
 for [`xs[i]`](#lists-and-tuples) outside of the list. Such a stop is not an `Error` that the program could handle.
 
-Arithmetic on floating point numbers never stops the program. The result becomes `inf` (infinite) or `nan` (not a
-number): `1e308 * 10.0` is `inf`, and `a / b` is `nan` if both are `0.0`. If it can be seen at once, as in `0.0 / 0.0`,
-it is an error before the program runs.
+A floating point number that gets too large becomes `inf` (infinite): `1e308 * 10.0` is `inf`, and so is `1.0 / 0.0`.
+A result that is no number at all, as that of `a / b` if both are `0.0`, stops the program: `the result is not a
+number`. If that can be seen at once, as in `0.0 / 0.0`, it is an error before the program runs. So a value never is
+"not a number".
 
 There are three ways to avoid it. `bigint` has no limits. A test in front, such as `if n > 0`, rules the case out.
 Or a function says what is meant, as in the next section.
@@ -167,7 +168,6 @@ println (2KB > 1500B, 90s == 1min + 30s)
   cannot be compared, nor anything that contains one.
 - `<`, `<=`, `>` and `>=` work on numbers, `str`, `Size`, `TimeSpan` and `DateTime`, and on nothing else. Texts are
   ordered by their bytes in UTF-8, so `"Z" < "a"`.
-- `nan` equals nothing, not even itself, also inside of a list or record. `sort` puts it last.
 - Floating point numbers are rounded, so `0.1 + 0.2 == 0.3` is false.
 - A generic function that compares its parameters can only be called with types that can be compared.
 
@@ -375,8 +375,8 @@ println (swap { first = 1; second = "one" })
 
 let twice f x = f (f x)
 
-println (twice (fun s -> s + "!") "hey", twice (_ * 2) 5)
-# => ("hey!!", 20)
+println (twice (fun s -> s + "!") "hey", twice (_ / 2) 20)
+# => ("hey!!", 5)
 ```
 
 - `'a` stands for any type. Every use of `'a` in a signature is the same type.
@@ -396,10 +396,10 @@ type Port = i64 where self >= 1 && self <= 65535
 
 let isPrivileged (port: Port): bool = port < 1024
 
-let average (xs: list<i64> where xs != []): i64 = sum xs / length xs
+let first (xs: list<i64> where xs != []): i64 = xs[0]
 
-println (isPrivileged (Port 80), average [10; 20; 60])
-# => (true, 30)
+println (isPrivileged (Port 80), first [10; 20; 60])
+# => (true, 10)
 ```
 
 The condition is computed where a value of the type is made, as by `Port 80`. If it is false, the program stops there,

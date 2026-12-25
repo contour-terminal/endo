@@ -182,30 +182,8 @@ namespace
             });
     }
 
-    /// An operation on two numbers.
-    struct Operation
-    {
-        std::string_view name; ///< The name of its host function.
-        /// Computes it.
-        std::expected<Bigint, bigint::Error> (*compute)(BigintView left,
-                                                        BigintView right,
-                                                        bigint::StopQuestion const& question);
-    };
-
-    constexpr auto Operations = std::to_array<Operation>({
-        { .name = "bigint_add",
-          .compute = [](BigintView left, BigintView right, bigint::StopQuestion const& /*question*/)
-              -> std::expected<Bigint, bigint::Error> { return bigint::add(left, right); } },
-        { .name = "bigint_subtract",
-          .compute = [](BigintView left, BigintView right, bigint::StopQuestion const& /*question*/)
-              -> std::expected<Bigint, bigint::Error> { return bigint::subtract(left, right); } },
-        { .name = "bigint_multiply", .compute = bigint::multiply },
-        { .name = "bigint_divide", .compute = bigint::divide },
-        { .name = "bigint_remainder", .compute = bigint::remainder },
-        { .name = "bigint_power", .compute = bigint::power },
-    });
-
-    std::shared_ptr<api::IHostFunction> makeOperation(Operation const& operation, HostServices services)
+    std::shared_ptr<api::IHostFunction> makeOperation(bigint::Operation const& operation,
+                                                      HostServices services)
     {
         return makeWithOperands<2>(std::string { operation.name },
                                    services,
@@ -287,14 +265,15 @@ namespace
 std::vector<HostFunction> bigintFunctions()
 {
     auto functions = std::vector<HostFunction> {};
-    std::ranges::transform(Operations, std::back_inserter(functions), [](Operation const& operation) {
-        return HostFunction {
-            .name = std::string { operation.name },
-            .type = api::FuncType { .params = { I32, I32, AnyArray, I32, AnyArray },
-                                    .results = { AnyArray, I32, I32 } },
-            .make = [operation](HostServices services) { return makeOperation(operation, services); },
-        };
-    });
+    std::ranges::transform(
+        bigint::Operations, std::back_inserter(functions), [](bigint::Operation const& operation) {
+            return HostFunction {
+                .name = std::string { operation.name },
+                .type = api::FuncType { .params = { I32, I32, AnyArray, I32, AnyArray },
+                                        .results = { AnyArray, I32, I32 } },
+                .make = [operation](HostServices services) { return makeOperation(operation, services); },
+            };
+        });
     functions.push_back(HostFunction {
         .name = "bigint_to_text",
         .type = api::FuncType { .params = { I32, I32, AnyArray }, .results = { AnyArray, I32 } },

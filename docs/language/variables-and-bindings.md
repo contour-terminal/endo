@@ -43,22 +43,22 @@ println (width, let half = width / 2 in half + 1)
 ```endo
 uses console
 
-let mut count = 0
+let mut line = ""
 
 for word in ["a"; "b"; "c"] do
-    count <- count + 1
+    line <- line + word
 
-println count
-# => 3
+println line
+# => abc
 
-let total = ref 0
+let log = ref ""
 
-let add (n: i64): unit = total <- total.value + n
+let add (text: str): unit = log <- log.value + text
 
-[1; 2; 3] |> each add
+["x"; "y"] |> each add
 
-println total.value
-# => 6
+println log.value
+# => xy
 ```
 
 **`let mut`** defines a name whose value `<-` changes. The type stays the same.

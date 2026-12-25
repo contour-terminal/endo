@@ -126,6 +126,12 @@ void emitArithmetic(Lowering& lowering,
                     Number const& number,
                     typedtree::ArithOp op);
 
+/// Checks that the float on the stack is a number, and leaves it there.
+/// @param lowering The function under construction.
+/// @param expr The node, which has the mark NotANumber.
+/// @param number The type of the float.
+void emitNumberCheck(Lowering& lowering, typedtree::Expr const& expr, Number const& number);
+
 /// Raises the integer below the top of the stack to the power of the one on top, in 64 bits.
 ///
 /// Leaves what emitWideResult() takes. The lower bits are right also if the result does not fit.

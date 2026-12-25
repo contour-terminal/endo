@@ -20,10 +20,10 @@
 namespace endo::frontend
 {
 
-/// What counts for something of which nothing is known: all effects, since `process` implies the others. An
+/// What counts for something of which nothing is known: all effects, since `process` implies the rest. An
 /// effect that is lost is noticed by nobody, so no place may take "nothing" instead.
 inline constexpr auto NotKnownEffects =
-    typedtree::EffectSet { typedtree::Effect::Process, typedtree::Effect::State };
+    typedtree::EffectSet { typedtree::Effect::Process, typedtree::Effect::State, typedtree::Effect::Gc };
 
 /// What happens when one `->` of a type is passed.
 struct LatentEffects
@@ -47,6 +47,10 @@ struct EffectScheme
     /// of their values: indices in Scheme::variables, ascending. Found from its body. Nothing if that is not
     /// known, so that all of them count.
     std::optional<std::vector<uint32_t>> shown;
+    /// Which of them can stand neither for a type that holds a ref nor for a function that uses one, since a
+    /// `lazy`, a `seq` or a function that it gives out keeps their values, and its type could not say so. In
+    /// the same form as `shown`.
+    std::optional<std::vector<uint32_t>> kept;
     /// Whether a `uses` in the type names an effect that does not exist. That one is not in the entries.
     bool hasUnknownName = false;
     bool operator==(EffectScheme const&) const = default;
@@ -107,6 +111,7 @@ struct EffectScheme
 /// Writes what stands behind the `val` for a function or value of a module, as in Natives.endoi:
 /// `largest<'a: ordered> : (xs: list<'a>) -> option<'a>`. A variable that is in EffectScheme::shown has the
 /// limit `refFree`, unless another limit implies that. With two limits it is `'a: (functionFree, refFree)`.
+/// One that is in EffectScheme::kept has the limit `crosses`, which implies `refFree`.
 /// @param name The name.
 /// @param scheme Its type.
 /// @param effects Its effects.
