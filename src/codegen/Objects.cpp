@@ -206,6 +206,20 @@ std::vector<ObjectForm> formsOf(ModuleContext& module, TypeId id)
                       module.tree().types()[id]);
 }
 
+ObjectForm opaqueForm(ModuleContext& module, std::string_view name)
+{
+    // As objectForms() in runtime/Descriptions.cpp has it.
+    return ObjectForm {
+        .kind = ObjectKind::Opaque,
+        .module = std::string { BuiltinModule },
+        .typeName = std::string { name },
+        .fieldNames = { std::string {} },
+        .layout = layoutOf(
+            module,
+            { Representation { .layout = Layout::Unboxed, .value = wasm::I64, .runtimeType = "box_i64" } }),
+    };
+}
+
 // ---- Objects
 
 std::expected<void, CompileError> Objects::defineDeclared()

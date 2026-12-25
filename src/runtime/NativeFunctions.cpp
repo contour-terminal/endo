@@ -198,6 +198,18 @@ namespace
 
         [[nodiscard]] Threads& threads() const { return _services.threads; }
 
+        [[nodiscard]] Locks& locks() const { return *_services.locks; }
+
+        /// The locks that this thread holds.
+        [[nodiscard]] HeldLocks& heldLocks() const { return _services.heldLocks; }
+
+        /// @return Whether this thread has taken a lock last that it still holds.
+        [[nodiscard]] bool holds(int64_t lock) const
+        {
+            auto const& held = _services.heldLocks.locks;
+            return !held.empty() && held.back().lock == lock;
+        }
+
       private:
         void obey()
         {
@@ -542,6 +554,61 @@ namespace
         call.finish();
     }
 } // namespace
+
+std::vector<HostFunction> lockFunctions()
+{
+    using Values = std::span<api::Value const>;
+    using Results = std::span<api::Value>;
+    constexpr auto Refusal = api::ValueType { .kind = api::ValueKind::I32 };
+    constexpr auto Number = api::ValueType { .kind = api::ValueKind::I64 };
+    constexpr auto lockIn = [](api::Value const& value) {
+        return static_cast<int64_t>(std::get<api::I64>(value).bits);
+    };
+    return {
+        { .name = "lock_make",
+          .type = { .params = { AnyArray, Number }, .results = { Number } },
+          .make = makeNative("lock_make",
+                             [=](HostServices const&, Call& call, Values args, Results results) {
+                                 auto const lock = call.locks().make(call.textIn(args[0]),
+                                                                     static_cast<uint32_t>(lockIn(args[1])));
+                                 results[0] = api::I64 { static_cast<uint64_t>(lock) };
+                             }) },
+        { .name = "lock_take",
+          .type = { .params = { Number }, .results = { Refusal, AnyArray } },
+          .make = makeNative("lock_take",
+                             [=](HostServices const& services, Call& call, Values args, Results results) {
+                                 auto const content =
+                                     call.locks().take(lockIn(args[0]), call.heldLocks(), call.stop());
+                                 if (!content && content.error() == LockRefusal::Stopped)
+                                     call.end();
+                                 results[0] = numberFrom(content ? 0 : std::to_underlying(content.error()));
+                                 results[1] = makeBytes(services.store, content.value_or(std::string {}));
+                                 call.finish();
+                             }) },
+        // The others do nothing if taking the lock has failed.
+        { .name = "lock_leave",
+          .type = { .params = { Number }, .results = {} },
+          .make = makeNative("lock_leave",
+                             [=](HostServices const&, Call& call, Values args, Results) {
+                                 if (call.holds(lockIn(args[0])))
+                                     call.locks().leave(lockIn(args[0]), call.heldLocks());
+                             }) },
+        { .name = "lock_change",
+          .type = { .params = { Number, AnyArray }, .results = {} },
+          .make = makeNative("lock_change",
+                             [=](HostServices const&, Call& call, Values args, Results) {
+                                 call.locks().change(lockIn(args[0]), call.heldLocks(), call.textIn(args[1]));
+                             }) },
+        { .name = "lock_break",
+          .type = { .params = { Number }, .results = {} },
+          .make = makeNative("lock_break",
+                             [=](HostServices const&, Call& call, Values args, Results) {
+                                 if (call.holds(lockIn(args[0])))
+                                     call.locks().breakFrom(call.heldLocks(),
+                                                            call.heldLocks().locks.size() - 1);
+                             }) },
+    };
+}
 
 std::vector<HostFunction> threadFunctions()
 {

@@ -72,6 +72,7 @@ enum class ObjectFormId : uint8_t
     Markdown,
     Completion,
     FileHandle,
+    Lock,
 };
 
 /// Describes the objects of one ObjectFormId: what their descriptor says.

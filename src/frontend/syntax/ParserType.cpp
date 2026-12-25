@@ -2,17 +2,21 @@
 // Types with their conditions, and effects.
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include <frontend/syntax/Parser.hpp>
 #include <frontend/syntax/Table.hpp>
+#include <typedtree/Effects.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -363,6 +367,26 @@ ExprPtr Parser::parseTypeCondition(TypeExpr const* type)
     return condition;
 }
 
+/// The `10` of `shared 10`, if there is one.
+/// @param effect The name in front of it.
+std::optional<uint32_t> Parser::parseLevel(std::string_view effect)
+{
+    constexpr auto WithLevel = std::string_view { "shared" };
+    if (!at(Token::Number) || isBoundary(peek()))
+        return std::nullopt;
+    auto const range = peek().range;
+    auto const text = std::string { peek().text };
+    take();
+    if (effect != WithLevel)
+        fail(range, "only 'shared' has a number behind it", "separate effects with ','");
+    auto level = uint32_t { 0 };
+    auto const [end, error] = std::from_chars(text.data(), text.data() + text.size(), level);
+    if (error != std::errc {} || end != text.data() + text.size()
+        || level > typedtree::EffectSet::HighestLevel)
+        fail(range, "the level of a lock is a whole number from 0 to 4294967294", "");
+    return level;
+}
+
 /// `uses fs.read, net` or `uses none`
 EffectList Parser::parseEffects()
 {
@@ -381,7 +405,10 @@ EffectList Parser::parseEffects()
         if (hasNone && (at(Token::Comma) || !uses.effects.empty()))
             fail(range, "'none' stands alone", "remove it, or the other effects");
         if (name != NoEffects)
-            uses.effects.push_back({ .range = spanFrom(range), .name = std::move(name) });
+        {
+            auto const level = parseLevel(name);
+            uses.effects.push_back({ .range = spanFrom(range), .name = std::move(name), .level = level });
+        }
     } while (at(Token::Comma));
     uses.range = spanFrom(start);
     return uses;

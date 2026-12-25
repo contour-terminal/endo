@@ -85,6 +85,11 @@ namespace
           .kind = ObjectKind::Opaque,
           .fields = 1,
           .names = "FileHandle  " },
+        { .id = ObjectFormId::Lock,
+          .layout = ObjectLayout::Number,
+          .kind = ObjectKind::Opaque,
+          .fields = 1,
+          .names = "Lock  " },
     });
     static_assert(std::ranges::all_of(std::views::iota(std::size_t { 0 }, Forms.size()),
                                       [](std::size_t index) {

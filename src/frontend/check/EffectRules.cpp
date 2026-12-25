@@ -1024,6 +1024,31 @@ namespace
                                mismatch.what);
         }
 
+        /// @param mismatch One whose kind is Lock.
+        [[nodiscard]] static std::string messageForLock(EffectMismatch const& mismatch)
+        {
+            if (mismatch.reason != EffectMismatch::Reason::Effects)
+                return std::format(
+                    "'{}' runs this while it holds the lock, but the effects of '{}' are not known",
+                    mismatch.taker,
+                    mismatch.what);
+            auto const tooMuch = tooMuchIn(mismatch);
+            if (tooMuch.contains(Effect::Threads))
+                return std::format("'{}' runs this while it holds the lock, so it cannot use threads, which "
+                                   "could wait for it",
+                                   mismatch.taker);
+            if (tooMuch.contains(Effect::Shared))
+                return std::format(
+                    "'{}' runs this while it holds the lock with level {}, so it cannot take one with "
+                    "level {}",
+                    mismatch.taker,
+                    mismatch.allowed.lowestLock().value_or(0) - 1,
+                    tooMuch.lowestLock().value_or(0));
+            return std::format("'{}' runs this while it holds the lock, so it must end, but it uses {}",
+                               mismatch.taker,
+                               inWords(tooMuch));
+        }
+
         [[nodiscard]] std::string messageFor(EffectMismatch const& mismatch) const
         {
             using Kind = EffectMismatch::Kind;
@@ -1042,6 +1067,8 @@ namespace
                 return messageForKept(mismatch);
             if (mismatch.kind == Kind::Thread)
                 return messageForThread(mismatch);
+            if (mismatch.kind == Kind::Lock)
+                return messageForLock(mismatch);
             auto const tooMuch = tooMuchIn(mismatch);
             if (auto const word = wordFor(mismatch.kind); !word.empty())
             {
@@ -1088,6 +1115,10 @@ namespace
             using Reason = EffectMismatch::Reason;
             if (mismatch.kind == Kind::TooLarge)
                 return "write a type with a name of its own for its parts";
+            if (mismatch.kind == Kind::Lock)
+                return tooMuchIn(mismatch).contains(Effect::Shared)
+                           ? "give the lock that is taken second a higher level: Lock.at 10 …"
+                           : "do that before or after the lock is held";
             if (mismatch.kind == Kind::Thread)
                 return "give out a result instead, and put the results together afterwards";
             if (mismatch.kind == Kind::Text

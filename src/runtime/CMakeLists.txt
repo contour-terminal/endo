@@ -145,6 +145,7 @@ if(ENDO_USE_ISOLINE)
         HostFunctions.cpp
         HostFunctions.hpp
         Interrupts.cpp
+        Locks.cpp
         Interrupts.hpp
         ModuleOrder.cpp
         ModuleOrder.hpp
@@ -242,6 +243,7 @@ if(ENDO_TESTING)
         test_main.cpp
         Bigint_test.cpp
         Interrupts_test.cpp
+        Locks_test.cpp
         Isoline_test.cpp
         RuntimeModule_test.cpp
         Session_test.cpp

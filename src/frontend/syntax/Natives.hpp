@@ -52,6 +52,7 @@ struct ClosedType
 /// `own type Name<'a>`
 struct HiddenType
 {
+    bool isOwned = true;                   ///< With `own`, not `shared`: whether each value has one owner.
     SourceRange range;                     ///< Where it stands.
     Identifier name;                       ///< The name.
     std::vector<TypeParameter> parameters; ///< Its parameters.

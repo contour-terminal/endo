@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A lock with a higher level can be taken while another one is held
+# expect: (-30, ["1 of a"; "1 of a"; "1 of a"])
+# expect:
+# mode: check
+
+uses console, shared 10, threads
+
+let stock = Lock.at 10 0
+let journal = Lock.at 20 [""]
+
+let sell (item: str): unit =
+    Lock.change stock (fun (count: mut i64) ->
+        count <- count - 10
+        Lock.change journal (fun (lines: mut list<str>) -> lines <- $"1 of {item}" :: lines))
+
+[1; 2; 3] |> Thread.each (fun _ -> sell "a")
+println (Lock.read stock (fun count -> count), Lock.read journal (fun lines -> lines |> filter (fun line -> line != "")))

@@ -81,6 +81,11 @@ struct ObjectForm
 /// @return The forms, by the number of their case.
 [[nodiscard]] std::vector<ObjectForm> formsOf(ModuleContext& module, typedtree::TypeId id);
 
+/// @param module The module under construction.
+/// @param name The name of a built-in type whose values are a number of the host, such as `Lock`.
+/// @return The form of its values.
+[[nodiscard]] ObjectForm opaqueForm(ModuleContext& module, std::string_view name);
+
 /// The descriptors and constant objects of a module under construction.
 class Objects
 {

@@ -71,6 +71,9 @@ enum class RuntimeCheck : uint8_t
 {
     LazyNeedsItself = 0, ///< The body of a lazy value forces that value.
     ValueReleased = 1,   ///< A value of a prompt command is read that the shell has released.
+    LockBroken = 2,      ///< A lock is taken although a change to it was stopped in the middle.
+    LockOrder = 3,       ///< A lock is taken while the thread holds one whose level is not lower.
+    LockLevel = 4,       ///< A lock is made with a level that is out of range.
 };
 
 /// @param module The module number in a `failure`.

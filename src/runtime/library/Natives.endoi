@@ -10,6 +10,7 @@
 #   val private name : type                    one that only the lowering calls. Programs cannot name it.
 #   type Name closed by function               a type without visible parts, whose values must be closed
 #   own type Name<'a>                          a type without visible parts, each of whose values has one owner
+#   shared type Name<'a>                       a type without visible parts, whose values several threads can use
 #   type Name = …                              any type declaration of the language
 #
 # Limits of a type variable: `comparable`, `ordered` and `functionFree` as for functions written in Endo;
@@ -90,6 +91,10 @@ type FileHandle closed by File.close
 /// Values in a row, which can be changed in place. `Buffer.append` and access by index take the same time however many
 /// there are, where a `list` has to be walked through. Each buffer has one owner, so nobody else sees a change.
 own type Buffer<'a>
+
+/// A value that several threads can change, one after the other. Each lock has a level: whoever holds one can only take
+/// another with a higher level, so that threads never wait for each other in a circle.
+shared type Lock<'a>
 
 # The types of the properties of the shell, see src/frontend/catalogue/ShellProperties.hpp. The cases hold
 # nothing, and a program always writes them with the type in front: `Prompt.Layout.TwoLine`. The shell gets the
@@ -605,6 +610,19 @@ val Thread.map : ('a -> 'b) -> list<'a> -> list<'b> uses threads keeps nothing c
 /// Calls a function for each element, several at the same time and in no certain order: function, list. It returns when
 /// all calls have.
 val Thread.each : ('a -> unit) -> list<'a> -> unit uses threads keeps nothing crosses
+
+/// A lock with the level 0 and what it guards.
+val Lock.make : 'a -> Lock<'a> uses shared
+
+/// A lock with a level and what it guards: level, value. A level that is no number from 0 to 4294967294 ends the program.
+val Lock.at : i64 -> 'a -> Lock<'a> uses shared
+
+/// Gives a function what a lock guards: lock, function. Nobody changes it meanwhile.
+val Lock.read : Lock<'a> -> ('a -> 'b) -> 'b uses shared keeps nothing
+
+/// Lets a function change what a lock guards: lock, function. All others wait until it returns. If it is stopped in the
+/// middle, the lock is broken: whoever takes it afterwards is stopped as well.
+val Lock.change : Lock<'a> -> (mut 'a -> 'b) -> 'b uses shared keeps nothing
 
 # --- Completion ---
 

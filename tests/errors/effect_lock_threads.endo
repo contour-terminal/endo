@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Who holds a lock cannot wait for threads, which could wait for it
+# expect-error: 'Lock.change' runs this while it holds the lock, so it cannot use threads, which could wait for it
+# mode: check
+
+uses console, shared 0, threads
+
+let counter = Lock.make 0
+Lock.change counter (fun (c: mut i64) -> c <- [1; 2] |> Thread.map (fun n -> n + 1) |> sum)

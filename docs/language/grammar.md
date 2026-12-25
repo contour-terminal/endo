@@ -23,7 +23,7 @@ rules for [indentation](#layout) stand in words, because they do not fit the not
 ```ebnf
 File        = [ Uses ] { Statement } ;
 Uses        = "uses" ( "none" | Effect { "," Effect } ) ;
-Effect      = Name { "." Name } ;
+Effect      = Name { "." Name } [ Number ] ;
 
 Statement   = Let | Property | TypeDef | Module | Import | Open
             | For | While | "break" | "continue" | "yield" [ "!" ] Expr

@@ -607,6 +607,7 @@ class Parser
     [[nodiscard]] ExprPtr parseCondition();
     [[nodiscard]] ExprPtr parseTypeCondition(TypeExpr const* type);
     [[nodiscard]] EffectList parseEffects();
+    [[nodiscard]] std::optional<uint32_t> parseLevel(std::string_view effect);
     [[nodiscard]] ProofLine parseProofLine(ProofWish wish);
     void failInnerType(std::string_view place);
 

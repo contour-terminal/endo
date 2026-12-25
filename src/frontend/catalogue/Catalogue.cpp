@@ -468,7 +468,7 @@ class Catalogue::Loader
                       .declaration = nullptr,
                       .closedBy = {},
                       .parameters = static_cast<uint32_t>(type.parameters.size()),
-                      .isOwned = true });
+                      .isOwned = type.isOwned });
         for (auto& statement: source.natives.types)
             addTypeDecl(source, std::move(statement));
         for (auto& statement: source.statements)

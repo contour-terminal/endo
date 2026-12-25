@@ -297,7 +297,7 @@ void Layouter::effects(EffectList const& uses)
     for (auto const& effect: uses.effects)
     {
         _out.write(separator);
-        _out.write(effect.name);
+        _out.write(effect.text());
         separator = ", ";
     }
 }

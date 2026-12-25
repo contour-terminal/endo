@@ -37,6 +37,9 @@ struct NativeFunction
 /// @return What the runtime module needs to run functions on other threads. Every session has them.
 [[nodiscard]] std::vector<HostFunction> threadFunctions();
 
+/// @return What the runtime module needs for locks. Every session has them.
+[[nodiscard]] std::vector<HostFunction> lockFunctions();
+
 /// @return Those that need HostServices::library. Only a session with a library has them.
 [[nodiscard]] std::vector<NativeFunction> systemFunctions();
 
