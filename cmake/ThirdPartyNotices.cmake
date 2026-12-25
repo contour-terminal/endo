@@ -27,6 +27,7 @@ set(ENDO_NOTICES
 set(ENDO_MORE_NOTICES
     "Unicode data|https://www.unicode.org|in every endo, by way of libunicode|unicode.txt"
     "zlib|https://zlib.net|beside endo on Windows, for curl|zlib.txt"
+    "musl|https://musl.libc.org|in the static endo for Linux|musl.txt"
     "libc++ and libunwind|https://llvm.org|beside endo on macOS|llvm.txt"
 )
 
