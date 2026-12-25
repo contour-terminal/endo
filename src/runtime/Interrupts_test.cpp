@@ -26,6 +26,9 @@ class PressingHost final: public Host
     /// Presses Ctrl-C.
     void press() { _pressed = CtrlC::Pressed; }
 
+    /// Another thread fails: from now on, what runs is not needed.
+    void fail() { _otherwise = CtrlC::NotNeeded; }
+
     /// @return What was written to standard error so far.
     [[nodiscard]] std::string const& errors() const { return _errors; }
 
@@ -40,11 +43,13 @@ class PressingHost final: public Host
 
     [[nodiscard]] CtrlC takeInterrupt() noexcept override
     {
-        return std::exchange(_pressed, CtrlC::NotPressed);
+        auto const pressed = std::exchange(_pressed, CtrlC::NotPressed);
+        return pressed == CtrlC::NotPressed ? _otherwise : pressed;
     }
 
   private:
     CtrlC _pressed = CtrlC::NotPressed;
+    CtrlC _otherwise = CtrlC::NotPressed;
     std::string _errors;
 };
 
@@ -137,6 +142,21 @@ TEST_CASE("Interrupts.nobody_reads")
     // This is the first press during cleanup, and what ended the program stays.
     CHECK(fixture.pressIn(Cleanup) == StopAfterCleanup);
     CHECK(interrupts.reason() == Interrupts::Reason::NobodyReads);
+}
+
+TEST_CASE("Interrupts.a_failure_elsewhere_does_not_disturb_a_cleanup")
+{
+    auto all = Fixture {};
+    all.host.fail();
+    for ([[maybe_unused]] auto const time: { 1, 2, 3 })
+    {
+        CHECK(all.interrupts.answer(InterruptPhase::Cleanup) == InterruptAnswer::GoOn);
+        CHECK(all.interrupts.answer(InterruptPhase::Running) == InterruptAnswer::Cancel);
+    }
+    CHECK(all.host.errors().empty());
+    CHECK_FALSE(all.interrupts.isCleanupAbandoned());
+    // The user can still press it.
+    CHECK(all.pressIn(InterruptPhase::Cleanup) == InterruptAnswer::StopAfterCleanup);
 }
 
 TEST_CASE("Interrupts.every_program_is_warned_anew")

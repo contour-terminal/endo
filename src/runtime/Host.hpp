@@ -16,11 +16,14 @@ enum class Stream : uint8_t
     Error,  ///< Standard error.
 };
 
-/// Whether the user pressed Ctrl-C.
+/// Whether the user pressed Ctrl-C, or the program is to stop as if they had.
 enum class CtrlC : uint8_t
 {
     NotPressed,
     Pressed,
+    /// Nobody pressed it, but another thread has failed, so what runs here is not needed any more. A cleanup
+    /// is not affected, however often this is said.
+    NotNeeded,
 };
 
 /// What a session needs from its surroundings.

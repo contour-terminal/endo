@@ -44,7 +44,11 @@ InterruptAnswer Interrupts::answerReader(InterruptPhase phase) noexcept
 
 InterruptAnswer Interrupts::answerForCommand(InterruptPhase phase) noexcept
 {
-    auto const answer = _host->takeInterrupt() == CtrlC::Pressed ? answerPress(phase) : InterruptAnswer::GoOn;
+    auto const interrupt = _host->takeInterrupt();
+    // It is asked again after a cleanup.
+    if (interrupt == CtrlC::NotNeeded && phase == InterruptPhase::Running)
+        return InterruptAnswer::Cancel;
+    auto const answer = interrupt == CtrlC::Pressed ? answerPress(phase) : InterruptAnswer::GoOn;
     return answer == InterruptAnswer::GoOn && _deadline ? answerTime(phase) : answer;
 }
 

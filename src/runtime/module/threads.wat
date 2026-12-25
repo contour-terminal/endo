@@ -604,14 +604,17 @@
     ;; If values were handed over, nobody owns them before the call, so Ctrl-C has to wait.
     (call $begin_cleanup)
     (local.set $values (call $copied_in (local.get $code) (local.get $known)))
+    ;; The function counts before it has its argument. If it could ask for Ctrl-C there, the value would be lost. So
+    ;; this asks now, where a stop is only noted, and the next question comes much later.
+    (if (i32.lt_u (global.get $countdown) (i32.const 64)) (then (call $check)))
     (call $end_cleanup)
     (block $end
       (loop $next
         (br_if $end (i32.eq (local.get $index) (array.len (local.get $values))))
-        (call $count)
         (array.set $arguments (local.get $values) (local.get $index)
           (call $apply_many (local.get $function)
             (array.new_fixed $arguments 1 (array.get $arguments (local.get $values) (local.get $index)))))
+        (call $count)
         (local.set $index (i32.add (local.get $index) (i32.const 1)))
         (br $next)))
     (call $copied_out (local.get $values) (local.get $known)))

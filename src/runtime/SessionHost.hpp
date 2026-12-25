@@ -38,11 +38,10 @@ class SessionHost final: public Host
     struct Stop
     {
         std::atomic<bool> const* isStopped =
-            nullptr;          ///< See ThreadWorker::call(); null outside of such calls.
-        bool hasTold = false; ///< Whether takeInterrupt() has said so.
+            nullptr; ///< See ThreadWorker::call(); null outside of such calls.
     };
 
-    /// Lets takeInterrupt() answer once as after Ctrl-C when such a call is to stop.
+    /// Lets takeInterrupt() answer CtrlC::NotNeeded while such a call is to stop.
     /// @param stop What to look at from now on.
     /// @return What it was before.
     Stop exchangeStop(Stop stop) noexcept { return std::exchange(_stop, stop); }
