@@ -12,6 +12,8 @@
 # expect: inf
 # expect: [97; 252; 119070]
 # expect: -1,234,567
+# mode: check
+
 uses console
 
 let large: bigint = 340282366920938463463374607431768211456

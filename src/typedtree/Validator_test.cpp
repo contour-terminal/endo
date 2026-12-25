@@ -879,9 +879,9 @@ TEST_CASE("Validator.operators")
             .rule = "arith with another result",
             .build =
                 [](TestTree& t) {
-                    return t.add(ArithExpr { ArithOp::Add }, t.f64, { t.integer(), t.integer() });
+                    return t.add(ArithExpr { ArithOp::Add }, t.bigint, { t.integer(), t.integer() });
                 },
-            .message = "arith has type f64, expected i64",
+            .message = "arith has type bigint, expected i64",
         },
         {
             .rule = "arith on strings",
