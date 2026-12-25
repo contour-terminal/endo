@@ -58,6 +58,12 @@ struct EndOfInput
     bool operator==(EndOfInput const&) const = default;
 };
 
+/// The user wants to talk to the agent: `#` in an empty line. Only if there is one.
+struct AgentRequested
+{
+    bool operator==(AgentRequested const&) const = default;
+};
+
 /// The terminal does not exist any more.
 struct TerminalIsGone
 {
@@ -65,7 +71,8 @@ struct TerminalIsGone
 };
 
 /// What InputLine::read() ends with.
-using Input = std::variant<EnteredLine, InterruptedLine, AbandonedLine, EndOfInput, TerminalIsGone>;
+using Input =
+    std::variant<EnteredLine, InterruptedLine, AbandonedLine, AgentRequested, EndOfInput, TerminalIsGone>;
 
 /// What an InputLine tells and asks while it reads.
 class InputListener

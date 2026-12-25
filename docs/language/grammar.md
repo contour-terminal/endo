@@ -80,7 +80,7 @@ TypeArg     = TypeAtom | Number | "(" Expr ")" ;
 TypeName    = Name { "." Name } | "lazy" | "seq" ;
 TypeVariable = "'" Name ;
 
-TypeDef     = "type" Name [ "<" TypeParam { "," TypeParam } ">" ] "=" TypeBody [ "where" Condition ] ;
+TypeDef     = [ "gc" ] "type" Name [ "<" TypeParam { "," TypeParam } ">" ] "=" TypeBody [ "where" Condition ] ;
 TypeParam   = TypeVariable [ ":" Type ] ;
 TypeBody    = "{" Field { ";" Field } [ ";" ] "}"
             | [ "|" ] Case { "|" Case }

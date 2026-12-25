@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <format>
 #include <iterator>
+#include <memory>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -58,6 +59,115 @@ struct Sample
 };
 
 constexpr auto Samples = std::to_array<Sample>({
+    // Types whose values can reach themselves
+    { .wrong = "type Node = { name: str; next: ref<option<Node>> }",
+      .message = "1:6 a 'Node' can reach itself through 'next', so counting alone would never free it -> "
+                 "write 'gc type Node', or refer to others by a number or a name",
+      .right = "gc type Node = { name: str; next: ref<option<Node>> }" },
+    { .wrong = "gc type Tree = { label: ref<str>; children: list<Tree> }",
+      .message = "1:1 a 'Tree' cannot reach itself through a ref, so it needs no 'gc' -> write: type Tree = ",
+      .right = "type Tree = { label: ref<str>; children: list<Tree> }" },
+    { .wrong = "type Cell<'a> = { content: ref<option<'a>> }\ntype Loop = { self: Cell<Loop> }",
+      .message = "2:6 a 'Loop' can reach itself through 'self'",
+      .right = "type Cell<'a> = { content: ref<option<'a>> }\ngc type Loop = { self: Cell<Loop> }" },
+    { .wrong = "type L = { r: ref<option<lazy<L>>> }",
+      .message = "1:6 a 'L' can reach itself through 'r'",
+      .right = "type S = { next: unit -> S; n: ref<i64> }" },
+    { .wrong = "type Slot<'a> = (ref<option<'a>>) where true\ntype Node = { next: Slot<Node> }",
+      .message = "2:6 a 'Node' can reach itself through 'next'",
+      .right = "type Pair<'a> = { one: ref<'a>; two: Pair<'a> }" },
+    { .wrong = "type Next = (ref<option<Item>>) where true\ntype Item = { next: Next }",
+      .message = "2:6 a 'Item' can reach itself through 'next'",
+      .right = "type Next = (ref<option<Item>>) where true\ngc type Item = { next: Next }" },
+    { .wrong = "gc type Next = (ref<option<Item>>) where true\ngc type Item = { next: Next }",
+      .message = "1:1 'Next' stands for another type, so it cannot be marked with 'gc' -> mark the records "
+                 "and unions that it is made of",
+      .right = "gc type A = { c: ref<list<B>> }\ngc type B = { a: A }" },
+    { .wrong = "type Cell<'a> = { content: ref<option<'a>> }\ntype Wrap<'a> = { inner: Cell<'a> }\ntype Loop "
+               "= { self: Wrap<Loop> }",
+      .message = "3:6 a 'Loop' can reach itself through 'self'",
+      .right = "type Cell<'a> = { content: ref<option<'a>> }\ntype Wrap<'a> = { inner: Cell<'a> }" },
+    { .wrong = "type Chain<'a> = { item: 'a; rest: option<Chain<ref<'a>>> }\ntype K = { c: Chain<K> }",
+      .message = "2:6 a 'K' can reach itself through 'c'",
+      .right = "type Chain<'a> = { item: 'a; rest: option<Chain<ref<'a>>> }" },
+    { .wrong = "type P = { both: (i64, ref<list<P>>) }",
+      .message = "1:6 a 'P' can reach itself through 'both'",
+      .right = "gc type P = { both: (i64, ref<list<P>>) }" },
+    { .wrong = "type DList<'a> = { v: 'a; prev: ref<option<DList<'a>>> }",
+      .message = "1:6 a 'DList' can reach itself through 'prev'",
+      .right = "gc type DList<'a> = { v: 'a; prev: ref<option<DList<'a>>> }" },
+    { .wrong = "module M =\n    type N = { n: ref<option<N>> }",
+      .message = "2:10 a 'N' can reach itself through 'n'",
+      .right = "module M =\n    gc type N = { n: ref<option<N>> }" },
+    // Constants that are not a number
+    { .wrong = "println (0.0 / 0.0)",
+      .message = "1:10 this is not a number -> test the operands first, as in: if b == 0.0 then",
+      .right = "println (1.0 / 0.0, 1e308 * 10.0)" },
+    { .wrong = "println (1.0 + (0.0 / -0.0))",
+      .message = "1:17 this is not a number",
+      .right = "println (1.0 + (0.0 / -1.0))" },
+    { .wrong = "println (1.0 / 0.0 - 1.0 / 0.0)",
+      .message = "1:10 this is not a number",
+      .right = "println (1.0 / 0.0 + 1.0 / 0.0)" },
+    { .wrong = "println (0.0 * (1.0 / 0.0))",
+      .message = "1:10 this is not a number",
+      .right = "println (2.0 * (1.0 / 0.0))" },
+    { .wrong = "println (5.0 % 0.0)",
+      .message = "1:10 this is not a number",
+      .right = "println (5.0 % 2.0)" },
+    { .wrong = "println ((-1.0) ** 0.5)",
+      .message = "1:10 this is not a number",
+      .right = "println ((-1.0) ** 2.0)" },
+    { .wrong = "let x: f32 = 0.0 / 0.0\nprintln x",
+      .message = "1:14 this is not a number",
+      .right = "let x: f32 = 1.0 / 3.0\nprintln x" },
+    { .wrong = "println (-(0.0 / 0.0))",
+      .message = "1:12 this is not a number",
+      .right = "let zero = 0.0\nprintln (zero / zero)" },
+    // Names that a later version needs
+    { .wrong = "type own = { x: i64 }",
+      .message = "1:6 'own' is reserved for a later version of the language -> choose another name",
+      .right = "let own = 1\nprintln own" },
+    { .wrong = "type ieee64 = | A",
+      .message = "1:6 'ieee64' is reserved for a later version of the language -> choose another name",
+      .right =
+          "type R = { ieee64: i64; unsafe: bool }\nlet r = { ieee64 = 1; unsafe = true }\nprintln r.ieee64" },
+    { .wrong = "type lent = i64 where self >= 0",
+      .message = "1:6 'lent' is reserved for a later version of the language -> choose another name",
+      .right = "let lent (x: i64) = x" },
+    { .wrong = "type crosses = { x: i64 }",
+      .message = "1:6 'crosses' is reserved for a later version of the language -> choose another name",
+      .right = "let crosses = 1\nprintln crosses" },
+    { .wrong = "let tryF64 (x: i64) = Some x",
+      .message = "1:5 'tryF64' is reserved for a later version of the language -> choose another name",
+      .right = "let tryFloat (x: i64) = Some x" },
+    { .wrong = "let unsafe = 1",
+      .message = "1:5 'unsafe' is reserved for a later version of the language -> choose another name",
+      .right = "let safe = 1\nprintln safe" },
+    { .wrong = "let extern (x: i64) = x",
+      .message = "1:5 'extern' is reserved for a later version of the language -> choose another name",
+      .right = "let gc (x: i64) = x" },
+    { .wrong = "let f (ieee32: i64) = ieee32",
+      .message = "1:8 'ieee32' is reserved for a later version of the language -> choose another name",
+      .right = "let f (gc: i64) = gc" },
+    { .wrong = "match Some 1 with\n| Some unsafe -> println unsafe\n| None -> ()",
+      .message = "2:8 'unsafe' is reserved for a later version of the language -> choose another name",
+      .right = "match Some 1 with\n| Some safe -> println safe\n| None -> ()" },
+    { .wrong = "match Some 1 with\n| Some 1 as extern -> println extern\n| _ -> ()",
+      .message = "2:13 'extern' is reserved for a later version of the language -> choose another name",
+      .right = "match Some 1 with\n| Some 1 as one -> println one\n| _ -> ()" },
+    { .wrong = "println ((fun tryIeee64 -> 1) 2)",
+      .message = "1:15 'tryIeee64' is reserved for a later version of the language -> choose another name",
+      .right = "println ((fun x -> 1) 2)" },
+    { .wrong = "module M =\n    let tryF32 (x: i64) = x",
+      .message = "2:9 'tryF32' is reserved for a later version of the language -> choose another name",
+      .right = "module M =\n    let half (x: i64) = x" },
+    { .wrong = "module M =\n    type own = { x: i64 }",
+      .message = "2:10 'own' is reserved for a later version of the language -> choose another name",
+      .right = "module M =\n    type Own = { x: i64 }" },
+    { .wrong = "let f () =\n    let mut unsafe = 1\n    unsafe <- 2\n    unsafe",
+      .message = "2:13 'unsafe' is reserved for a later version of the language -> choose another name",
+      .right = "let f () =\n    let mut n = 1\n    n <- 2\n    n" },
     // Values that nobody uses
     { .wrong = "let f (x: i64): result<i64, str> = Ok x\nf 1\nprintln 2",
       .message = "2:1 this result is not used -> ",
@@ -290,6 +400,14 @@ constexpr auto Samples = std::to_array<Sample>({
     { .wrong = "let f () = println $\"{exit 1}\"",
       .message = "1:23 ",
       .right = "let f () = println $\"{1}\"" },
+    // The condition of an element is one, though the program has written none.
+    { .wrong =
+          "let f () =\n    let mut k = 2\n    let xs: list<(i64 where self > k)> = [3]\n    k <- 4\n    xs",
+      .message =
+          "3:36 the condition of an element cannot use the 'let mut' 'k' -> keep its value in a 'let' in "
+          "front of it, and use that",
+      .right = "let f () =\n    let mut k = 2\n    let least = k\n"
+               "    let xs: list<(i64 where self > least)> = [3]\n    k <- 4\n    xs" },
     // Comprehensions
     { .wrong = "let f ys =\n    let mut n = 0\n    [for y in ys -> force (lazy (y + n))]",
       .message = "3:38 a function inside of its block cannot use the 'let mut' 'n' -> use a 'ref'",
@@ -814,6 +932,77 @@ TEST_CASE("Rules: a program that breaks a rule, and one that does not")
     CHECK(foundInRight.empty());
 }
 
+TEST_CASE("Rules: each type of a circle through a ref needs the mark")
+{
+    auto const throughOf = [](std::string_view source) {
+        auto const found = checked(source);
+        CAPTURE(found);
+        CHECK(std::ranges::count(found, '\n') == 2);
+        return found;
+    };
+    auto const first = throughOf("type A = { b: B }\ntype B =\n    | Back of ref<list<A>>\n    | End");
+    CHECK(first.contains("1:6 a 'A' can reach itself through 'b'"));
+    CHECK(first.contains("2:6 a 'B' can reach itself through 'Back'"));
+    auto const second =
+        throughOf("type Cell<'a> = { content: ref<option<'a>> }\ntype A = { c: Cell<B> }\ntype B = { a: A }");
+    CHECK(second.contains("2:6 a 'A' can reach itself through 'c'"));
+    CHECK(second.contains("3:6 a 'B' can reach itself through 'a'"));
+    auto const third = throughOf("type T =\n    | A of ref<option<U>>\n    | B of T\ntype U = { t: T }");
+    CHECK(third.contains("1:6 a 'T' can reach itself through 'A'"));
+    CHECK(third.contains("4:6 a 'U' can reach itself through 't'"));
+}
+
+TEST_CASE("Rules: a mark is not called needless if a name in the type is not known")
+{
+    auto const found = checked("gc type N = { next: ref<option<Nod>> }");
+    CAPTURE(found);
+    CHECK(std::ranges::count(found, '\n') == 1);
+    CHECK_FALSE(found.contains("needs no 'gc'"));
+}
+
+TEST_CASE("Rules: types of other modules on a circle through a ref")
+{
+    auto imported = exportsOf({ { .name = "Tools",
+                                  .source = "type Cell<'a> = { content: ref<option<'a>> }\n"
+                                            "type Slot<'a> = (ref<option<'a>>) where true\n"
+                                            "type Plain<'a> = { item: 'a }\n"
+                                            "gc type Own = { next: ref<option<Own>> }\n" } });
+    CHECK(imported.at("Tools")->types.at("Own").isCollected);
+    CHECK_FALSE(imported.at("Tools")->types.at("Cell").isCollected);
+    auto const with = [&](std::string_view type) {
+        return checked(std::format("import Tools\n{}", type), FileKind::Script, imported);
+    };
+    CHECK(with("type Loop = { self: Tools.Cell<Loop> }")
+              .contains("2:6 a 'Loop' can reach itself through 'self'"));
+    CHECK(with("type Loop = { self: Tools.Slot<Loop> }")
+              .contains("2:6 a 'Loop' can reach itself through 'self'"));
+    CHECK(with("gc type Loop = { self: Tools.Cell<Loop> }").empty());
+    CHECK(with("type Tree = { below: list<Tools.Plain<Tree>> }").empty());
+    CHECK(with("type User = { own: Tools.Own }").empty());
+
+    // Nothing is known about a type whose module has an error.
+    auto broken = *imported.at("Tools");
+    broken.types.at("Cell").parts.reset();
+    imported.insert_or_assign("Tools", std::make_shared<ModuleInterface const>(std::move(broken)));
+    CHECK(with("type Loop = { self: Tools.Cell<Loop> }")
+          == "2:6 a 'Loop' may reach itself through 'self', since nothing is known about 'Tools.Cell' -> "
+             "correct the module 'Tools' first\n");
+    CHECK(with("gc type Loop = { self: Tools.Cell<Loop> }").empty());
+    CHECK(with("type Tree = { below: list<Tree>; name: Tools.Cell<str> }").empty());
+}
+
+TEST_CASE("Rules: a division of whole numbers by zero is not about floats")
+{
+    CHECK_FALSE(checked("println (0 / 0)").contains("this is not a number"));
+}
+
+TEST_CASE("Rules: a reserved name is reported where it is declared, not where it is used")
+{
+    CHECK(std::ranges::count(checked("println (ieee64 1)"), '\n') == 1);
+    CHECK_FALSE(checked("println (ieee64 1)").contains("reserved"));
+    CHECK(checked("let extern\n    with get () = 1\nprintln 1").contains("1:5 'extern' is reserved"));
+}
+
 TEST_CASE("Rules: types of other modules in the argument of a function")
 {
     auto const all = exportsOf({
@@ -955,4 +1144,24 @@ TEST_CASE("Rules: a long chain and a dense net of types")
     CHECK(checked(chain + std::format("type T{} = | End of (T0 -> i64)", Count))
               .contains("the type 'T3000' refers to itself"));
     CHECK(checked(chain + std::format("type T{} = | End of T0 | Stop", Count)).empty());
+}
+
+TEST_CASE("Rules: many types that lead to each other through a ref")
+{
+    constexpr auto Count = 5000;
+    auto row = std::string {};
+    for (auto const index: std::views::iota(0, Count))
+        row += std::format("type T{} = {{ next: ref<option<T{}>> }}\n", index, index + 1);
+    CHECK(checked(row + std::format("type T{} = {{ last: i64 }}", Count)).empty());
+    auto const circle = checked(row + std::format("type T{} = {{ first: T0 }}", Count));
+    CHECK(std::ranges::count(circle, '\n') == Count + 1);
+
+    constexpr auto Dense = 300;
+    auto all = std::string {};
+    for (auto const index: std::views::iota(0, Dense))
+        all += std::format("{}T{}", index == 0 ? "" : ", ", index);
+    auto net = std::string {};
+    for (auto const index: std::views::iota(0, Dense))
+        net += std::format("gc type T{} = {{ all: ref<list<({})>> }}\n", index, all);
+    CHECK(checked(net).empty());
 }

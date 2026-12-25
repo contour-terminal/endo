@@ -293,8 +293,6 @@ std::expected<int64_t, std::string> parseI64(std::string_view text)
 
 std::expected<double, std::string> parseF64(std::string_view text)
 {
-    if (text == "nan")
-        return std::numeric_limits<double>::quiet_NaN();
     auto const sign = text.starts_with('-') ? -1.0 : 1.0;
     if (text.starts_with('-'))
         text.remove_prefix(1);

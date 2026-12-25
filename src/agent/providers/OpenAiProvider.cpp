@@ -100,7 +100,8 @@ namespace
                     toolCalls.push_back(nlohmann::json {
                         { "id", tool->id },
                         { "type", "function" },
-                        { "function", { { "name", tool->name }, { "arguments", tool->arguments.dump() } } },
+                        { "function",
+                          { { "name", tool->name }, { "arguments", dumpJson(tool->arguments) } } },
                     });
                 }
             }
@@ -237,7 +238,7 @@ auto OpenAiProvider::generate(std::span<ChatMessage const> messages,
         .url = std::format("{}/chat/completions", _config.baseUrl),
         .method = http::HttpMethod::Post,
         .headers = std::move(headers),
-        .body = requestBody.dump(),
+        .body = dumpJson(requestBody),
     };
 
     auto result = GenerateResult {};

@@ -49,7 +49,12 @@ namespace
             }
         }
 
-        void look(syntax::Lambda const& lambda) { lookAt(lambda.parameters); }
+        void look(syntax::Lambda const& lambda)
+        {
+            // Nobody has written the parameter of the condition of an element.
+            if (lambda.purpose == syntax::LambdaPurpose::Program)
+                lookAt(lambda.parameters);
+        }
 
         void look(syntax::For const& loop) { addNames(*loop.pattern); }
 

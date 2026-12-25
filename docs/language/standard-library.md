@@ -72,7 +72,7 @@ println (parseF64 "2.5", formatNumber "," 1234567)
 | `join separator texts`, `concat a b`, `repeat n text` | one text |
 | `graphemes text`, `codepoints text`, `bytes text` | the characters as a reader sees them; the numbers of the Unicode characters; the bytes in UTF-8 |
 | `grapheme_length text`, `codepoint_length text`, `byte_length text` | how many of these there are |
-| `parseI64 text`, `parseF64 text` | a `result` with the number. Spaces around it are an error, and so are `+4` and `0x1f`. `parseF64` takes `nan` and `inf`, but not `.5` and `5.` |
+| `parseI64 text`, `parseF64 text` | a `result` with the number. Spaces around it are an error, and so are `+4` and `0x1f`. `parseF64` takes `inf`, but not `nan`, `.5` and `5.` |
 | `formatNumber separator n` | an `i64` with a separator between each three digits |
 
 ## Numbers

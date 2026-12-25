@@ -97,6 +97,7 @@ void Prompt::initialize()
     _promptComponent->setPromptConfig(_promptConfig);
     _promptComponent->setPrompt(_promptStr);
     _promptComponent->setMultiline(_multilineEnabled);
+    _promptComponent->setAgentKey(_agentKey);
     if (_pendingDynamicFieldResolver)
         _promptComponent->setDynamicFieldResolver(std::move(_pendingDynamicFieldResolver));
     if (_pendingZoneSequences)
@@ -310,6 +311,13 @@ core::async::Task<std::string> Prompt::read(core::tui::runtime::TuiRuntime* runt
                     // Abandon current input and start a fresh prompt
                     leaveLine();
                     _lastAction = PromptComponent::Action::NewPrompt;
+                    co_return {};
+                case PromptComponent::Action::AgentMode:
+                    // Its field takes the place of the prompt.
+                    _promptComponent->clear();
+                    _screen->clearAndRelease();
+                    _terminal.output().flush();
+                    _lastAction = PromptComponent::Action::AgentMode;
                     co_return {};
                 case PromptComponent::Action::Abort:
                     // Ctrl+C - the text stays on the screen, but nowhere else

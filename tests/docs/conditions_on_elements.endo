@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A condition in the type of the elements of a list
+# expect: 175
+# expect:
+# mode: check
+
+uses console
+
+let shares (parts: list<(i64 where self > 0)>): i64 =
+    let mut all = 0
+    for part in parts do
+        all <- all + 100 / part
+    all
+
+println (shares [1; 2; 4])
+# => 175

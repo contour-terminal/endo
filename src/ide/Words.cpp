@@ -29,6 +29,7 @@ namespace
         { .text = "finally", .kind = Keyword, .meaning = "What a `try` runs at its end in any case." },
         { .text = "for", .kind = Keyword, .meaning = "Runs a body for each element of a list or sequence." },
         { .text = "fun", .kind = Keyword, .meaning = "A function without a name: `fun x -> x + 1`." },
+        { .text = "gc", .kind = Keyword, .meaning = "`gc type`: values of the type can reach themselves." },
         { .text = "if", .kind = Keyword, .meaning = "Chooses by a condition: `if a then b else c`." },
         { .text = "import", .kind = Keyword, .meaning = "Makes a module known: `import Tools`." },
         { .text = "in",

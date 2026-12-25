@@ -92,7 +92,8 @@ The same holds for a division of whole numbers by zero, for a negative exponent,
 for [`xs[i]`](#lists-and-tuples) outside of the list. Such a stop is not an `Error` that the program could handle.
 
 Arithmetic on floating point numbers never stops the program. The result becomes `inf` (infinite) or `nan` (not a
-number): `1e308 * 10.0` is `inf`, and `0.0 / 0.0` is `nan`.
+number): `1e308 * 10.0` is `inf`, and `a / b` is `nan` if both are `0.0`. If it can be seen at once, as in `0.0 / 0.0`,
+it is an error before the program runs.
 
 There are three ways to avoid it. `bigint` has no limits. A test in front, such as `if n > 0`, rules the case out.
 Or a function says what is meant, as in the next section.

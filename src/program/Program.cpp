@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -77,6 +78,62 @@ namespace
         return reasons;
     }
 
+    /// @param files The files of a program, each with a tree. Gets the errors about what is not proven.
+    /// @return Why the program must not run; nothing if all that needs a proof has one.
+    [[nodiscard]] std::vector<Diagnostic> whatIsNotProven(std::vector<frontend::CheckResult>& files,
+                                                          frontend::EffectChecks effects,
+                                                          ProofRequest const& request)
+    {
+        auto const subjects = files | std::views::transform([](frontend::CheckResult const& file) {
+                                  return proving::ProgramFile { .modules = { file.module },
+                                                                .proof = file.proof,
+                                                                .tree = file.tree };
+                              })
+                              | std::ranges::to<std::vector>();
+        auto const needed = proving::needProof(subjects, request.demand);
+        auto const first = std::ranges::find(needed, true);
+        if (first == needed.end())
+            return {};
+        auto const failed = [&](std::string_view reason) {
+            auto const& file = files[static_cast<std::size_t>(first - needed.begin())];
+            return std::vector { Diagnostic { .severity = Severity::Error,
+                                              .message = std::format("nothing can be proven: {}", reason),
+                                              .file = file.file,
+                                              .range = file.proof.value_or(frontend::SourceRange {}),
+                                              .hint = {} } };
+        };
+        // Without them, nobody has looked for loops and recursion.
+        if (effects != frontend::EffectChecks::On)
+            return failed("effects are not checked");
+        auto const solver =
+            request.solver ? request.solver() : std::unexpected { verifier::SolverError::NotFound };
+        constexpr auto NoSolver =
+            std::string_view { "the solver Z3, which comes with endo, is missing or does not start" };
+        if (!solver)
+            return failed(NoSolver);
+
+        auto modules = verifier::Modules {};
+        for (auto const& file: files)
+            if (!file.module.empty())
+                modules.emplace(file.module, file.tree.get());
+        auto unproven = std::vector<Diagnostic> {};
+        for (auto const index: std::views::iota(std::size_t { 0 }, files.size()))
+        {
+            auto& file = files[index];
+            if (!needed[index])
+                continue;
+            // One that keeps proofs starts only now.
+            if (auto const counts =
+                    proving::addProofErrors(file, modules, **solver, proving::Assumptions::Refused);
+                !counts)
+                return failed(counts.error() == verifier::SolverError::NotUnderstood
+                                  ? "the solver gave no answer that endo understands"
+                                  : NoSolver);
+            std::ranges::copy_if(file.diagnostics, std::back_inserter(unproven), isError);
+        }
+        return unproven;
+    }
+
     /// The error of the code generator about a file.
     [[nodiscard]] Rejection rejectionOf(codegen::CompileError error, std::string file)
     {
@@ -99,9 +156,10 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
                                           frontend::ModuleSource& modules,
                                           LibraryModules& library,
                                           frontend::EffectChecks effects,
-                                          codegen::InterruptChecks interrupts)
+                                          codegen::InterruptChecks interrupts,
+                                          ProofRequest const& proofs)
 {
-    auto const files = checkAll(path, std::move(source), modules, effects);
+    auto files = checkAll(path, std::move(source), modules, effects);
     auto reported = std::vector<Diagnostic> {};
     for (auto const& file: files)
         reported.append_range(file.diagnostics);
@@ -126,6 +184,12 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
         return std::unexpected { Rejection { .kind = RejectionKind::NotSupported,
                                              .diagnostics = std::move(missing) } };
 
+    if (auto unproven = whatIsNotProven(files, effects, proofs); !unproven.empty())
+        return std::unexpected { Rejection { .kind = RejectionKind::NotProven,
+                                             .diagnostics = std::move(unproven) } };
+
+    // The proven checks stay in the program too: a mistake of the verifier then ends it, and does nothing
+    // worse.
     auto compiled = std::vector<codegen::CompiledModule> {};
     for (auto const& file: files)
     {

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A type that cannot reach itself through a ref is marked
+# expect-error: a 'Tree' cannot reach itself through a ref, so it needs no 'gc'
+# mode: check
+
+uses console
+
+gc type Tree = { label: ref<str>; children: list<Tree> }
+
+println "a"

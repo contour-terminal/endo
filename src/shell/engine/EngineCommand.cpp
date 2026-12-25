@@ -18,6 +18,7 @@
 #include <core/platform/FileSystem.hpp>
 #include <core/platform/NativeFileSystem.hpp>
 #include <core/platform/ProcessEnvironment.hpp>
+#include <core/platform/UserPaths.hpp>
 #include <core/platform/WorkingDirectory.hpp>
 
 #include <algorithm>
@@ -29,6 +30,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <print>
 #include <string>
@@ -55,6 +57,7 @@
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
 #include <typedtree/Text.hpp>
+#include <verifier/InstalledSolver.hpp>
 
 namespace endo::engine
 {
@@ -95,8 +98,12 @@ namespace
     }
 
     /// Reads and compiles a file with a typed tree.
-    [[nodiscard]] std::expected<program::Program, Messages> compileTree(std::string_view path)
+    [[nodiscard]] std::expected<program::Program, Messages> compileTree(std::string_view path,
+                                                                        ProofDemand demand)
     {
+        // Nothing says of a tree which loops and conditions no proof is about.
+        if (demand == ProofDemand::WholeProgram)
+            return std::unexpected { Messages { "endo: '--proven' needs a file with source" } };
         auto const text = readScriptSource(path);
         if (!text)
             return std::unexpected { Messages {
@@ -122,30 +129,49 @@ namespace
             });
     }
 
+    /// @param program The path of a program, or what stands for one.
+    /// @return The solver that proves it, and that keeps what it has shown if there is a folder for that.
+    [[nodiscard]] std::expected<std::unique_ptr<verifier::Solver>, verifier::SolverError> solverFor(
+        std::filesystem::path const& program)
+    {
+        auto const caches = core::platform::cacheHome();
+        if (!caches)
+            return verifier::openInstalledSolver();
+        return verifier::openKeepingSolver(
+            core::platform::NativeFileSystem::instance(), *caches / "endo" / "proofs", program);
+    }
+
     /// Compiles source. A `#!` line stays: it is a comment, and the places count it.
     /// @param path Its file, or what stands for one.
     [[nodiscard]] std::expected<program::Program, Messages> compileText(
         std::filesystem::path const& path,
         std::string source,
-        std::vector<std::filesystem::path> const& moduleFolders)
+        std::vector<std::filesystem::path> const& moduleFolders,
+        ProofDemand demand)
     {
         auto modules =
             frontend::FileModuleSource { core::platform::NativeFileSystem::instance(), moduleFolders };
-        return program::compile(path, std::move(source), modules, program::EmbeddedLibrary::instance())
+        return program::compile(path,
+                                std::move(source),
+                                modules,
+                                program::EmbeddedLibrary::instance(),
+                                frontend::DefaultEffectChecks,
+                                codegen::InterruptChecks::InLongRuns,
+                                { .demand = demand, .solver = [&] { return solverFor(path); } })
             .transform_error(
                 [](program::Rejection const& rejection) { return linesOf(rejection.diagnostics); });
     }
 
     /// Reads and compiles a file with source.
     [[nodiscard]] std::expected<program::Program, Messages> compileSource(
-        std::string_view name, std::vector<std::filesystem::path> const& moduleFolders)
+        std::string_view name, std::vector<std::filesystem::path> const& moduleFolders, ProofDemand demand)
     {
         auto const path = std::filesystem::path { name };
         auto source = core::platform::NativeFileSystem::instance().readFile(path);
         if (!source)
             return std::unexpected { Messages { std::format(
                 "endo: {}: {}", frontend::printable(name), frontend::printable(source.error())) } };
-        return compileText(path, *std::move(source), moduleFolders);
+        return compileText(path, *std::move(source), moduleFolders, demand);
     }
 
     /// Runs a program that has the terminal of endo.
@@ -226,20 +252,23 @@ std::string describeEngine()
 int runFile(TTY& tty,
             std::string_view path,
             std::vector<std::string> const& arguments,
-            std::vector<std::filesystem::path> const& moduleFolders)
+            std::vector<std::filesystem::path> const& moduleFolders,
+            ProofDemand demand)
 {
     return run(tty,
                path,
-               path.ends_with(TreeExtension) ? compileTree(path) : compileSource(path, moduleFolders),
+               path.ends_with(TreeExtension) ? compileTree(path, demand)
+                                             : compileSource(path, moduleFolders, demand),
                arguments);
 }
 
 int runInput(std::vector<std::string> const& arguments,
-             std::vector<std::filesystem::path> const& moduleFolders)
+             std::vector<std::filesystem::path> const& moduleFolders,
+             ProofDemand demand)
 {
     constexpr auto Name = std::string_view { "<stdin>" };
     auto source = std::string { std::istreambuf_iterator<char> { std::cin }, {} };
-    auto program = compileText(std::filesystem::path { Name }, std::move(source), moduleFolders);
+    auto program = compileText(std::filesystem::path { Name }, std::move(source), moduleFolders, demand);
     if (!program)
         program.error().emplace_back(
             "endo: standard input is read as a script; for a command as at the prompt, "
@@ -288,9 +317,10 @@ int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders)
 
 int runFile(std::string_view path,
             std::vector<std::string> const& arguments,
-            std::vector<std::filesystem::path> const& moduleFolders)
+            std::vector<std::filesystem::path> const& moduleFolders,
+            ProofDemand demand)
 {
-    return runFile(NativeTTY::instance(), path, arguments, moduleFolders);
+    return runFile(NativeTTY::instance(), path, arguments, moduleFolders, demand);
 }
 
 int runLines(std::vector<std::filesystem::path> const& moduleFolders)

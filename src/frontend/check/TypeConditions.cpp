@@ -5,7 +5,9 @@
 #include <memory>
 #include <ranges>
 #include <set>
+#include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -64,11 +66,34 @@ namespace
         OfOthersToo, ///< Files that know nothing of the condition.
     };
 
+    /// The type of the language whose elements can have conditions.
+    constexpr auto ListName = std::string_view { "list" };
+
+    /// What `list` means in a file.
+    enum class ListType : uint8_t
+    {
+        OfTheLanguage,
+        OfTheProgram, ///< The file declares a type with this name, of whose elements nobody knows anything.
+    };
+
+    [[nodiscard]] ListType listTypeIn(std::span<syntax::StmtPtr const> statements)
+    {
+        auto const isDeclared = std::ranges::any_of(statements, [](syntax::StmtPtr const& statement) {
+            if (auto const* const type = std::get_if<syntax::TypeDecl>(&statement->node))
+                return type->name.name == ListName;
+            auto const* const module = std::get_if<syntax::ModuleDecl>(&statement->node);
+            auto const* const block =
+                module == nullptr ? nullptr : std::get_if<syntax::Block>(&module->body->node);
+            return block != nullptr && listTypeIn(block->statements) == ListType::OfTheProgram;
+        });
+        return isDeclared ? ListType::OfTheProgram : ListType::OfTheLanguage;
+    }
+
     /// See liftConditions().
     class Lifter
     {
       public:
-        explicit Lifter(uint32_t& nodeCount): _nodeCount { nodeCount } {}
+        Lifter(uint32_t& nodeCount, ListType lists): _nodeCount { nodeCount }, _lists { lists } {}
 
         void lift(std::vector<syntax::StmtPtr>& statements, Variables variables)
         {
@@ -141,17 +166,17 @@ namespace
             });
         }
 
-        static void lift(syntax::Binding& binding)
+        void lift(syntax::Binding& binding)
         {
             if (!binding.parameters.empty())
                 lift(binding.parameters, binding.type, *binding.body, binding.clauses);
         }
 
         /// Makes clauses of what the types of a function ask for.
-        static void lift(std::vector<syntax::Parameter>& parameters,
-                         syntax::TypePtr& result,
-                         syntax::Expr const& body,
-                         syntax::Clauses& clauses)
+        void lift(std::vector<syntax::Parameter>& parameters,
+                  syntax::TypePtr& result,
+                  syntax::Expr const& body,
+                  syntax::Clauses& clauses)
         {
             auto lifted = std::vector<syntax::Clause> {};
             for (auto& parameter: parameters)
@@ -166,7 +191,7 @@ namespace
         }
 
         /// The condition in the type of a value is an `ensures` of its definition.
-        static void liftOfValue(syntax::Binding& binding)
+        void liftOfValue(syntax::Binding& binding)
         {
             if (!binding.parameters.empty() || !binding.type
                 || !std::holds_alternative<syntax::NamePattern>(binding.target->node))
@@ -176,21 +201,109 @@ namespace
             std::ranges::move(lifted, std::back_inserter(binding.clauses.conditions));
         }
 
-        static void lift(syntax::TypePtr& type,
-                         syntax::ClauseKind kind,
-                         syntax::NodeId self,
-                         std::vector<syntax::Clause>& clauses)
+        void lift(syntax::TypePtr& type,
+                  syntax::ClauseKind kind,
+                  syntax::NodeId self,
+                  std::vector<syntax::Clause>& clauses)
         {
-            while (auto* const conditioned = std::get_if<syntax::ConditionedType>(&type->node))
+            for (auto& [range, condition]: takeConditions(type))
+                clauses.push_back(
+                    { .range = range, .kind = kind, .condition = std::move(condition), .self = self });
+        }
+
+        /// A condition that was taken out of a type.
+        struct Taken
+        {
+            SourceRange range;         ///< The part of the type that it is about, with the condition.
+            syntax::ExprPtr condition; ///< The condition; `self` is the whole value.
+        };
+
+        /// Takes the conditions out of a type: those directly at it, and those of its elements if it is a
+        /// list.
+        /// @return They, in the order in which they are looked at. A condition can count on those of the
+        /// parts
+        ///         and on those in front of it.
+        [[nodiscard]] std::vector<Taken> takeConditions(syntax::TypePtr& type)
+        {
+            auto const range = type->range;
+            if (auto* const conditioned = std::get_if<syntax::ConditionedType>(&type->node))
             {
-                auto const range = type->range;
-                clauses.push_back({ .range = range,
-                                    .kind = kind,
-                                    .condition = std::move(conditioned->condition),
-                                    .self = self });
+                auto taken = takeConditions(conditioned->base);
+                taken.push_back({ .range = range, .condition = std::move(conditioned->condition) });
                 auto base = std::move(conditioned->base);
                 type = std::move(base);
+                return taken;
             }
+            auto* const named = std::get_if<syntax::NamedType>(&type->node);
+            if (named == nullptr || _lists == ListType::OfTheProgram || named->name != ListName
+                || named->arguments.size() != 1)
+                return {};
+            auto taken = takeConditions(named->arguments.front());
+            for (auto& [place, condition]: taken)
+            {
+                condition = forEachElement(std::move(condition));
+                place = range;
+            }
+            return taken;
+        }
+
+        /// @param condition What holds for `self`, an element.
+        /// @return `self |> forall (fun self -> condition)`, with the `forall` of the library, whatever the
+        ///         program calls so. In this order, the type of the list tells that of the element. The names
+        ///         that nobody has written take no place in the source.
+        [[nodiscard]] syntax::ExprPtr forEachElement(syntax::ExprPtr condition)
+        {
+            auto const range = condition->range;
+            auto start = range;
+            start.endLine = start.line;
+            start.endColumn = start.column;
+            auto parameters = std::vector<syntax::Parameter> {};
+            parameters.push_back({ .range = start,
+                                   .kind = syntax::ParameterKind::Single,
+                                   .pattern = make<syntax::Pattern>(start, syntax::NamePattern { "self" }),
+                                   .type = nullptr });
+            auto arguments = std::vector<syntax::ExprPtr> {};
+            arguments.push_back(
+                make<syntax::Expr>(range,
+                                   syntax::Lambda { .parameters = std::move(parameters),
+                                                    .type = nullptr,
+                                                    .clauses = {},
+                                                    .body = std::move(condition),
+                                                    .purpose = syntax::LambdaPurpose::Element }));
+            auto call = make<syntax::Expr>(
+                range,
+                syntax::Call { .callee = make<syntax::Expr>(start, syntax::BuiltinName { "forall" }),
+                               .arguments = std::move(arguments) });
+            return binary(syntax::BinaryOp::Pipe,
+                          make<syntax::Expr>(start, syntax::Name { "self" }),
+                          std::move(call),
+                          range);
+        }
+
+        /// @param last One more condition; can be null.
+        /// @return One condition for all of them; null if there is none.
+        [[nodiscard]] syntax::ExprPtr allOf(std::vector<Taken> taken, syntax::ExprPtr last, SourceRange range)
+        {
+            auto all = syntax::ExprPtr {};
+            auto const add = [&](syntax::ExprPtr condition) {
+                all = all == nullptr
+                          ? std::move(condition)
+                          : binary(syntax::BinaryOp::And, std::move(all), std::move(condition), range);
+            };
+            for (auto& each: taken)
+                add(std::move(each.condition));
+            if (last != nullptr)
+                add(std::move(last));
+            return all;
+        }
+
+        [[nodiscard]] syntax::ExprPtr binary(syntax::BinaryOp op,
+                                             syntax::ExprPtr left,
+                                             syntax::ExprPtr right,
+                                             SourceRange range)
+        {
+            return make<syntax::Expr>(
+                range, syntax::Binary { .op = op, .left = std::move(left), .right = std::move(right) });
         }
 
         /// @return The functions for the conditions of a type and of its fields. None if it has value
@@ -211,6 +324,8 @@ namespace
             auto condition =
                 std::exchange(type.condition, make<syntax::Expr>(range, syntax::BoolLit { .value = true }));
             type.lifting = syntax::Lifting::Done;
+            if (auto* const alias = std::get_if<syntax::AliasDecl>(&type.definition))
+                condition = allOf(takeConditions(alias->type), std::move(condition), range);
             auto arguments = std::vector<syntax::TypePtr> {};
             for (auto const& parameter: type.parameters)
                 arguments.push_back(
@@ -226,17 +341,13 @@ namespace
         void addFields(syntax::TypeDecl& type, std::vector<syntax::StmtPtr>& functions)
         {
             auto const add = [&](std::string const& name, syntax::FieldDecl& field) {
-                auto* const conditioned =
-                    field.type ? std::get_if<syntax::ConditionedType>(&field.type->node) : nullptr;
-                if (conditioned == nullptr)
-                    return;
-                auto self = copyOf(*conditioned->base);
+                auto self = field.type ? copyOf(*field.type) : nullptr;
                 if (self == nullptr)
                     return;
-                functions.push_back(
-                    functionFor(name, field.type->range, std::move(self), std::move(conditioned->condition)));
-                auto base = std::move(conditioned->base);
-                field.type = std::move(base);
+                auto const range = field.type->range;
+                auto all = allOf(takeConditions(field.type), nullptr, range);
+                if (all != nullptr)
+                    functions.push_back(functionFor(name, range, std::move(self), std::move(all)));
             };
             auto const& name = type.name.name;
             if (auto* const record = std::get_if<syntax::RecordDecl>(&type.definition))
@@ -248,9 +359,11 @@ namespace
                         add(std::format("{}.{}.{}", name, each.name.name, index), each.parts[index]);
         }
 
-        /// @return The same type once more; null if it is made of more than names.
+        /// @return The same type once more, without its conditions; null if it is made of more than names.
         [[nodiscard]] syntax::TypePtr copyOf(syntax::TypeExpr const& type)
         {
+            if (auto const* const conditioned = std::get_if<syntax::ConditionedType>(&type.node))
+                return copyOf(*conditioned->base);
             auto const* const named = std::get_if<syntax::NamedType>(&type.node);
             if (named == nullptr)
                 return nullptr;
@@ -308,6 +421,7 @@ namespace
         }
 
         uint32_t& _nodeCount;
+        ListType _lists;
     };
 } // namespace
 
@@ -315,7 +429,7 @@ void liftConditions(syntax::File& file, typedtree::FileKind kind)
 {
     auto const variables =
         kind == typedtree::FileKind::Script ? Variables::OfThisFile : Variables::OfOthersToo;
-    Lifter { file.nodeCount }.lift(file.statements, variables);
+    Lifter { file.nodeCount, listTypeIn(file.statements) }.lift(file.statements, variables);
 }
 
 } // namespace endo::frontend

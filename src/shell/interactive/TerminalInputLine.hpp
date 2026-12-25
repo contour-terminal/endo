@@ -45,6 +45,8 @@ class TerminalInputLine final: public InputLine, private core::platform::SignalC
         core::platform::ProcessEnvironment const& environment;    ///< For the user, their home and `PATH`.
         core::platform::WorkingDirectory const& workingDirectory; ///< For the names of files.
         core::platform::FileSystem const& files;                  ///< Finds programs.
+        /// Whether read() can give AgentRequested.
+        PromptComponent::AgentKey agentKey = PromptComponent::AgentKey::None;
     };
 
     /// Prepares the terminal, asks it for its colors, and leaves it in its normal mode.
@@ -61,6 +63,12 @@ class TerminalInputLine final: public InputLine, private core::platform::SignalC
 
     /// @return Whether the terminal is dark or light, as far as it says so.
     [[nodiscard]] core::tui::ColorScheme colorScheme() { return _prompt.terminal().colorScheme(); }
+
+    /// @return The terminal, for an AgentMode.
+    [[nodiscard]] core::tui::Terminal& terminal() noexcept { return _prompt.terminal(); }
+
+    /// @return What waits for the keys, for an AgentMode. Only after isReady() has given true.
+    [[nodiscard]] core::tui::runtime::TuiRuntime& runtime() noexcept { return *_runtime; }
 
     void takeTerminal() override;
 

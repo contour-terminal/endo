@@ -72,12 +72,16 @@ namespace
         return std::ranges::binary_search(ConstructWords, start.word);
     }
 
-    /// `type X =`, `type X<…>` or `type X 'a`; `type git` is a command of other shells.
+    /// `type X =`, `type X<…>` or `type X 'a`; `type git` is a command of other shells. The same behind a
+    /// `gc`, which is a program if it stands in front of anything else.
     [[nodiscard]] bool isTypeDefinition(Start const& start)
     {
-        auto const rest = behindWord(start);
+        auto const isMarked = hasWord(start, "gc") && startsCollectedType(start.text);
+        auto const rest = isMarked
+                              ? withoutBlanks(behindWord(start).substr(std::string_view { "type" }.size()))
+                              : behindWord(start);
         auto const behind = rest.substr(simpleName(rest).size());
-        return hasWord(start, "type") && !simpleName(rest).empty()
+        return (isMarked || hasWord(start, "type")) && !simpleName(rest).empty()
                && (behind.starts_with('<') || withoutBlanks(behind).starts_with('=')
                    || withoutBlanks(behind).starts_with('\''));
     }

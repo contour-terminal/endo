@@ -48,8 +48,36 @@ println (gcd 48 18)
 - `requires` and `ensures` see the parameters. `invariant` and `assert` see every name around them, also those of a
   `let mut`.
 - The `where` in the type of a `let mut` holds for each value that is assigned to it.
+- A `where` in the type of the elements of a list holds for each of them, see [below](#elements-of-a-list).
 - **Whole numbers in a condition have no limits.** `requires a + b <= 100` never overflows, whatever `a` and `b` are.
   A condition can also compare whole numbers of different types, such as an `i64` with a `u8`.
+
+## Elements of a List
+
+<!-- tests/docs/conditions_on_elements.endo -->
+```endo
+uses console
+
+let shares (parts: list<(i64 where self > 0)>): i64 =
+    let mut all = 0
+    for part in parts do
+        all <- all + 100 / part
+    all
+
+println (shares [1; 2; 4])
+# => 175
+```
+
+`list<(i64 where self > 0)>` says the same as `list<i64> where forall (fun x -> x > 0) self`. It can stand in the type of
+a parameter, result, single value or field, and the elements can be lists with such a type themselves.
+
+- The running program looks at each element, so a check takes as long as the list is. That happens at each call, and
+  each time that a `let mut` with such a type gets a new list: a loop that adds to it looks at the whole list in each round.
+- The condition can use what the condition of the whole list could, but not a `let mut` of the block around it.
+- `--prove` counts on the condition for an element that is read with `xs[i]`, by a pattern or in a `for`, and for the rest
+  of a list behind `::`. It proves it for `[a; b]`, `x :: rest` and `xs @ ys` from what is known about their parts.
+  All of this also works for a `forall` with a `fun` that the program writes, as in `requires forall (_ > 0) xs` or
+  `if forall (_ > 0) xs then`. What `map`, `filter` and other functions do with the elements is not known.
 
 ## While a Program Runs
 
@@ -109,13 +137,57 @@ error: this can go on for ever, for example with wanted = 0, length xs = 1324, l
 
 It does not prove that `None` is right: nothing in the contract asks for that.
 
+## Running Only What Is Proven
+
+`endo FILE` runs a file whether it is proven or not. With the line `requires proof`, it does not start before all of it is
+proven. The same goes for a program that imports such a module:
+
+<!-- tests/docs/requires_proof.endo -->
+```endo
+uses console
+requires proof
+
+let share (total: i64 where self >= 0) (people: i64): option<i64> =
+    if people > 0 then Some (total / people)
+    else None
+
+println (share 7 2)
+println (share 7 0)
+# => Some 3
+# => None
+```
+
+With `: i64 = total / people` instead, there is no output, but the error of [`endo check --prove`](check.md#proving):
+
+```text
+share.endo:4:61: this can divide by zero, for example with total = 0, people = 0 (look first whether the divisor is 0)
+```
+
+- The line stands before the first statement, behind `uses`. It counts for the file and for all modules that it imports.
+- `endo --proven FILE` asks the same of a file without the line. `endo check` proves a file with it without an option.
+- An `assume` and a condition that is [only read so far](#what-does-not-work-yet) are errors here, since nothing proves
+  them. So is a loop or recursion that is not shown to end, unless the file says `uses diverge`.
+- The prompt, `endo -c` and session files such as `init.endo` run without a proof.
+- What Z3 has shown is kept in the folder `endo/proofs` of your caches, such as `~/.cache`, so a program that has not
+  changed starts without asking it again. You can delete that folder at any time.
+- The checks stay in the running program.
+
+**What a proof does not cover:**
+
+- What comes from outside. A file can be missing and a server can be down; the program gets an `Error` and has to handle
+  it.
+- A contract that says something else than you mean.
+- Memory: a program can still run out of it.
+- Mistakes in Endo, Isoline or Z3 themselves.
+
 ## What Does Not Work Yet
 
 - A `fun` that is passed on, as in `map (fun (x: i64 where self > 0) -> 10 / x) xs`, checks its condition each time it is
   called. `--prove` cannot say that it always holds, since it does not know with what `map` calls it.
-- A `where` in the type of an element, as in `list<(i64 where self > 0)>`, or of a field of a
+- A `where` inside of another type than a list, as in `option<(i64 where self > 0)>`, or in the type of a field of a
   generic type is read, but not checked. A program with one does not run. Give the type a name, as in
-  `type Port = i64 where …`. The same goes for a `let mut` at the top level of a module or of the prompt.
+  `type Port = i64 where …`. The same goes for a `let mut` at the top level of a module or of the prompt, and for the
+  elements of a list in a file that declares a type `list` of its own.
 - A type with a value parameter, as in `type Below<'n: i64> = i64 where self < 'n`, is read, but not checked either.
 - Only what stands below a type can make a value of it with `Port n` or `tryPort n`. A program that does so above the
   type does not run.

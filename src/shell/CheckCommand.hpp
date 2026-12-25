@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <frontend/check/EffectRules.hpp>
+#include <proving/Proving.hpp>
 #include <verifier/Solver.hpp>
 
 namespace endo::check
@@ -39,7 +40,7 @@ struct SolverChoice
     std::string name; ///< Its name for the option.
     std::string help; ///< What it is, for the help.
     /// Gives the solver, or says why it cannot be asked.
-    std::function<std::expected<std::unique_ptr<verifier::Solver>, verifier::SolverError>()> open;
+    proving::SolverFactory open;
 };
 
 /// What `endo check` takes from its surroundings.

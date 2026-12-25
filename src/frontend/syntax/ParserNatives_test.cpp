@@ -85,6 +85,16 @@ val private M.f : i64
     CHECK(std::get<TypeDecl>(file.types[2]->node).name.name == "M.T");
 }
 
+TEST_CASE("Natives: a type can be marked", "[frontend][parser]")
+{
+    auto diagnostics = Diagnostics { "Natives.endoi" };
+    auto const file = parseNatives("gc type N = { x: i64 }\ntype M = { x: i64 }\n", "N.endoi", diagnostics);
+    CHECK(diagnostics.all().empty());
+    REQUIRE(file.types.size() == 2);
+    CHECK(std::get<TypeDecl>(file.types[0]->node).collected.has_value());
+    CHECK_FALSE(std::get<TypeDecl>(file.types[1]->node).collected.has_value());
+}
+
 TEST_CASE("Natives: mistakes are reported once, with their place", "[frontend][parser]")
 {
     auto const mistakes = std::vector<NativesMistake> {

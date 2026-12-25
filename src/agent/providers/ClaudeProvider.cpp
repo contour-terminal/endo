@@ -33,7 +33,7 @@ auto ClaudeProvider::buildRequest(std::span<ChatMessage const> messages,
     auto request = http::HttpRequest {};
     request.url = std::format("{}/v1/messages", _config.baseUrl);
     request.method = http::HttpMethod::Post;
-    request.body = requestBody.dump();
+    request.body = dumpJson(requestBody);
 
     // Build headers based on token type (OAuth vs API key).
     request.headers = { "Content-Type: application/json" };

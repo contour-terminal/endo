@@ -67,6 +67,16 @@ std::string_view simpleName(std::string_view text) noexcept
     return text.substr(0, countStart(text, isNameByte));
 }
 
+bool startsCollectedType(std::string_view text) noexcept
+{
+    constexpr auto Mark = std::string_view { "gc" };
+    if (simpleName(text) != Mark || !startsWithBlank(text.substr(Mark.size())))
+        return false;
+    auto const behind = withoutBlanks(text.substr(Mark.size()));
+    auto const word = simpleName(behind);
+    return word == "type" && startsWithBlank(behind.substr(word.size()));
+}
+
 std::string_view dottedName(std::string_view text) noexcept
 {
     auto length = simpleName(text).size();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <shell/interactive/AgentMode.hpp>
 #include <shell/interactive/InputLine.hpp>
 #include <shell/interactive/ShellSession.hpp>
 
@@ -41,6 +42,7 @@ class InteractiveShell
         ShellIntegration& integration; ///< Tells the terminal where prompts and output are.
         TTY& tty;                      ///< Gets the title.
         core::IClock const& clock;     ///< Measures how long a line takes.
+        AgentMode* agent = nullptr;    ///< Runs for AgentRequested; null if there is none.
     };
 
     /// @param parts What it works with.

@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <ranges>
+#include <string_view>
 #include <utility>
 
 #include <frontend/syntax/Parser.hpp>
+#include <frontend/syntax/PromptText.hpp>
 
 namespace endo::frontend::syntax
 {
@@ -14,6 +16,9 @@ namespace
 {
     /// The operators that continue the line above even in the column of the block.
     constexpr auto ContinuingOperators = std::array { Token::ForwardPipe, Token::AmpAmp, Token::PipePipe };
+
+    /// What stands behind `requires` in the line that asks for a proof of the whole file.
+    constexpr auto ProofWord = std::string_view { "proof" };
 } // namespace
 
 File parse(std::string source, std::string fileName, Diagnostics& diagnostics)
@@ -46,17 +51,38 @@ Parser::Parser(std::string source, std::string fileName, WordScope const* scope,
 {
 }
 
+/// `requires proof`
+SourceRange Parser::parseProofLine()
+{
+    auto const start = peek().range;
+    take(); // the `requires`
+    take(); // the `proof`
+    return spanFrom(start);
+}
+
 File Parser::parseFile()
 {
-    auto file = File {
-        .name = std::move(_fileName), .statements = {}, .uses = std::nullopt, .nodeCount = 0, .comments = {}
-    };
+    auto file = File { .name = std::move(_fileName),
+                       .statements = {},
+                       .uses = std::nullopt,
+                       .proof = std::nullopt,
+                       .nodeCount = 0,
+                       .comments = {} };
     readFirst();
     _layout = blockLayout();
     if (peek().word == Word::Uses && peek().range.column == 1 && startsClause(peek()))
     {
         auto const line = peek().serial;
         file.uses = parseEffects();
+        endStatement();
+        if (_failed)
+            recoverIn(file.statements, line);
+    }
+    if (peek().word == Word::Requires && peek().range.column == 1 && startsClause(peek())
+        && behindWord().text == ProofWord)
+    {
+        auto const line = peek().serial;
+        file.proof = parseProofLine();
         endStatement();
         if (_failed)
             recoverIn(file.statements, line);
@@ -152,7 +178,9 @@ bool Parser::startsClause(SyntaxToken const& token) const noexcept
 ///         does not swallow the rest.
 bool Parser::startsDefinition(SyntaxToken const& token) const noexcept
 {
-    return token.isFirstOnLine && (token.word == Word::Let || token.word == Word::Type)
+    auto const isType = token.word == Word::Type
+                        || (token.word == Word::Gc && startsCollectedType(_cursor.restOfLine(token.range)));
+    return token.isFirstOnLine && (token.word == Word::Let || isType)
            && std::ranges::contains(_memberColumns, token.layoutColumn) && _cursor.isAtLineStart();
 }
 

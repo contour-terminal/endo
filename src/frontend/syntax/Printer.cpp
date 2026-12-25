@@ -430,7 +430,7 @@ namespace
 
         void write(TypeDecl const& declaration)
         {
-            sequence("(type", declaration.name, declaration.parameters);
+            sequence(declaration.collected ? "(type gc" : "(type", declaration.name, declaration.parameters);
             std::visit([this](auto const& definition) { this->sequenceBehind(definition); },
                        declaration.definition);
             if (declaration.condition)
@@ -603,6 +603,12 @@ std::string print(File const& file)
     if (file.uses)
     {
         writer.write(*file.uses);
+        separator = "\n";
+    }
+    if (file.proof)
+    {
+        writer.write(separator);
+        writer.write("(requires proof)");
         separator = "\n";
     }
     for (auto const& statement: file.statements)

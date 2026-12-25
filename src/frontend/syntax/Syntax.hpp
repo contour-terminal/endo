@@ -657,6 +657,13 @@ struct Field
     static constexpr auto Children = std::tuple { &Field::base };
 };
 
+/// What a `fun` is for.
+enum class LambdaPurpose : uint8_t
+{
+    Program, ///< It is written in the program.
+    Element, ///< It is the condition of an element, see liftConditions(). The parser never sets it.
+};
+
 /// `fun x y: type -> body`
 struct Lambda
 {
@@ -664,6 +671,7 @@ struct Lambda
     TypePtr type;                      ///< The type of the result; null if not written.
     Clauses clauses;                   ///< What its types ask for, see liftConditions(). It has no others.
     ExprPtr body;                      ///< The body.
+    LambdaPurpose purpose {};          ///< What it is for.
 
     static constexpr auto Children =
         std::tuple { &Lambda::parameters, &Lambda::type, &Lambda::clauses, &Lambda::body };
@@ -1006,6 +1014,8 @@ struct TypeDecl
     std::variant<RecordDecl, UnionDecl, AliasDecl> definition; ///< What it is.
     ExprPtr condition; ///< What holds for each value, called `self`; null if not written, except in an alias.
     Lifting lifting {}; ///< Where the condition is.
+    /// The `gc` in front of it: its values can reach themselves, so a collector frees them.
+    std::optional<SourceRange> collected;
 
     static constexpr auto Children =
         std::tuple { &TypeDecl::parameters, &TypeDecl::definition, &TypeDecl::condition };
@@ -1153,10 +1163,11 @@ struct MoveOnly
 /// A parsed file.
 struct File
 {
-    std::string name;                ///< The name of the file.
-    std::vector<StmtPtr> statements; ///< The statements at the top level.
-    std::optional<EffectList> uses;  ///< The effects of the statements; none if not written.
-    uint32_t nodeCount;              ///< The number of nodes; every NodeId is below it.
+    std::string name;                 ///< The name of the file.
+    std::vector<StmtPtr> statements;  ///< The statements at the top level.
+    std::optional<EffectList> uses;   ///< The effects of the statements; none if not written.
+    std::optional<SourceRange> proof; ///< Its line `requires proof`; none if not written.
+    uint32_t nodeCount;               ///< The number of nodes; every NodeId is below it.
     /// All comments, in the order of their places. In what the parser skips after an error, they are found as
     /// if there were only expressions, so a `#` in a word of a command can be taken for one.
     std::vector<Comment> comments;

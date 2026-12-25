@@ -237,6 +237,18 @@ class PreparedSession final: public ShellSession
     std::size_t _questions = 0;
 };
 
+/// Notes that it runs.
+class NotingAgent final: public AgentMode
+{
+  public:
+    explicit NotingAgent(Events& events): _events { &events } {}
+
+    void run() override { _events->emplace_back("agent"); }
+
+  private:
+    Events* _events; ///< Never null.
+};
+
 struct Fixture
 {
     Events events;
@@ -291,6 +303,33 @@ TEST_CASE("InteractiveShell.order")
     CHECK(looks[1].lastDuration == 1500ms);
     CHECK(looks[2].lastExitCode == 2);
     CHECK(looks[2].lastDuration == 1500ms);
+}
+
+TEST_CASE("InteractiveShell.agent")
+{
+    {
+        // It has the terminal as the prompt has it, and a new prompt follows.
+        auto fixture = Fixture {};
+        auto agent = NotingAgent { fixture.events };
+        fixture.input.inputs = { AgentRequested {} };
+        auto shell = InteractiveShell { { .input = fixture.input,
+                                          .session = fixture.session,
+                                          .integration = fixture.integration,
+                                          .tty = fixture.tty,
+                                          .clock = fixture.clock,
+                                          .agent = &agent } };
+        CHECK(shell.run().exitCode == 0);
+        auto const found = std::ranges::find(fixture.events, "agent");
+        REQUIRE(found != fixture.events.end());
+        CHECK(*std::prev(found) == "prompt");
+        CHECK(std::ranges::count(fixture.events, "prompt") == 2);
+        CHECK(std::ranges::count(fixture.events, "give") == 1);
+    }
+    // Without one, nothing happens.
+    auto fixture = Fixture {};
+    fixture.input.inputs = { AgentRequested {} };
+    CHECK(fixture.shell.run().exitCode == 0);
+    CHECK(std::ranges::count(fixture.events, "prompt") == 2);
 }
 
 TEST_CASE("InteractiveShell.interrupted_line")

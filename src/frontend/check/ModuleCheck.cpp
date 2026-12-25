@@ -125,6 +125,10 @@ CheckedFile checkFile(syntax::File file,
                       EarlierNames const* earlier)
 {
     auto const name = file.name;
+    if (file.proof && kind == typedtree::FileKind::Session)
+        diagnostics.error(*file.proof,
+                          "a session file runs without a proof, as the prompt does",
+                          "remove the line, or move the code to a module that has it");
     auto names = resolve(std::move(file),
                          kind,
                          catalogue,
@@ -209,6 +213,7 @@ void completeResult(CheckResult& result,
         file.effects ? findWaiting(source, file.resolved.kind, file.endings) : findClauses(source);
     result.unlimitedEffects = findUnlimitedEffects(source, file.resolved.kind, file.effects);
     result.manualResources = findManualResources(source);
+    result.proof = source.proof;
     if (!result.isCorrect())
         return;
 

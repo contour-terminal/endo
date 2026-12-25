@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A calculation with numbers alone whose result is not a number
+# expect-error: this is not a number
+# mode: check
+
+uses console
+
+println (0.0 / 0.0)

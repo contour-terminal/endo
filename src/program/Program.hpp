@@ -18,6 +18,7 @@
 #include <frontend/check/EffectRules.hpp>
 #include <frontend/check/Modules.hpp>
 #include <program/Library.hpp>
+#include <proving/Proving.hpp>
 #include <runtime/Session.hpp>
 
 namespace endo::program
@@ -38,7 +39,16 @@ enum class RejectionKind : uint8_t
 {
     Mistake,      ///< The source has errors.
     NotSupported, ///< The source is correct as far as it is checked, but uses what cannot be compiled yet.
+    NotProven,    ///< It needs a proof, see ProofRequest, and has none.
     Defect,       ///< The compiler made a mistake.
+};
+
+/// Which proofs a program needs before it runs.
+struct ProofRequest
+{
+    proving::ProofDemand demand {}; ///< For which files. One with the line `requires proof` always needs one.
+    /// Gives the solver, and is only called if something needs a proof. Without one, nothing is proven.
+    proving::SolverFactory solver;
 };
 
 /// A source without a program.
@@ -56,6 +66,8 @@ struct Rejection
 /// @param modules Finds the modules.
 /// @param library Has the modules of the library. It is only asked for those that the program uses.
 /// @param effects Whether effects and endings are checked.
+/// @param interrupts Where the program looks for Ctrl-C.
+/// @param proofs What has to be proven. What is not is a mistake, and then there is no program.
 /// @param interrupts Where the program asks for Ctrl-C. The library always does so only in long runs.
 /// @return The program, or why there is none.
 [[nodiscard]] std::expected<Program, Rejection> compile(
@@ -64,7 +76,8 @@ struct Rejection
     frontend::ModuleSource& modules,
     LibraryModules& library,
     frontend::EffectChecks effects = frontend::DefaultEffectChecks,
-    codegen::InterruptChecks interrupts = codegen::InterruptChecks::InLongRuns);
+    codegen::InterruptChecks interrupts = codegen::InterruptChecks::InLongRuns,
+    ProofRequest const& proofs = {});
 
 /// Makes a program of compiled modules.
 /// @param modules The modules in the order in which they run.

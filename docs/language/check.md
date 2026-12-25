@@ -117,6 +117,9 @@ has to show that it gives a positive number.
   is not a part of a list or union, write a `decreases` with a number, or with several as `(a, b)`.
 - It says nothing about what files, programs and the network do, nor about memory: a program can still run out of it.
 
+A file with the line [`requires proof`](contracts.md#running-only-what-is-proven) is proven without the option, and then an
+`assume` without a proof is an error too. Such a file does not run without its proof.
+
 ## Correcting Files
 
 `endo check --fix` writes what is missing in a `uses` into the files. For this
