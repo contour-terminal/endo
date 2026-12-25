@@ -483,7 +483,7 @@ if(EMSCRIPTEN)
     set(_endo_isoline_binary_only ON)
 endif()
 # 7ce85274ea2b and isoline#544, without which a program does not link against musl.
-set(_endo_isoline_commit 580ffac648b25e9e3f1d78afd70b26b30da030a2)
+set(_endo_isoline_commit fbcec01c3c612eab4f8b55f693aeeae17801d558)
 # Isoline has to know about the sanitizer itself: it reserves more stack per nested call and tells
 # the sanitizer about its stack switches. So enable_sanitizers() is not applied to its targets.
 set(_endo_isoline_sanitize "")
@@ -495,7 +495,7 @@ endif()
 CPMAddPackage(
     NAME isoline
     URL https://github.com/contour-terminal/isoline/archive/${_endo_isoline_commit}.tar.gz
-    URL_HASH SHA256=65282d2981753271e5b9ce683d5a29d7b538faf8cd772847326497b21a6fddf5
+    URL_HASH SHA256=66680527ba3a82c8588521af95f6b9ce25838ac06ee1f39011b8787e24265844
     EXCLUDE_FROM_ALL YES
     SYSTEM YES
     OPTIONS

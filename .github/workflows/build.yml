@@ -214,13 +214,16 @@ jobs:
   static-build:
     runs-on: ubuntu-latest
     name: "Linux static x86_64"
-    container: alpine:3.24
+    container:
+      image: alpine:3.24
+      # Something has to collect the programs that have ended, or they stay as zombies.
+      options: --init
 
     steps:
     - name: Install the tools
       run: |
         apk add --no-cache git bash clang${{ env.LLVM_VERSION }} clang${{ env.LLVM_VERSION }}-extra-tools lld${{ env.LLVM_VERSION }} g++ cmake ninja-build ccache python3 \
-          linux-headers perl file coreutils procps util-linux tzdata tar zstd
+          linux-headers perl file coreutils grep procps util-linux tzdata tar zstd
         echo /usr/lib/ninja-build/bin >> "$GITHUB_PATH"
         git config --global --add safe.directory '*'
 
