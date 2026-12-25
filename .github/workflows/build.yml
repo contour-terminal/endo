@@ -232,8 +232,8 @@ jobs:
       with:
         fetch-depth: 0  # full history + tags so the version is derived correctly
 
-    - name: Cache what was compiled
-      uses: actions/cache@v4
+    - name: Get what was compiled before
+      uses: actions/cache/restore@v4
       with:
         path: .ccache
         key: ccache-linux-musl-${{ github.sha }}
@@ -257,6 +257,14 @@ jobs:
         CCACHE_DIR: ${{ github.workspace }}/.ccache
         CCACHE_MAXSIZE: 1G
       run: cmake --build build/static -- -k 0
+
+    # Also if something did not compile or a test fails: everything once more takes two hours.
+    - name: Keep what was compiled
+      if: always()
+      uses: actions/cache/save@v4
+      with:
+        path: .ccache
+        key: ccache-linux-musl-${{ github.sha }}-${{ github.run_attempt }}
 
     - name: Verify static binary
       run: |
