@@ -44,8 +44,8 @@ using FeedItem = std::variant<FeedText, FeedNotice>;
 class PromptFeed
 {
   public:
-    /// @param frontEnd Reads the lines; must outlive this object.
-    explicit PromptFeed(PromptFrontEnd const& frontEnd) noexcept: _frontEnd { &frontEnd } {}
+    /// @param reader Tells what the lines are; must outlive this object.
+    explicit PromptFeed(PromptTextReader const& reader) noexcept: _reader { &reader } {}
 
     /// Adds a line.
     /// @param line The line, without its line break.
@@ -75,11 +75,13 @@ class PromptFeed
     [[nodiscard]] bool isEndedBefore(std::string const& line) const;
     [[nodiscard]] std::optional<FeedItem> endRefused();
     [[nodiscard]] bool canEndText(std::string_view line) const;
+    void noteRefusedHereDocument();
 
-    PromptFrontEnd const* _frontEnd; ///< Never null.
+    PromptTextReader const* _reader; ///< Never null.
     std::string _text;               ///< The lines so far that belong together.
     State _state {};                 ///< What they wait for.
-    /// If only the end word of a here-document is missing: all words that can be that. Else empty.
+    /// If the text ends in a here-document, also in that of a refused line: all words that can end it. Else
+    /// empty.
     std::set<std::string, std::less<>> _endWords;
     std::optional<std::string> _line; ///< The newest line, if it is not in the text yet.
     bool _isAtEnd = false;            ///< Whether no line follows.
