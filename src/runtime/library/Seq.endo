@@ -18,7 +18,7 @@ let take (count: i64) (elements: seq<'a>): list<'a>
             taken <- element :: taken
             missing <- missing - 1
             if missing <= 0 then break
-    reverse taken
+    turned taken
 
 /// Runs a sequence to its end.
 /// @return Its elements.
@@ -28,7 +28,7 @@ let toList (elements: seq<'a>): list<'a>
     let mut taken: list<'a> = []
     for element in elements do
         taken <- element :: taken
-    reverse taken
+    turned taken
 
 /// Runs a sequence to its end and calls a function with each element, as soon as it is there.
 let each (action: 'a -> unit) (elements: seq<'a>): unit

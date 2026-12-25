@@ -2741,6 +2741,7 @@ namespace
                 { .name = "sort", .meaning = &Walk::callReordered },
                 { .name = "sortBy", .meaning = &Walk::callReordered },
                 { .name = "take", .meaning = &Walk::callPart },
+                { .name = "turned", .meaning = &Walk::callReordered },
                 { .name = "Size.fromBytes", .meaning = &Walk::callUnits<1> },
                 { .name = "Size.fromKB", .meaning = &Walk::callUnits<1024> },
                 { .name = "Size.fromMB", .meaning = &Walk::callUnits<1024 * 1024> },

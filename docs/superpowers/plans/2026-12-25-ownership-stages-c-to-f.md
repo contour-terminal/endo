@@ -221,7 +221,12 @@ by one now. The pass in miniature has no loops, functions as values and tail cal
 that several threads change need atomic operations. And the price stays: a mistake of our compiler can then corrupt the
 memory of a program, which is impossible today.
 
+**Afterwards**, `map` and the others no longer copy their result a second time to turn it around. `map` now takes 52 ms
+instead of 73, and `filter` 45 instead of 58, which is what "collected" says above.
+
 ## Outline of (e) and (f)
+
+Stage (e) has [a plan of its own](2026-12-26-ownership-stage-e.md).
 
 - **(e)** Last uses and releases as a pass in front of the code generator; objects in linear memory (about 700 lines of
   `runtime.wat`, nine files of `src/codegen`, the inside of `Values`); function values as numbers in a table; a collection

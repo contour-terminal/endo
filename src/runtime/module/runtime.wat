@@ -1505,6 +1505,20 @@
   ;; ---- Lists
 
   ;; The built-in length: how many elements $list has.
+  ;; The list in the opposite order, with the same cells; see `turned` in Natives.endoi.
+  (func (export "turned") (param $list (ref null $cell)) (result (ref null $cell))
+    (local $result (ref null $cell)) (local $next (ref null $cell))
+    (block $end
+      (loop $again
+        (br_if $end (ref.is_null (local.get $list)))
+        (call $count)
+        (local.set $next (struct.get $cell $tail (local.get $list)))
+        (struct.set $cell $tail (local.get $list) (local.get $result))
+        (local.set $result (local.get $list))
+        (local.set $list (local.get $next))
+        (br $again)))
+    (local.get $result))
+
   (func (export "length") (param $list (ref null $cell)) (result i64)
     (local $length i64) (local $rest i32)
     (local.set $rest (global.get $countdown))

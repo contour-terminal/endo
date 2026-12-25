@@ -280,6 +280,7 @@ namespace
         { .name = "tryU32", .home = InPlace, .import = {}, .marks = {} },
         { .name = "tryU64", .home = InPlace, .import = {}, .marks = {} },
         { .name = "tryU8", .home = InPlace, .import = {}, .marks = {} },
+        { .name = "turned", .home = RuntimeModule, .import = "turned", .marks = {} },
         { .name = "which", .home = Host, .import = {}, .marks = {} },
         { .name = "wrappingAdd", .home = InPlace, .import = {}, .marks = {} },
         { .name = "wrappingDiv", .home = InPlace, .import = {}, .marks = DivisionMark },
