@@ -171,6 +171,9 @@ A line of the file can say something else. It stands before the first statement,
 - `requires proof` counts for the file and for all modules that it imports. `endo check` proves such a file without an
   option.
 - `endo --proven FILE` asks for a proof also of files that say `without proof`.
+- The running program computes the proven checks all the same. So if the prover ever made a mistake, the program would stop
+  instead of going on with something wrong. `endo --omit-proven-checks FILE` leaves them out, for a program that has to be
+  as fast as possible. What is not proven keeps its checks, and so does each `requires` of a module.
 - An `assume` and a condition that is [only read so far](#what-does-not-work-yet) need `without proof`, since nothing
   proves them. So does a loop or recursion that is not shown to end, unless the file says `uses diverge`.
 - The prompt, `endo -c` and session files such as `init.endo` run without a proof.
@@ -242,9 +245,11 @@ If neither helps, `without proof` lets the file run with its checks.
 - A `fun` that is passed on checks its condition each time it is called. For one with a single parameter, `--prove` knows
   what it gets from `map`, `filter`, `each`, `forall`, `exists`, `find`, `groupBy` and `sortBy`: the elements of the list,
   as in `map (fun (x: i64 where self > 0) -> 10 / x) xs`. If any other function calls it, nothing proves its condition.
-- A `where` inside of another type than a list, as in `option<(i64 where self > 0)>`, or in the type of a field of a
-  generic type is read, but not checked. A program with one does not run. Give the type a name, as in
-  `type Port = i64 where …`. The same goes for a `let mut` at the top level of a module or of the prompt, and for the
+- A `where` inside of another type than a list, as in `option<(i64 where self > 0)>`, or around a type variable, as in
+  `type Box<'a> = { value: 'a where … }`, is read, but not checked. A program with one does not run. Give the type a
+  name, as in `type Port = i64 where …`: then `option<Port>`, `(str, Port)` and `Box<Port>` work, and `--prove` knows the
+  condition of what comes out of them.
+- The same goes for the condition of a `let mut` at the top level of a module or of the prompt, and for that of the
   elements of a list in a file that declares a type `list` of its own.
 - A type with a value parameter, as in `type Below<'n: i64> = i64 where self < 'n`, is read, but not checked either.
 - Only what stands below a type can make a value of it with `Port n` or `tryPort n`. A program that does so above the

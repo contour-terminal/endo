@@ -52,6 +52,9 @@ struct TypedFile
     /// The type of every expression and pattern. A TypeVariable in it is one of the definition at the top
     /// level around it, see Generics.
     std::unordered_map<syntax::NodeId, typedtree::TypeId> typeOf;
+    /// The expressions and patterns whose values are of a type with a condition, such as `Port`, with its
+    /// name. Not for one with arguments. `typeOf` only has the type that it is made of.
+    std::unordered_map<syntax::NodeId, TypeName> conditions;
     /// For every use of something generic, at the node that has its target: what each variable stands for.
     std::unordered_map<syntax::NodeId, std::vector<typedtree::TypeId>> typeArguments;
     /// For every expression whose type is a function that takes or changes an argument: what it does with

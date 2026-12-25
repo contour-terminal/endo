@@ -32,6 +32,14 @@ bool TypeAliases::isIn(TermId type) const
                                [&](TermId part) { return aliasOf(part) != nullptr; });
 }
 
+std::optional<TypeName> TypeAliases::nameIfAlias(TermId type) const
+{
+    auto const resolved = _unifier.resolve(type);
+    if (aliasOf(resolved) == nullptr || !_unifier.parts(resolved).empty())
+        return std::nullopt;
+    return _unifier.nameOf(resolved);
+}
+
 TermId TypeAliases::baseOf(TermId type, DeclaredAlias const& alias) const
 {
     // The type itself comes first in the type of this function, so its arguments are the variables in order.

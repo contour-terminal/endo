@@ -164,14 +164,15 @@ class ScriptedSolver final: public verifier::Solver
     files.addFile("/w/Waived.endo", "without proof\nlet fifth (n: i64): i64 = n / 5\n");
     files.addFile("/w/Proven.endo", "requires proof\nlet third (n: i64): i64 = n / 3\n");
     auto modules = frontend::FileModuleSource { files, {} };
-    auto const result = program::compile(
-        "/w/t.endo",
-        std::move(source),
-        modules,
-        program::EmbeddedLibrary::instance(),
-        frontend::DefaultEffectChecks,
-        codegen::InterruptChecks::InLongRuns,
-        { .demand = demand, .solver = [&] { return std::make_unique<ScriptedSolver>(answer); } });
+    auto const result = program::compile("/w/t.endo",
+                                         std::move(source),
+                                         modules,
+                                         program::EmbeddedLibrary::instance(),
+                                         frontend::DefaultEffectChecks,
+                                         codegen::InterruptChecks::InLongRuns,
+                                         { .choice = { .demand = demand }, .solver = [&] {
+                                              return std::make_unique<ScriptedSolver>(answer);
+                                          } });
     if (result)
         return {};
     CHECK(result.error().kind == program::RejectionKind::NotProven);
@@ -203,6 +204,70 @@ TEST_CASE("Program.what_needs_a_proof_does_not_run_without_one")
     CHECK(messagesFor(Plain, ProofDemand::UnlessWaived, Answer::Proven).empty());
     CHECK(messagesFor(Waiving, ProofDemand::UnlessWaived, Answer::Unknown).empty());
     CHECK(messagesFor(Waiving, ProofDemand::WholeProgram, Answer::Unknown).starts_with("/w/t.endo:3:23: "));
+}
+
+namespace
+{
+
+/// A prover with a mistake: it says of every check that it cannot fail.
+class WrongSolver final: public verifier::Solver
+{
+  public:
+    [[nodiscard]] std::string identity() const override { return "wrong"; }
+
+    [[nodiscard]] std::expected<verifier::Verdict, verifier::SolverError> decide(
+        verifier::Terms const& /*terms*/, verifier::Question const& question) override
+    {
+        auto const isCheck = question.kind == verifier::QuestionKind::Check;
+        return verifier::Verdict { .answer = isCheck ? verifier::Answer::Proven : verifier::Answer::Unknown,
+                                   .example = {},
+                                   .reason = {} };
+    }
+};
+
+} // namespace
+
+TEST_CASE("Program.only_omitted_checks_trust_the_prover")
+{
+    auto const outcomeWith = [](std::string source, proving::ProvenChecks checks) {
+        auto files = moduleFiles();
+        files.addFile("/w/Limits.endo",
+                      "let next (n: i64): i64\n    requires n < 10\n  = n + 9223372036854775807\n");
+        auto modules = frontend::FileModuleSource { files, {} };
+        auto result =
+            program::compile("/w/t.endo",
+                             std::move(source),
+                             modules,
+                             program::EmbeddedLibrary::instance(),
+                             frontend::DefaultEffectChecks,
+                             codegen::InterruptChecks::InLongRuns,
+                             { .choice = { .demand = proving::ProofDemand::UnlessWaived, .checks = checks },
+                               .solver = [] { return std::make_unique<WrongSolver>(); } });
+        for (auto const& each: result ? std::vector<frontend::Diagnostic> {} : result.error().diagnostics)
+            UNSCOPED_INFO(program::toLine(each));
+        REQUIRE(result.has_value());
+        auto host = TestHost {};
+        auto session = runtime::Session::create({}, host);
+        REQUIRE(session.has_value());
+        auto const ending = program::run(*session, *std::move(result));
+        REQUIRE(ending.has_value());
+        auto const [code, message] = program::exitOf(*ending, "t.endo");
+        return std::format("{}exit {}{}{}", host.output, code, message.empty() ? "" : " ", message);
+    };
+    using enum proving::ProvenChecks;
+    constexpr auto Wrong =
+        "uses console\nlet next (n: i64): i64 = n + 1\nprintln (next 9223372036854775807)\n";
+    CHECK(outcomeWith(Wrong, Kept).starts_with("exit 1 /w/t.endo:2:26: check failed: "));
+    CHECK(outcomeWith(Wrong, Omitted) == "-9223372036854775808\nexit 0");
+
+    // A file without a proof keeps all of its checks.
+    constexpr auto Waived = "uses console\nwithout proof\nlet next (n: i64): i64 = n + 1\n"
+                            "println (next 9223372036854775807)\n";
+    CHECK(outcomeWith(Waived, Omitted).contains("check failed: "));
+
+    // Others can call the function of a module, so its 'requires' stays.
+    constexpr auto Importing = "uses console\nimport Limits\nprintln (Limits.next 10)\n";
+    CHECK(outcomeWith(Importing, Omitted).starts_with("exit 1 /w/Limits.endo:2:"));
 }
 
 TEST_CASE("Program.a_proof_covers_the_modules_that_a_file_needs")

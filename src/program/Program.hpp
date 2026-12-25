@@ -46,7 +46,9 @@ enum class RejectionKind : uint8_t
 /// Which proofs a program needs before it runs.
 struct ProofRequest
 {
-    proving::ProofDemand demand {}; ///< For which files. One with the line `requires proof` always needs one.
+    /// For which files, and what becomes of their checks. A file with the line `requires proof` always needs
+    /// one.
+    proving::ProofChoice choice;
     /// Gives the solver, and is only called if something needs a proof. Without one, nothing is proven.
     proving::SolverFactory solver;
 };

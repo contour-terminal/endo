@@ -835,12 +835,61 @@ TEST_CASE("verifier.types_with_a_condition")
         { "type P = i64 where self >= 0\nlet f (p: P): i64 = 100 / p\n", "overflow, divisionByZero!" },
         { "type P = i64 where self > 0\nlet f (): P = P 1\nlet g () = 100 / f ()\n",
           "where, overflow, divisionByZero" },
+        // Also one that is a part of something else.
+        { "type P = i64 where self > 0\ntype B<'a> = { x: 'a }\nlet f (b: B<P>): i64 = 100 / b.x\n",
+          "overflow, divisionByZero" },
+        { "type P = i64 where self >= 0\ntype B<'a> = { x: 'a }\nlet f (b: B<P>): i64 = 100 / b.x\n",
+          "overflow, divisionByZero!" },
+        { "type P = i64 where self > 0\ntype B<'a> = { x: 'a }\nlet f (b: B<i64>): i64 = 100 / b.x\n",
+          "overflow, divisionByZero!" },
+        { "type P = i64 where self > 0\ntype B<'a> = { x: 'a }\nlet f (b: B<P>): i64 =\n    let { x = p } = "
+          "b\n"
+          "    100 / p\n",
+          "overflow, divisionByZero" },
+        { "type P = i64 where self > 0\nlet f (o: option<P>): i64 =\n    match o with\n"
+          "    | Some p -> 100 / p\n    | None -> 0\n",
+          "overflow, divisionByZero" },
+        { "type P = i64 where self > 0\nlet f (r: result<i64, P>): i64 =\n    match r with\n"
+          "    | Ok p -> 100 / p\n    | Error _ -> 0\n",
+          "overflow, divisionByZero!" },
+        { "type P = i64 where self > 0\nlet f (r: result<i64, P>): i64 =\n    match r with\n"
+          "    | Ok _ -> 0\n    | Error p -> 100 / p\n",
+          "overflow, divisionByZero" },
+        { "type P = i64 where self > 0\nlet f (t: (i64, P)): i64 =\n    let (n, p) = t\n    n % p\n",
+          "divisionByZero" },
+        { "type P = i64 where self > 0\nlet f (t: (i64, P)): i64 =\n    let (n, p) = t\n    p % n\n",
+          "divisionByZero!" },
+        { "type P = i64 where self > 0\nlet f (xs: list<P>): i64 =\n    match xs with\n"
+          "    | p :: _ -> 100 / p\n    | [] -> 0\n",
+          "overflow, divisionByZero" },
+        // Where one alternative is a plain number, the name stands for one.
+        { "type P = i64 where self > 0\nlet f (r: result<P, i64>): i64 =\n    match r with\n"
+          "    | Ok n | Error n -> 100 / n\n",
+          "overflow, divisionByZero!" },
+        { "type P = i64 where self > 0\nlet f (o: option<P>): bool =\n    match o with\n"
+          "    | Some p when 100 / p > 7 -> true\n    | _ -> false\n",
+          "overflow, divisionByZero" },
+        { "type P = i64 where self > 0\nlet f (xs: list<P>) =\n    for p in xs do ignore (100 / p)\n",
+          "overflow, divisionByZero" },
+        { "type P = i64 where self > 0\nlet f (xs: list<P>) = xs |> map (fun p -> 100 / p)\n",
+          "overflow, divisionByZero" },
+        // The function comes first here, and nothing says yet that it gets more than a number.
+        { "type P = i64 where self > 0\nlet f (xs: list<P>) = map (fun p -> 100 / p) xs\n",
+          "overflow, divisionByZero!" },
+        // That it has a part follows only where the pattern matches.
+        { "type P = i64 where self > 0\nlet f (o: option<P>): bool =\n    match o with\n"
+          "    | Some _ -> true\n    | None ->\n        assert 1 == 2\n        true\n",
+          "assert!" },
         // The condition itself calls what stands in front of the type, with a value that nobody has looked at
         // yet.
         { "let isGood (p: P): bool = 100 / p != 7\ntype P = i64 where isGood self && self != 0\n",
           "overflow, divisionByZero!" },
         { "let isGood (p: P): bool = p != 0 && 100 / p != 7\ntype P = i64 where isGood self\n",
           "overflow, divisionByZero" },
+        { "let isGood (o: option<P>): bool =\n    match o with\n    | Some p -> 100 / p != 7\n    | None -> "
+          "true\n"
+          "type P = i64 where isGood (Some self) && self != 0\n",
+          "overflow, divisionByZero!" },
         // In a signature, it belongs to the caller of the function, or to the function.
         { "let f (p: i64 where self > 0): i64 = 100 / p\nlet g () = f 1\n",
           "requires, overflow, divisionByZero" },
@@ -904,6 +953,26 @@ TEST_CASE("verifier.types_with_a_condition")
           "overflow, divisionByZero!" },
         { "type S = | A of (i64 where self > 0) | B of i64\nlet f () = [A 1; B 0]\n", "where" },
         { "type S = | A of (i64 where self > 0) | B of i64\nlet f () = [A 0; B 1]\n", "where!" },
+        // Also in a generic type
+        { "type G<'a> = { width: i64 where self > 0; cells: list<'a> }\n"
+          "let f (g: G<str>): i64 = length g.cells / g.width\n",
+          "overflow, divisionByZero" },
+        { "type G<'a> = { width: i64 where self >= 0; cells: list<'a> }\n"
+          "let f (g: G<str>): i64 = length g.cells / g.width\n",
+          "overflow, divisionByZero!" },
+        { "type G<'a> = { width: i64 where self > 0; cells: list<'a> }\n"
+          "let f () = { width = 1; cells = [\"x\"] }\n",
+          "where" },
+        { "type G<'a> = { width: i64 where self > 0; cells: list<'a> }\n"
+          "let f () = { width = 0; cells = [\"x\"] }\n",
+          "where!" },
+        { "type G<'a> = { width: i64 where self > 0; cells: list<'a> }\n"
+          "let f (g: G<'a>): i64 = 100 / g.width\n",
+          "overflow, divisionByZero" },
+        { "type S<'a> = | A of (i64 where self > 0) | B of 'a\nlet f (s: S<i64>) =\n    match s with\n"
+          "    | A n -> 100 / n\n    | B n -> 100 / n\n",
+          "overflow, divisionByZero, overflow, divisionByZero!" },
+        { "type S<'a> = | A of (i64 where self > 0) | B of 'a\nlet f () = [A 0; B 1]\n", "where!" },
         // Not in front of the type, since its condition can call that.
         { "let isGood (r: R): bool = 100 / r.d != 7\ntype R = { d: i64 } where isGood self && self.d != 0\n",
           "overflow, divisionByZero!" },

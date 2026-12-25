@@ -19,7 +19,9 @@ class TTY;
 namespace endo::engine
 {
 
+using proving::ProofChoice;
 using proving::ProofDemand;
+using proving::ProvenChecks;
 
 /// Compiles and runs a file: `endo FILE ARGUMENTS`.
 ///
@@ -31,14 +33,15 @@ using proving::ProofDemand;
 /// @param path The file.
 /// @param arguments What the program sees as `args`.
 /// @param moduleFolders The folders where imports are looked for after that of the file.
-/// @param demand What has to be proven before the program starts. If something is not, it does not start.
+/// @param proofs What has to be proven before the program starts, and what becomes of the proven checks. If
+///               something is not proven, it does not start. In a typed tree nothing is, so all checks stay.
 /// @return The exit code: 0 if the program ran to its end, its own if it ended itself, 130 after Ctrl-C, 141
 ///         if it was stopped because nobody reads its output any more, and
 ///         1 in every other case.
 [[nodiscard]] int runFile(std::string_view path,
                           std::vector<std::string> const& arguments,
                           std::vector<std::filesystem::path> const& moduleFolders,
-                          ProofDemand demand = ProofDemand::WhereAsked);
+                          ProofChoice proofs = {});
 
 /// The same on another terminal, for tests. What the engine itself has to say still goes to the standard
 /// error of the process.
@@ -46,23 +49,23 @@ using proving::ProofDemand;
 /// @param path As above.
 /// @param arguments As above.
 /// @param moduleFolders As above.
-/// @param demand As above.
+/// @param proofs As above.
 /// @return As above.
 [[nodiscard]] int runFile(TTY& tty,
                           std::string_view path,
                           std::vector<std::string> const& arguments,
                           std::vector<std::filesystem::path> const& moduleFolders = {},
-                          ProofDemand demand = ProofDemand::WhereAsked);
+                          ProofChoice proofs = {});
 
 /// Runs all that comes from standard input as one script in the strict language: `endo < FILE`. If it has a
 /// mistake, one more line names `endo -c`, since many expect lines as at the prompt here.
 /// @param arguments What the program sees as `args`.
 /// @param moduleFolders The folders where imports are looked for after the working directory.
-/// @param demand As for runFile().
+/// @param proofs As for runFile().
 /// @return As runFile().
 [[nodiscard]] int runInput(std::vector<std::string> const& arguments,
                            std::vector<std::filesystem::path> const& moduleFolders,
-                           ProofDemand demand = ProofDemand::WhereAsked);
+                           ProofChoice proofs = {});
 
 /// Reads lines from standard input and runs each as if it was typed at the prompt: the hidden command
 /// `endo --lines`. A line that is incomplete goes on in the next one, and an

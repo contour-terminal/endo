@@ -303,6 +303,7 @@ std::expected<ProofCounts, verifier::SolverError> addProofErrors(CheckResult& fi
         if (!proofs)
             return std::unexpected { proofs.error() };
         counts = addProofs(file, *proofs, assumptions);
+        counts.table = verifier::tableOf(*file.tree, *proofs);
     }
     if (auto const found = findEndings(file, modules, solver); !found)
         return std::unexpected { found.error() };

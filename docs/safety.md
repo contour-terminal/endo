@@ -111,6 +111,8 @@ This is a borrow checker without lifetimes to write. See [Ownership](language/ow
   for session files such as `init.endo`.
 - **A script can go without:** the line `without proof` in the file, or `endo --unproven FILE`. The same places are then
   checked while it runs, and a wrong one stops the script there.
+- **Proven checks stay, too:** the running program still computes them, in case the prover itself is ever wrong.
+  `endo --omit-proven-checks FILE` leaves them out, for speed.
 - **A script can insist:** with `requires proof`, it never runs unproven, not even with `--unproven`.
 
 ## What a Proof Does Not Cover

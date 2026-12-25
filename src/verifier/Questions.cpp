@@ -2355,7 +2355,9 @@ namespace
         {
             auto const* const named = std::get_if<NamedType>(&tree().types()[type]);
             // What is looked at again belongs to a condition, which must not count on itself.
-            if (named == nullptr || !named->arguments.empty() || _mode == Mode::Recall || _tree != _own)
+            // The condition of a whole generic value is generic, too; that of a part never is.
+            auto const isGeneric = named != nullptr && part.empty() && !named->arguments.empty();
+            if (named == nullptr || isGeneric || _mode == Mode::Recall || _tree != _own)
                 return terms().truth(true);
             auto const module = _modules.find(named->module);
             auto const isOther =

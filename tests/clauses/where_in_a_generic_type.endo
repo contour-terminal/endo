@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: A field of a generic type can have a condition, and so can the part of a case
+# expect: 2 rows
+# expect: 50 0
+# mode: check
+
+uses console
+
+type Grid<'a> = { width: i64 where self > 0; cells: list<'a> }
+
+type Rate<'a> =
+    | Fixed of (i64 where self > 0)
+    | Other of 'a
+
+let rows (grid: Grid<'a>): i64 = length grid.cells / grid.width
+
+let shares (rate: Rate<str>): i64 =
+    match rate with
+    | Fixed n -> 100 / n
+    | Other _ -> 0
+
+println $"{rows { width = 2; cells = ["a"; "b"; "c"; "d"] }} rows"
+println $"{shares (Fixed 2)} {shares (Other "x")}"
