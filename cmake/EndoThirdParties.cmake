@@ -482,7 +482,8 @@ if(EMSCRIPTEN)
     set(ENDO_ISOLINE_LIBRARY isoline::binary)
     set(_endo_isoline_binary_only ON)
 endif()
-set(_endo_isoline_commit 7ce85274ea2bef13bf521a297724890c6dba1316)
+# 7ce85274ea2b and isoline#544, without which a program does not link against musl.
+set(_endo_isoline_commit 580ffac648b25e9e3f1d78afd70b26b30da030a2)
 # Isoline has to know about the sanitizer itself: it reserves more stack per nested call and tells
 # the sanitizer about its stack switches. So enable_sanitizers() is not applied to its targets.
 set(_endo_isoline_sanitize "")
