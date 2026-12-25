@@ -25,8 +25,11 @@ Endo has a new language, and files for older versions need changes.
   is a warning, and they run
 - Functions, loops and types can have [contracts](language/contracts.md). They are checked while a program runs, and
   `endo check --prove` proves that no check can fail
-- A file with the line `requires proof` runs only if all of it is proven, and `endo --proven FILE` asks that of any file
-- A loop or recursion that nothing shows to end needs `decreases …` or `uses diverge`
+- **`endo FILE` runs a file only if all of it is proven**: that no number gets too large, no index is wrong, and
+  everything ends. A file with the line `without proof` runs with its checks as before, and so does any file with
+  `endo --unproven FILE`. The prompt and `init.endo` need no proof
+- An operation on floating point numbers whose result is not a number, such as `0.0 / 0.0`, stops the program
+- A loop or recursion that nothing shows to end needs `decreases …` or `uses diverge`. Simple ones are found by the proof
 
 **Editors**
 

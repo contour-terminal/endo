@@ -198,16 +198,17 @@ std::string Layouter::run()
             _out.newline();
         }
     }
-    if (_file.proof && _file.proof->line > _copiedUpTo)
+    if (_file.proof && _file.proof->range.line > _copiedUpTo)
     {
-        if (auto const* const region = regionAt(_file.proof->line))
+        auto const& place = _file.proof->range;
+        if (auto const* const region = regionAt(place.line))
         {
-            copyRegion(*region, _file.proof->line, std::max<std::size_t>(region->on, _file.proof->endLine));
+            copyRegion(*region, place.line, std::max<std::size_t>(region->on, place.endLine));
         }
         else
         {
-            comments(*_file.proof);
-            _out.write("requires proof");
+            comments(place);
+            _out.write(_file.proof->wish == ProofWish::Required ? "requires proof" : "without proof");
             _out.newline();
         }
     }

@@ -139,13 +139,12 @@ It does not prove that `None` is right: nothing in the contract asks for that.
 
 ## Running Only What Is Proven
 
-`endo FILE` runs a file whether it is proven or not. With the line `requires proof`, it does not start before all of it is
-proven. The same goes for a program that imports such a module:
+`endo FILE` runs a file only if all of it is proven: that no number gets too large, no index is wrong, each `requires`
+holds, and everything ends. If something is not, it does not start:
 
 <!-- tests/docs/requires_proof.endo -->
 ```endo
 uses console
-requires proof
 
 let share (total: i64 where self >= 0) (people: i64): option<i64> =
     if people > 0 then Some (total / people)
@@ -160,17 +159,78 @@ println (share 7 0)
 With `: i64 = total / people` instead, there is no output, but the error of [`endo check --prove`](check.md#proving):
 
 ```text
-share.endo:4:61: this can divide by zero, for example with total = 0, people = 0 (look first whether the divisor is 0)
+share.endo:3:61: this can divide by zero, for example with total = 0, people = 0 (look first whether the divisor is 0)
+endo: share.endo did not start, since it is not proven; the line 'without proof' in it lets it run with checks, and so does: endo --unproven share.endo
 ```
 
-- The line stands before the first statement, behind `uses`. It counts for the file and for all modules that it imports.
-- `endo --proven FILE` asks the same of a file without the line. `endo check` proves a file with it without an option.
-- An `assume` and a condition that is [only read so far](#what-does-not-work-yet) are errors here, since nothing proves
-  them. So is a loop or recursion that is not shown to end, unless the file says `uses diverge`.
+A line of the file can say something else. It stands before the first statement, behind `uses`:
+
+| The file says | `endo FILE` | Another file that imports it |
+|---|---|---|
+| nothing | needs a proof | needs one, too |
+| `requires proof` | needs a proof, also with `--unproven` | can never run without one |
+| `without proof` | runs with its checks: a wrong number or index stops it at that place | needs none for it, unless it says `requires proof` itself |
+
+- `requires proof` counts for the file and for all modules that it imports. `endo check` proves such a file without an
+  option.
+- `endo --proven FILE` asks for a proof also of files that say `without proof`.
+- An `assume` and a condition that is [only read so far](#what-does-not-work-yet) need `without proof`, since nothing
+  proves them. So does a loop or recursion that is not shown to end, unless the file says `uses diverge`.
 - The prompt, `endo -c` and session files such as `init.endo` run without a proof.
 - What Z3 has shown is kept in the folder `endo/proofs` of your caches, such as `~/.cache`, so a program that has not
   changed starts without asking it again. You can delete that folder at any time.
 - The checks stay in the running program.
+
+### When a Proof Is Missing
+
+A right program can lack a proof, since Z3 sees only what the contracts say. Two things help:
+
+**A step in between.** An `assert` is proven by itself, and what follows can rest on it. Put it in front of the place
+that has no proof, and say what you know there:
+
+<!-- tests/docs/proof_step.endo -->
+```endo
+uses console
+
+/// The middle of two indices.
+let middle (low: i64) (high: i64): i64
+    requires 0 <= low
+    requires low <= high
+    ensures low <= result && result <= high
+  =
+    let half = (high - low) / 2
+    assert 0 <= half && half <= high - low
+    low + half
+
+println (middle 10 21)
+# => 15
+```
+
+**A fact as a function.** Its `ensures` is the fact, and its body the proof: what it calls, also itself for a smaller
+number, may be used. Whoever calls it knows the fact from there on:
+
+<!-- tests/docs/proof_lemma.endo -->
+```endo
+uses console
+
+/// A product of two numbers from 0 on is one, too.
+let productIsNatural (a: i32) (b: i32): unit
+    requires a >= 0 && b >= 0
+    ensures i64 a * i64 b >= 0
+  = ()
+
+let area (width: i32) (height: i32): i64
+    requires width >= 0 && height >= 0
+    ensures result >= 0
+  =
+    productIsNatural width height
+    i64 width * i64 height
+
+println (area 3 4)
+# => 12
+```
+
+If neither helps, `without proof` lets the file run with its checks.
 
 **What a proof does not cover:**
 

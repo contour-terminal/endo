@@ -12,8 +12,9 @@ No check is better than what it rests on. This page says what that is, and where
 - **Names and types.** A script with a mistake in them does not start.
 - **[Effects](effects.md).** A function does nothing outside of itself that its `uses` does not say, except for what a
   function that it is given does.
-- **[Contracts](contracts.md)**, but only with `endo check --prove` or in a file with `requires proof`: that no number
-  gets too large, no division is by zero, no index is wrong, each `requires` holds, and each loop ends.
+- **[Contracts](contracts.md#running-only-what-is-proven).** `endo FILE` proves that no number gets too large, no
+  division is by zero, no index is wrong, each `requires` holds, and each loop ends. A file with the line `without proof`,
+  the prompt and session files are only checked while they run.
 
 ## What Is Checked While It Runs
 

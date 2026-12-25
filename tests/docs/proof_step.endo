@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: An assert is a step of a proof
+# expect: 15
+# mode: check
+
+uses console
+
+/// The middle of two indices.
+let middle (low: i64) (high: i64): i64
+    requires 0 <= low
+    requires low <= high
+    ensures low <= result && result <= high
+  =
+    let half = (high - low) / 2
+    assert 0 <= half && half <= high - low
+    low + half
+
+println (middle 10 21)

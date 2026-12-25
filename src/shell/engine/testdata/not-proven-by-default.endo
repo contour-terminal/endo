@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# A file runs only if all of it is proven, unless somebody says otherwise
+
+uses console
+
+let share (total: i64 where self >= 0) (people: i64): i64 = total / people
+
+println (share 7 2)

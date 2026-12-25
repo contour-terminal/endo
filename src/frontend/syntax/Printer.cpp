@@ -608,7 +608,7 @@ std::string print(File const& file)
     if (file.proof)
     {
         writer.write(separator);
-        writer.write("(requires proof)");
+        writer.write(file.proof->wish == ProofWish::Required ? "(requires proof)" : "(without proof)");
         separator = "\n";
     }
     for (auto const& statement: file.statements)

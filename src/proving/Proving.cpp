@@ -318,7 +318,8 @@ std::expected<ProofCounts, verifier::SolverError> addProofErrors(CheckResult& fi
 std::vector<bool> needProof(std::span<ProgramFile const> files, ProofDemand demand)
 {
     auto needed = files | std::views::transform([&](ProgramFile const& file) {
-                      return demand == ProofDemand::WholeProgram || file.proof.has_value();
+                      return demand == ProofDemand::WholeProgram
+                             || (file.proof && file.proof->wish == frontend::syntax::ProofWish::Required);
                   })
                   | std::ranges::to<std::vector<bool>>();
     auto open = std::views::iota(std::size_t { 0 }, files.size())
@@ -338,6 +339,11 @@ std::vector<bool> needProof(std::span<ProgramFile const> files, ProofDemand dema
                     open.push_back(module);
                 }
     }
+    // What is only the usual thing does not count against a file that says something else.
+    if (demand == ProofDemand::UnlessWaived)
+        for (auto const index: std::views::iota(std::size_t { 0 }, files.size()))
+            if (!files[index].proof)
+                needed[index] = true;
     return needed;
 }
 

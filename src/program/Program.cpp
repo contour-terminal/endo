@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -80,9 +81,9 @@ namespace
 
     /// @param files The files of a program, each with a tree. Gets the errors about what is not proven.
     /// @return Why the program must not run; nothing if all that needs a proof has one.
-    [[nodiscard]] std::vector<Diagnostic> whatIsNotProven(std::vector<frontend::CheckResult>& files,
-                                                          frontend::EffectChecks effects,
-                                                          ProofRequest const& request)
+    [[nodiscard]] std::optional<Rejection> whatIsNotProven(std::vector<frontend::CheckResult>& files,
+                                                           frontend::EffectChecks effects,
+                                                           ProofRequest const& request)
     {
         auto const subjects = files | std::views::transform([](frontend::CheckResult const& file) {
                                   return proving::ProgramFile { .modules = { file.module },
@@ -94,13 +95,22 @@ namespace
         auto const first = std::ranges::find(needed, true);
         if (first == needed.end())
             return {};
+        auto const isWaivable =
+            request.demand == proving::ProofDemand::UnlessWaived
+            && std::ranges::none_of(proving::needProof(subjects, proving::ProofDemand::WhereAsked),
+                                    std::identity {});
+        auto const rejected = [&](std::vector<Diagnostic> reasons) {
+            return Rejection { .kind = RejectionKind::NotProven,
+                               .diagnostics = std::move(reasons),
+                               .isWaivable = isWaivable };
+        };
         auto const failed = [&](std::string_view reason) {
             auto const& file = files[static_cast<std::size_t>(first - needed.begin())];
-            return std::vector { Diagnostic { .severity = Severity::Error,
-                                              .message = std::format("nothing can be proven: {}", reason),
-                                              .file = file.file,
-                                              .range = file.proof.value_or(frontend::SourceRange {}),
-                                              .hint = {} } };
+            return rejected({ Diagnostic { .severity = Severity::Error,
+                                           .message = std::format("nothing can be proven: {}", reason),
+                                           .file = file.file,
+                                           .range = file.proof ? file.proof->range : frontend::SourceRange {},
+                                           .hint = {} } });
         };
         // Without them, nobody has looked for loops and recursion.
         if (effects != frontend::EffectChecks::On)
@@ -131,7 +141,7 @@ namespace
                                   : NoSolver);
             std::ranges::copy_if(file.diagnostics, std::back_inserter(unproven), isError);
         }
-        return unproven;
+        return unproven.empty() ? std::nullopt : std::optional { rejected(std::move(unproven)) };
     }
 
     /// The error of the code generator about a file.
@@ -184,9 +194,8 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
         return std::unexpected { Rejection { .kind = RejectionKind::NotSupported,
                                              .diagnostics = std::move(missing) } };
 
-    if (auto unproven = whatIsNotProven(files, effects, proofs); !unproven.empty())
-        return std::unexpected { Rejection { .kind = RejectionKind::NotProven,
-                                             .diagnostics = std::move(unproven) } };
+    if (auto unproven = whatIsNotProven(files, effects, proofs))
+        return std::unexpected { *std::move(unproven) };
 
     // The proven checks stay in the program too: a mistake of the verifier then ends it, and does nothing
     // worse.

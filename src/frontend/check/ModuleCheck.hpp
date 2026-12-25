@@ -57,9 +57,9 @@ struct CheckResult
     /// Where it declares or has `process` or `diverge`, in the order of the places. Without
     /// `effects`, only what it declares is known.
     std::vector<EffectUse> unlimitedEffects;
-    /// Its line `requires proof`; nothing if it has none. Then it must not run before all of it and of the
-    /// modules that it needs is proven.
-    std::optional<SourceRange> proof = std::nullopt;
+    /// What it says about its proof; nothing if it says nothing. With `requires proof` it must not run before
+    /// all of it and of the modules that it needs is proven.
+    std::optional<syntax::ProofLine> proof = std::nullopt;
 
     /// @return Whether the file and all modules that it needs have no errors.
     [[nodiscard]] bool isCorrect() const;
