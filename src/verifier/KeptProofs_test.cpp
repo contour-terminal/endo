@@ -69,7 +69,7 @@ using Outcome = std::pair<Answer, bool>;
 TEST_CASE("verifier.kept.what_was_shown_is_not_asked_again")
 {
     auto const files = InMemoryFileSystem {};
-    auto const start = Start { files };
+    auto const start = Start { .files = files };
     CHECK(start.ask(true) == Outcome { Answer::Proven, true });
     CHECK(start.ask(true) == Outcome { Answer::Proven, false });
     // Another question, another solver, and the same text with another meaning
@@ -94,7 +94,7 @@ TEST_CASE("verifier.kept.what_was_not_shown_is_asked_again")
 TEST_CASE("verifier.kept.a_damaged_file_only_costs_time")
 {
     auto files = InMemoryFileSystem {};
-    auto const start = Start { files };
+    auto const start = Start { .files = files };
     CHECK(start.ask(true).second);
     auto const file = std::string { "/cache/endo/proofs/a.proofs" };
     auto const whole = files.readFile(file).value_or("");
