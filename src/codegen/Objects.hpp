@@ -109,6 +109,10 @@ class Objects
     /// @return A constant global; or the error that it is not supported yet.
     [[nodiscard]] std::expected<GlobalRef, CompileError> constant(ObjectForm const& form);
 
+    /// @param layout The struct of some objects.
+    /// @return The function that makes such an object of values in generic form: `$pack` in runtime.wat.
+    [[nodiscard]] FunctionRef pack(ObjectLayout const& layout);
+
   private:
     /// What tells the forms used in one module apart: the module and the name of the type, the name of the
     /// case, and the number of fields, which is all that tells tuples apart.
@@ -127,6 +131,7 @@ class Objects
     /// The functions so far, by the runtime types of the fields: the struct does not tell an `i8` from a
     /// `u8`.
     std::map<std::vector<std::string_view>, FunctionRef> _unpack;
+    std::map<std::vector<std::string_view>, FunctionRef> _pack; ///< The same for pack().
 };
 
 /// How the elements of a list look in its cells.

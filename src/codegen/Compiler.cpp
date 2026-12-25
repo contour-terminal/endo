@@ -473,6 +473,7 @@ namespace
             .commands = module.takeCommands(),
             .tables = module.takeTables(),
             .session = std::move(session),
+            .usesThreads = module.threadPlaces() > 0,
             .debug = debugTablesOf(module),
         };
         for (auto const& function: builder.functions())

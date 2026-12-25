@@ -70,7 +70,8 @@ constexpr auto Samples = std::to_array<Sample>({
                  "at the top level -> write fun x -> … here",
       .right = "let g (x: i64) = x\nlet f () = [1] |> Thread.map g" },
     { .wrong = "let f () = Thread.map",
-      .message = "1:12 'Thread.map' has to get its function here -> write Thread.map (fun x -> …)",
+      .message = "1:12 'Thread.map' has to get all of its arguments here -> write a function around it, such "
+                 "as fun xs -> …",
       .right = "let f (xs: list<i64>) = Thread.map (fun x -> x + 1) xs" },
     { .wrong = "let f () = [1] |> Thread.map (fun x -> fun y -> x + y)",
       .message = "1:19 'Thread.map' copies what its threads get and give, but this has a function -> only "

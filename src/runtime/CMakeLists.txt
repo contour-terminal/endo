@@ -153,6 +153,7 @@ if(ENDO_USE_ISOLINE)
         Session.cpp
         Session.hpp
         SessionHost.cpp
+        Threads.cpp
         SessionHost.hpp
         SharedModule.cpp
         SharedModule.hpp

@@ -208,7 +208,9 @@ namespace
         auto display = displayOf(tty, system.highlighters());
         auto const ending = system.createSession(host, &display).and_then([&](runtime::Session session) {
             auto const catcher = InterruptCatcher { IgnoredInterrupt::StaysIgnored };
-            return program::run(session, *std::move(program));
+            return program::run(session, *std::move(program), [&system](runtime::Host& threadHost) {
+                return system.createThreadSession(threadHost);
+            });
         });
         // What the program printed comes before why it failed.
         std::ignore = host.flush();

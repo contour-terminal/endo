@@ -20,6 +20,7 @@
 #include <runtime/Interrupts.hpp>
 #include <runtime/SessionHost.hpp>
 #include <runtime/ShellProperties.hpp>
+#include <runtime/Threads.hpp>
 #include <runtime/ValueDisplay.hpp>
 
 namespace endo::runtime
@@ -44,6 +45,21 @@ struct RuntimeCalls
     isoline::api::FuncAddr callDescribed = 0; ///< `call_described`.
     isoline::api::FuncAddr obey = 0;          ///< `obey`.
     isoline::api::FuncAddr phase = 0;         ///< `phase`.
+    isoline::api::FuncAddr callCopied = 0;    ///< `call_copied`.
+};
+
+/// What a module exports for a function that goes to threads, see LoweringThreads.cpp.
+struct ThreadPlace
+{
+    isoline::api::Function make; ///< Makes the function of what it uses from outside.
+    isoline::api::Value kinds;   ///< The kinds of objects that can cross.
+};
+
+/// The function for threads that a session made last. It is likely to be the next one as well.
+struct MadeFunction
+{
+    std::shared_ptr<ThreadFunction const> function; ///< Which one; null if there is none.
+    std::optional<isoline::api::OwnedRoot> value;   ///< Its value.
 };
 
 /// Function values by a name, such as that of the property of the shell that they were set as. They live
@@ -80,6 +96,11 @@ struct HostServices
     /// Finds what is constant in a `command` by the number of its module and its own there; null if there is
     /// none.
     std::function<codegen::CommandDescription const*(int32_t module, int32_t command)> const& findCommand;
+    Threads& threads;           ///< Runs functions on other threads.
+    MadeFunction& madeFunction; ///< The function for threads that was made last.
+    /// Finds what a module exports for a function that goes to threads, by the number of the module and that
+    /// of the function there. What it returns belongs to the scope of the caller.
+    std::function<std::optional<ThreadPlace>(int32_t module, int32_t place)> const& findThreadPlace;
     /// What running commands needs; nothing if the session cannot run any. Its `takeInterrupt` is not used.
     std::optional<commands::Services> const& commands;
 };

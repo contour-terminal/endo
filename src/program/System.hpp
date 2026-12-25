@@ -100,6 +100,13 @@ class System
         runtime::ShellProperties* properties = nullptr,
         isoline::debug::Debugger* debugger = nullptr);
 
+    /// Creates a session for another thread. It has a system of its own with the same surroundings, so that
+    /// it shares only what is made for that: the environment variables, the working directory and the like.
+    /// @param host Where it writes.
+    /// @return The session; or why there is none.
+    [[nodiscard]] std::expected<runtime::ThreadSession, std::string> createThreadSession(
+        runtime::Host& host) const;
+
     /// @return The languages that commands highlight.
     [[nodiscard]] core::tui::SyntaxHighlighterRegistry const& highlighters() const noexcept
     {

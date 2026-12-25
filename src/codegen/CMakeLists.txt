@@ -36,6 +36,7 @@ add_library(endo-codegen STATIC
     LoweringPrompt.cpp
     LoweringSequences.cpp
     LoweringStrings.cpp
+    LoweringThreads.cpp
     ModuleBuilder.cpp
     ModuleBuilder.hpp
     Numbers.cpp

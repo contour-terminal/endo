@@ -310,6 +310,29 @@ FunctionRef Objects::unpack(ObjectLayout const& layout)
     return _unpack.emplace(std::move(key), code.ref()).first->second;
 }
 
+FunctionRef Objects::pack(ObjectLayout const& layout)
+{
+    auto key =
+        layout.fields | std::views::transform(&Representation::runtimeType) | std::ranges::to<std::vector>();
+    if (auto const known = _pack.find(key); known != _pack.end())
+        return known->second;
+
+    // Its parameters: the descriptor, the values, and where the first one stands.
+    auto& code = _module.builder().addFunction(_module.runtimeType("pack"), "pack");
+    code.emit(LocalGet, code.parameter(0));
+    for (auto const& [index, field]: std::views::zip(std::views::iota(0), layout.fields))
+    {
+        code.emit(LocalGet, code.parameter(1));
+        code.emit(LocalGet, code.parameter(2));
+        code.constI32(index);
+        code.emit(I32Add);
+        code.emit(ArrayGet, _module.runtimeType("arguments"));
+        changeRepresentation(_module, code, GenericField, field);
+    }
+    code.emit(StructNew, layout.type);
+    return _pack.emplace(std::move(key), code.ref()).first->second;
+}
+
 // ---- Reading
 
 void readCell(ModuleContext& module, FunctionBuilder& code, CellField field)

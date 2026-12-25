@@ -34,6 +34,9 @@ struct NativeFunction
 ///         return an `Error`.
 [[nodiscard]] std::vector<NativeFunction> promptNatives();
 
+/// @return What the runtime module needs to run functions on other threads. Every session has them.
+[[nodiscard]] std::vector<HostFunction> threadFunctions();
+
 /// @return Those that need HostServices::library. Only a session with a library has them.
 [[nodiscard]] std::vector<NativeFunction> systemFunctions();
 

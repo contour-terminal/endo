@@ -111,14 +111,22 @@ namespace
         {
         }
 
-        void found(syntax::Expr const& /*expr*/, syntax::Call const& call)
+        void found(syntax::Expr const& /*expr*/, syntax::Binary const& binary)
+        {
+            // The last argument of `xs |> Thread.map f` stands in front.
+            if (binary.op == syntax::BinaryOp::Pipe)
+                _piped.insert(withoutParentheses(*binary.right).id);
+        }
+
+        void found(syntax::Expr const& expr, syntax::Call const& call)
         {
             auto const& callee = withoutParentheses(*call.callee);
             auto const* const function = threadFunction(callee);
             if (function == nullptr)
                 return;
             auto const needed = functionsOf(*function);
-            if (call.arguments.size() < needed)
+            auto const given = call.arguments.size() + (_piped.contains(expr.id) ? 1 : 0);
+            if (call.arguments.size() < needed || given < function->arity)
                 return;
             _called.insert(callee.id);
             checkTypes(callee, *function);
@@ -188,8 +196,8 @@ namespace
             if (auto const* const function = threadFunction(expr);
                 function != nullptr && !_called.contains(expr.id))
                 _reports.error(expr.range,
-                               std::format("'{}' has to get its function here", function->name),
-                               std::format("write {} (fun x -> …)", function->name));
+                               std::format("'{}' has to get all of its arguments here", function->name),
+                               "write a function around it, such as fun xs -> …");
         }
 
         /// Checks what the threads get and give, by what the type variables of the function stand for.
@@ -348,6 +356,7 @@ namespace
         OwnTypes _ownTypes;
         HeldTypes _uncopied;
         Reports& _reports;
+        std::unordered_set<syntax::NodeId> _piped;  ///< What stands behind a `|>`.
         std::unordered_set<syntax::NodeId> _called; ///< The names that are looked at with their call.
         std::unordered_map<syntax::NodeId, syntax::Binding const*> _definitions; ///< By their names.
     };

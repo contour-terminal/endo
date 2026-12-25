@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <runtime/Host.hpp>
 
@@ -28,7 +31,21 @@ class SessionHost final: public Host
     [[nodiscard]] platform::WriteResult write(Stream stream, std::string_view text) noexcept override;
     [[nodiscard]] platform::WriteResult flush() noexcept override;
 
-    [[nodiscard]] CtrlC takeInterrupt() noexcept override { return _host->takeInterrupt(); }
+    /// Only for the thread of the session. The others may be called on any thread.
+    [[nodiscard]] CtrlC takeInterrupt() noexcept override;
+
+    /// What a call for threads that runs here is stopped with.
+    struct Stop
+    {
+        std::atomic<bool> const* isStopped =
+            nullptr;          ///< See ThreadWorker::call(); null outside of such calls.
+        bool hasTold = false; ///< Whether takeInterrupt() has said so.
+    };
+
+    /// Lets takeInterrupt() answer once as after Ctrl-C when such a call is to stop.
+    /// @param stop What to look at from now on.
+    /// @return What it was before.
+    Stop exchangeStop(Stop stop) noexcept { return std::exchange(_stop, stop); }
 
     /// @return Where texts go at present.
     [[nodiscard]] Mode mode() const noexcept { return _mode; }
@@ -42,7 +59,10 @@ class SessionHost final: public Host
 
   private:
     Host* _host; ///< Never null.
+    /// Held while the host is used: the threads that the programs start print here, too.
+    std::mutex _mutex;
     Mode _mode = Mode::Connected;
+    Stop _stop;
     std::string _errors; ///< Has room for all it may hold from the start, so that write() cannot fail.
 };
 

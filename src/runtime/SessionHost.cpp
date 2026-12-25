@@ -13,6 +13,7 @@ SessionHost::SessionHost(Host& host): _host { &host }
 
 platform::WriteResult SessionHost::write(Stream stream, std::string_view text) noexcept
 {
+    auto const lock = std::scoped_lock { _mutex };
     if (_mode == Mode::Connected)
         return _host->write(stream, text);
     if (stream == Stream::Error)
@@ -22,7 +23,19 @@ platform::WriteResult SessionHost::write(Stream stream, std::string_view text) n
 
 platform::WriteResult SessionHost::flush() noexcept
 {
+    auto const lock = std::scoped_lock { _mutex };
     return _mode == Mode::Connected ? _host->flush() : platform::WriteResult::Complete;
+}
+
+CtrlC SessionHost::takeInterrupt() noexcept
+{
+    // A second time would end the cleanup.
+    if (_stop.isStopped != nullptr && !_stop.hasTold && *_stop.isStopped)
+    {
+        _stop.hasTold = true;
+        return CtrlC::Pressed;
+    }
+    return _host->takeInterrupt();
 }
 
 void SessionHost::setMode(Mode mode) noexcept

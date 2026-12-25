@@ -303,6 +303,42 @@ std::expected<runtime::Ending, std::string> run(runtime::Session& session, Progr
     return ending;
 }
 
+std::expected<runtime::Ending, std::string> run(runtime::Session& session,
+                                                Program program,
+                                                MakeThreadSession makeSession)
+{
+    if (std::ranges::none_of(program.modules, &codegen::CompiledModule::usesThreads))
+        return run(session, std::move(program));
+    // The threads use the modules too, so each is loaded only once for all.
+    auto modules = std::make_shared<std::vector<LibraryModule>>(std::move(program.library));
+    for (auto& module: program.modules)
+        modules->push_back(std::make_shared<runtime::SharedModule const>(std::move(module)));
+    session.provideThreads([modules, make = std::move(makeSession)](runtime::Host& host) {
+        return make(host).and_then(
+            [&](runtime::ThreadSession made) -> std::expected<runtime::ThreadSession, std::string> {
+                // Modules have no effects, but the program itself must not run again.
+                for (auto const& module: *modules | std::views::take(modules->size() - 1))
+                {
+                    auto const ending = made.session.run(*module);
+                    if (!ending)
+                        return std::unexpected { ending.error() };
+                    if (!std::holds_alternative<runtime::Completed>(*ending))
+                        return std::unexpected { std::string { "a module did not complete" } };
+                }
+                if (auto const linked = made.session.instantiateBeside(*modules->back()); !linked)
+                    return std::unexpected { linked.error() };
+                return made;
+            });
+    });
+    for (auto const& module: *modules)
+    {
+        auto ending = session.run(*module);
+        if (!ending || !std::holds_alternative<runtime::Completed>(*ending) || module == modules->back())
+            return ending;
+    }
+    return runtime::Completed {};
+}
+
 Exit exitOf(runtime::Ending const& ending, std::string_view file)
 {
     auto const failed = [](std::string message) {

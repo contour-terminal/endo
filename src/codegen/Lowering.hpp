@@ -162,6 +162,12 @@ class ModuleContext
     /// @return The tables added, by number. They are gone afterwards.
     [[nodiscard]] std::vector<TableDescription> takeTables() noexcept { return std::move(_tables); }
 
+    /// @return The number of a function that goes to other threads: 0 for the first one of the module.
+    [[nodiscard]] uint32_t addThreadPlace() noexcept { return _threadPlaces++; }
+
+    /// @return How many of them there are.
+    [[nodiscard]] uint32_t threadPlaces() const noexcept { return _threadPlaces; }
+
     /// Makes a top-level function known, so that it can be called.
     /// @param binding The function in the tree.
     /// @param target The function in the module.
@@ -241,6 +247,7 @@ class ModuleContext
     Known<GlobalRef> _literalGlobals;
     std::vector<CommandDescription> _commands;
     std::vector<TableDescription> _tables; ///< By their numbers.
+    uint32_t _threadPlaces = 0;            ///< How many functions go to other threads.
     Objects _objects;
     FunctionValues _functionValues;
     std::optional<typedtree::BindingId> _owner; ///< See startOwner().
@@ -558,6 +565,8 @@ void readKept(Lowering& lowering, LocalStorage const& storage);
 [[nodiscard]] std::span<LoweringRule const> stringRules() noexcept;
 /// @return The rules for built-ins that compute with strings.
 [[nodiscard]] std::span<BuiltinRule const> stringBuiltins() noexcept;
+/// @return The rules for built-ins that run functions on other threads.
+[[nodiscard]] std::span<BuiltinRule const> threadBuiltins() noexcept;
 /// Writes the arms of a `tryWith`, which are those of a `match`.
 /// @param lowering The function under construction.
 /// @param arms The arms.

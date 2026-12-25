@@ -56,8 +56,9 @@ System::System(Surroundings surroundings):
                      .errors = _surroundings.standard.errors },
     } }
 {
-    for (auto& language: _surroundings.languages)
-        std::ignore = _highlighters.registerLanguage(std::move(language));
+    // They stay in the surroundings, for createThreadSession().
+    for (auto const& language: _surroundings.languages)
+        std::ignore = _highlighters.registerLanguage(language);
 }
 
 std::expected<runtime::Session, std::string> System::createSession(runtime::Host& host,
@@ -73,6 +74,14 @@ std::expected<runtime::Session, std::string> System::createSession(runtime::Host
     options.properties = properties;
     options.debugger = debugger;
     return runtime::Session::create(options, host);
+}
+
+std::expected<runtime::ThreadSession, std::string> System::createThreadSession(runtime::Host& host) const
+{
+    auto system = std::make_shared<System>(_surroundings);
+    return system->createSession(host).transform([&](runtime::Session session) {
+        return runtime::ThreadSession { .system = system, .session = std::move(session) };
+    });
 }
 
 platform::ProcessProvider const& System::processList() const noexcept

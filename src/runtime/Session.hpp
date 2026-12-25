@@ -24,6 +24,7 @@
 #include <runtime/HostFunctions.hpp>
 #include <runtime/Interrupts.hpp>
 #include <runtime/SharedModule.hpp>
+#include <runtime/Threads.hpp>
 #include <runtime/Values.hpp>
 #include <typedtree/Tree.hpp>
 
@@ -184,6 +185,8 @@ struct SessionOptions
     /// says, and much slower.
     isoline::debug::Debugger* debugger = nullptr;
 };
+
+struct ThreadSession;
 
 /// Links compiled modules into one Isoline store and runs them. A shell has one for the prompt, which can
 /// live for weeks, and one for each script.
@@ -370,6 +373,13 @@ class Session
         }
     }
 
+    /// Says how other threads get a session with the same modules as this one, for `Thread` in programs.
+    /// Without it, a program does everything on this thread.
+    /// @param make Makes such a session on the thread that calls it. It gets the surroundings of the new
+    /// session,
+    ///             which outlive it. Must be good for as long as this session.
+    void provideThreads(std::function<std::expected<ThreadSession, std::string>(Host&)> make);
+
     /// @return How the session runs programs.
     [[nodiscard]] EngineKind engine() const noexcept;
 
@@ -396,7 +406,20 @@ class Session
         std::string const& arguments,
         std::function<void(ValueReader const&, isoline::api::Value const&)> const& read);
 
+    /// See ThreadWorker::call().
+    [[nodiscard]] ThreadEnding callCopied(std::shared_ptr<ThreadFunction const> const& function,
+                                          std::string const& argument);
+
+    friend class SessionWorker;
+
     std::unique_ptr<State> _state; ///< Null only after a move.
+};
+
+/// A session for another thread, with what it needs.
+struct ThreadSession
+{
+    std::shared_ptr<void> system; ///< Outlives the session; may be null.
+    Session session;              ///< The session, which has all modules but runs nothing.
 };
 
 } // namespace endo::runtime

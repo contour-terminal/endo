@@ -154,6 +154,50 @@ namespace
                                                   std::make_shared<api::OwnedRoot const>(*std::move(kept)));
         }
 
+        /// Runs a function that goes to threads here instead.
+        /// @param function The function.
+        /// @param argument Its argument, as `copied_out` in runtime.wat writes it.
+        /// @return What it returned, written in the same way. Throws ProgramEnded if it does not return.
+        std::string runCopied(std::shared_ptr<ThreadFunction const> const& function,
+                              std::string const& argument)
+        {
+            auto const scope = api::RootScope { _services.store };
+            auto const place = _services.findThreadPlace(function->module, function->place);
+            if (!place)
+                throw ValueMisuse {};
+            auto& made = _services.madeFunction;
+            if (made.function != function)
+            {
+                auto value = std::array { api::Value { api::Ref {} } };
+                invoke(place->make.address(),
+                       std::array { api::Value { makeBytes(_services.store, function->held) } },
+                       value);
+                auto kept = _services.store.own(std::get<api::Ref>(value[0]));
+                if (!kept)
+                    throw std::bad_alloc {};
+                made = { .function = function, .value = *std::move(kept) };
+            }
+            auto const callee = made.value->ref();
+            auto result = std::array { api::Value { api::Ref {} } };
+            invoke(_services.calls.callCopied,
+                   std::array { api::Value { callee },
+                                api::Value { makeBytes(_services.store, argument) },
+                                place->kinds },
+                   result);
+            return textIn(result[0]);
+        }
+
+        /// @return The bytes that a program has passed.
+        [[nodiscard]] std::string textIn(api::Value const& value) const
+        {
+            auto text = readText(_services.store, std::get<api::Ref>(value));
+            if (!text)
+                throw ValueMisuse {};
+            return *std::move(text);
+        }
+
+        [[nodiscard]] Threads& threads() const { return _services.threads; }
+
       private:
         void obey()
         {
@@ -437,6 +481,102 @@ struct Crossing<FunctionValue<Result(Arguments...)>>
         return { .value = ValueReader::as<api::Ref>(value) };
     }
 };
+
+namespace
+{
+    int32_t numberIn(api::Value const& value)
+    {
+        return static_cast<int32_t>(std::get<api::I32>(value).bits);
+    }
+
+    api::Value numberFrom(int32_t value)
+    {
+        return api::I32 { static_cast<uint32_t>(value) };
+    }
+
+    /// Does something at the end of a block.
+    template <typename Action>
+    class Finally
+    {
+      public:
+        explicit Finally(Action action): _action { std::move(action) } {}
+
+        Finally(Finally const&) = delete;
+        Finally(Finally&&) = delete;
+        Finally& operator=(Finally const&) = delete;
+        Finally& operator=(Finally&&) = delete;
+
+        ~Finally() { _action(); }
+
+      private:
+        Action _action;
+    };
+
+    /// `thread_take`
+    void takeResult(HostServices const& services,
+                    Call& call,
+                    std::span<api::Value const> args,
+                    std::span<api::Value> results)
+    {
+        auto const stop = call.stop();
+        auto const ending = call.threads().take(
+            numberIn(args[0]),
+            [&](std::shared_ptr<ThreadFunction const> const& function,
+                std::string const& argument,
+                std::atomic<bool> const& isStopped) {
+                auto const outer = call.host().exchangeStop({ .isStopped = &isStopped });
+                auto const back = Finally { [&] { std::ignore = call.host().exchangeStop(outer); } };
+                return ThreadEnding { .result = call.runCopied(function, argument) };
+            },
+            stop);
+        if (!ending)
+            call.end();
+        if (ending->trap)
+            throw ProgramEnded { api::Abrupt { api::Trap { *ending->trap } } };
+        if (!ending->complaint.empty())
+            throw std::runtime_error { ending->complaint };
+        results[0] = numberFrom(std::to_underlying(ending->kind));
+        results[1] = numberFrom(ending->first);
+        results[2] = numberFrom(ending->second);
+        results[3] = makeBytes(services.store, ending->result);
+        call.finish();
+    }
+} // namespace
+
+std::vector<HostFunction> threadFunctions()
+{
+    using Values = std::span<api::Value const>;
+    using Results = std::span<api::Value>;
+    auto const number = api::ValueType { .kind = api::ValueKind::I32 };
+    return {
+        { .name = "thread_begin",
+          .type = { .params = { number, number, AnyArray }, .results = { number } },
+          .make = makeNative("thread_begin",
+                             [](HostServices const&, Call& call, Values args, Results results) {
+                                 results[0] =
+                                     numberFrom(call.threads().begin({ .module = numberIn(args[0]),
+                                                                       .place = numberIn(args[1]),
+                                                                       .held = call.textIn(args[2]) }));
+                             }) },
+        { .name = "thread_give",
+          .type = { .params = { number, AnyArray }, .results = {} },
+          .make = makeNative("thread_give",
+                             [](HostServices const&, Call& call, Values args, Results) {
+                                 call.threads().give(numberIn(args[0]), call.textIn(args[1]));
+                             }) },
+        { .name = "thread_take",
+          .type = { .params = { number }, .results = { number, number, number, AnyArray } },
+          .make = makeNative("thread_take", takeResult),
+          // The function that it runs here is kept for the next call.
+          .handles = Handles::Kept },
+        { .name = "thread_end",
+          .type = { .params = { number }, .results = {} },
+          .make = makeNative("thread_end",
+                             [](HostServices const&, Call& call, Values args, Results) {
+                                 call.threads().end(numberIn(args[0]));
+                             }) },
+    };
+}
 
 std::vector<NativeFunction> pureFunctions()
 {
