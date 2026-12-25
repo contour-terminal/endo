@@ -75,15 +75,17 @@ jobs:
         AGENT_EXCLUDES=()
         if ! grep -sq "src/agent/RunCommand.cpp" build/compile_commands.json; then
           echo "AI agent features disabled at configure time; skipping them in clang-tidy"
-          AGENT_EXCLUDES=(':!src/agent/*')
+          AGENT_EXCLUDES=(':!src/agent/*' ':!src/shell/agent/*')
         fi
         # Headers for tests have no command of their own in the compile database, and the one guessed for
         # them does not know Catch2. The build with clang-tidy checks them through the tests.
+        mapfile -t TEST_HEADERS < <(git grep -l '#include <catch2/' -- 'src/*.hpp' | sed 's/^/:!/')
         git diff -U0 origin/${{ github.base_ref }}...HEAD \
             -- 'src/*.cpp' 'src/*.hpp' 'src/*.h' \
             ':!src/shell/platform/Windows*' \
             ':!src/*/windows/*' \
             ':!src/*/Test*.hpp' \
+            "${TEST_HEADERS[@]}" \
             "${CRASH_EXCLUDES[@]}" \
             "${AGENT_EXCLUDES[@]}" \
           | python3 "$CLANG_TIDY_DIFF" \
