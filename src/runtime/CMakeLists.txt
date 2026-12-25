@@ -102,6 +102,7 @@ target_include_directories(endo-runtime-module PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(endo-runtime-module PUBLIC core::platform)
 endo_embed_wat(endo-runtime-module module/runtime.wat)
 endo_embed_wat(endo-runtime-module module/threads.wat)
+endo_embed_wat(endo-runtime-module module/memory.wat)
 enable_sanitizers(endo-runtime-module)
 enable_clang_tidy(endo-runtime-module)
 
@@ -210,6 +211,11 @@ std::span<std::byte const> endo::runtime::precompiledThreadsModule() noexcept
     return {};
 }
 
+std::span<std::byte const> endo::runtime::precompiledMemoryModule() noexcept
+{
+    return {};
+}
+
 endo::runtime::Precompilation endo::runtime::precompilation() noexcept
 {
     return Precompilation::CrossCompiled;
@@ -252,6 +258,7 @@ if(ENDO_TESTING)
         Bigint_test.cpp
         Interrupts_test.cpp
         Locks_test.cpp
+        MemoryModule_test.cpp
         Isoline_test.cpp
         RuntimeModule_test.cpp
         Session_test.cpp

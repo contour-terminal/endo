@@ -5,12 +5,12 @@
 //
 //     endo-precompile <output.cpp>
 //
-// The output defines precompiledRuntimeModule(), precompiledThreadsModule() and precompilation()
-// (RuntimeModule.hpp). The tool compiles for the kind of machine it runs on, so it is not used when
-// cross-compiling. The code fits only the Isoline that the tool is linked with, which is that of endo. If
-// this machine lacks CPU features that the code is to use, or Isoline cannot compile here, the source says
-// that there is no code, and endo compiles the module when it starts. The same tool writes the same bytes
-// every time, so that the compiler cache finds them.
+// The output defines precompiledRuntimeModule(), precompiledThreadsModule(), precompiledMemoryModule() and
+// precompilation() (RuntimeModule.hpp). The tool compiles for the kind of machine it runs on, so it is not
+// used when cross-compiling. The code fits only the Isoline that the tool is linked with, which is that of
+// endo. If this machine lacks CPU features that the code is to use, or Isoline cannot compile here, the
+// source says that there is no code, and endo compiles the module when it starts. The same tool writes the
+// same bytes every time, so that the compiler cache finds them.
 
 #include <array>
 #include <cstddef>
@@ -93,10 +93,13 @@ int main(int argc, char const* argv[])
             return EXIT_FAILURE;
         }
         auto objects = std::array { Object { .name = "Runtime", .bytes = {} },
-                                    Object { .name = "Threads", .bytes = {} } };
+                                    Object { .name = "Threads", .bytes = {} },
+                                    Object { .name = "Memory", .bytes = {} } };
         auto precompilation = Precompilation::Done;
-        for (auto const& [object, module]: std::views::zip(
-                 objects, std::array { endo::runtime::runtimeModule(), endo::runtime::threadsModule() }))
+        for (auto const& [object, module]: std::views::zip(objects,
+                                                           std::array { endo::runtime::runtimeModule(),
+                                                                        endo::runtime::threadsModule(),
+                                                                        endo::runtime::memoryModule() }))
         {
             auto compiled = endo::runtime::precompile(module);
             if (compiled)

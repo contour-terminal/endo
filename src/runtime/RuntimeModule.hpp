@@ -30,10 +30,18 @@ namespace endo::runtime
 /// @return The object, valid for as long as the process runs; empty if there is none.
 [[nodiscard]] std::span<std::byte const> precompiledThreadsModule() noexcept;
 
+/// Blocks of linear memory, which all threads of a program share: module/memory.wat.
+/// @return The module's bytes, valid for as long as the process runs.
+[[nodiscard]] std::span<std::byte const> memoryModule() noexcept;
+
+/// The same as machine code, see precompiledRuntimeModule().
+/// @return The object, valid for as long as the process runs; empty if there is none.
+[[nodiscard]] std::span<std::byte const> precompiledMemoryModule() noexcept;
+
 /// What the build made of these modules as machine code.
 enum class Precompilation : uint8_t
 {
-    Done = 0,          ///< precompiledRuntimeModule() and precompiledThreadsModule() hold the code.
+    Done = 0,          ///< The functions above hold the code.
     CrossCompiled = 1, ///< There is none: the build tool compiles only for the machine it runs on.
     /// There is none: the machine that built endo lacks some of FixedCpuFeatures.
     BuildCpuLacksFeatures = 2,
