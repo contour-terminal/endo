@@ -179,9 +179,17 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
     /// @return The stop, if it is to stop for it.
     [[nodiscard]] std::optional<Stop> reach(isoline::debug::PausedGuest& guest, CountedCheck& counted);
 
+    /// What an expression has given.
+    struct Computed
+    {
+        RawValue value; ///< The value. If it is counted, whoever gets it owns it.
+        std::vector<uint32_t>
+            descriptions; ///< See TypeOfValue::descriptions, for the type of the expression.
+    };
+
     /// Computes an expression for a frame, by its place in PausedGuest::frames().
     /// @return Its value, as long as the innermost api::RootScope; or why there is none.
-    [[nodiscard]] std::expected<RawValue, std::string> compute(isoline::debug::PausedGuest& guest,
+    [[nodiscard]] std::expected<Computed, std::string> compute(isoline::debug::PausedGuest& guest,
                                                                uint32_t frame,
                                                                Expression& expression);
 

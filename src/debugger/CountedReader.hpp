@@ -43,6 +43,12 @@ class IValueMemory
     /// @return Nothing; or that the memory does not have all of them.
     [[nodiscard]] virtual std::expected<void, OutsideOfMemory> read(uint32_t address,
                                                                     std::span<std::byte> into) = 0;
+
+    /// Writes a value of which only the program knows the type.
+    /// @param description The address of the description of its type, see TypeDescriptions.hpp.
+    /// @param slot What a slot with it holds.
+    /// @return Its text, as CountedReader::textOf(); nothing if the program cannot tell.
+    [[nodiscard]] virtual std::optional<std::string> describedText(uint32_t description, uint64_t slot) = 0;
 };
 
 /// A type, with what its type variables stand for.
@@ -52,7 +58,14 @@ struct TypeInScope
     typedtree::TypeId id {};                      ///< The type in there.
     /// One type for each variable; null if nobody knows what they stand for.
     std::shared_ptr<std::vector<TypeInScope> const> variables = nullptr;
+    /// Of a type variable: where the program has the description of what it stands for.
+    std::optional<uint32_t> description = std::nullopt;
 };
+
+/// @return The type that a type stands for, which is no variable, unless it has a description; nothing if it
+/// is a
+///         variable that nobody knows.
+[[nodiscard]] std::optional<TypeInScope> resolved(TypeInScope type);
 
 /// A value, as the 8 bytes of a slot, see counted.wat.
 struct CountedValue

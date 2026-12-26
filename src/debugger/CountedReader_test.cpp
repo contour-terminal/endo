@@ -5,7 +5,9 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
+#include <format>
+#include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -33,6 +35,11 @@ class LaidOutMemory final: public IValueMemory
             return std::unexpected { OutsideOfMemory {} };
         std::ranges::copy(std::span { _bytes }.subspan(address, into.size()), into.begin());
         return {};
+    }
+
+    [[nodiscard]] std::optional<std::string> describedText(uint32_t description, uint64_t slot) override
+    {
+        return std::format("{} by {}", slot, description);
     }
 
     /// @param number The number of the case.
@@ -206,6 +213,16 @@ TEST_CASE("CountedReader.the_parts_behind_the_first_15_are_in_another_object", "
     slots.push_back(scene.memory.object(0, { 16, 17 }));
     CHECK(scene.text(wide, scene.memory.object(0, slots))
           == "(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)");
+}
+
+TEST_CASE("CountedReader.the_program_writes_what_only_it_knows_the_type_of", "[debugger]")
+{
+    auto scene = Scene {};
+    auto const variable = scene.of(TypeVariable { 0 });
+    auto list = scene.value(scene.of(ListType { variable }), scene.memory.list({ 5 }));
+    list.type.variables = std::make_shared<std::vector<TypeInScope> const>(
+        std::vector { TypeInScope { .tables = &scene.tables, .id = variable, .description = 80 } });
+    CHECK(CountedReader { scene.memory }.textOf(list) == "[5 by 80]");
 }
 
 TEST_CASE("CountedReader.what_cannot_be_read_is_said_to_be_so", "[debugger]")

@@ -1356,13 +1356,15 @@ DebugAccess Session::debugAccess() const
                      auto const shared = state->memory->get(state->engine);
                      return shared && shared->read(address, into).has_value();
                  },
-             .heap = [state = _state.get()]() -> std::optional<HeapFunctions> {
+             .counted = [state = _state.get()]() -> std::optional<CountedFunctions> {
                  auto const* const heap = state->connect(RuntimePart::Heap);
                  auto const keep = heap != nullptr ? heap->function("keep") : std::nullopt;
                  auto const release = heap != nullptr ? heap->function("release") : std::nullopt;
-                 if (!keep || !release)
+                 auto const* const module = state->connect(RuntimePart::Counted);
+                 auto const collected = module != nullptr ? module->function("collected") : std::nullopt;
+                 if (!keep || !release || !collected)
                      return std::nullopt;
-                 return HeapFunctions { .keep = *keep, .release = *release };
+                 return CountedFunctions { .keep = *keep, .release = *release, .collected = *collected };
              } };
 }
 

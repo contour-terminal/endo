@@ -51,6 +51,9 @@ struct DebugVariable
     typedtree::TypeId type {}; ///< Its type, one of DebugTables::types.
     /// As Representation::runtimeType: tells what a number means. Empty for a value of a type variable.
     std::string runtimeType;
+    /// If values are counted: the indices of the locals that hold the descriptions of the types which the
+    /// type variables of the function stand for, see TypeDescriptions.hpp.
+    std::vector<uint32_t> descriptions;
     /// Where the name can be used, from behind its definition on. Inside, another variable of that name can
     /// hide it, see visibleAt().
     typedtree::SourceRange visible;

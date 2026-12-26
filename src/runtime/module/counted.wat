@@ -183,6 +183,13 @@
   ;; The code of all function values. The first place is empty, so that 0 is no code.
   (table $functions (export "functions") 12 funcref)
 
+  ;; A collected copy of $value, which stays as it is, by the code in front of the description of its type. For a debugger.
+  (type $code_of_copy (func (param i32 i64) (result eqref)))
+  (func (export "collected") (param $type i32) (param $value i64) (result eqref)
+    (call_indirect $functions (type $code_of_copy)
+      (local.get $type) (local.get $value)
+      (i32.load (i32.sub (local.get $type) (i32.const 8)))))
+
   ;; Gives $code a place in the table. The result is its number.
   (func (export "register") (param $code funcref) (result i32)
     (local $number i32)

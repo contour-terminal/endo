@@ -31,6 +31,9 @@ struct TypeOfValue
 {
     codegen::DebugTables const* tables = nullptr; ///< Those of the module; never null.
     typedtree::TypeId id {};                      ///< The type in there.
+    /// If values are counted: for each type variable the address of the description of what it stands for.
+    /// Empty if nobody knows.
+    std::vector<uint32_t> descriptions = {};
 };
 
 /// A collected value that has parts to look at. It keeps the value alive, so it has to go before the program
@@ -100,6 +103,12 @@ class Values
                                                   codegen::DebugTables const& tables,
                                                   codegen::DebugValue const& value,
                                                   std::optional<codegen::SourcePlace> main);
+
+    /// @param frame A frame, by its place in PausedGuest::frames().
+    /// @param variable One of its variables.
+    /// @return What TypeOfValue::descriptions has for its type.
+    [[nodiscard]] std::vector<uint32_t> descriptionsOf(uint32_t frame,
+                                                       codegen::DebugVariable const& variable);
 
     /// @param name What to call it.
     /// @param type Its type.

@@ -142,7 +142,16 @@ namespace
         auto& code = *pending.code;
         module.startOwner(pending.id);
         auto lowering = Lowering { module, code, pending.target.result };
-        auto position = uint32_t { 0 };
+        // Behind the parameters, but known first, as a debugger needs them for those.
+        auto position = static_cast<uint32_t>(
+            std::ranges::count_if(pending.target.parameters,
+                                  [](Representation const& it) { return it.layout != Layout::Nothing; }));
+        auto descriptions = std::vector<Local> {};
+        for ([[maybe_unused]] auto const each:
+             std::views::iota(std::size_t { 0 }, pending.target.descriptions))
+            descriptions.push_back(code.parameter(position++));
+        lowering.setDescriptions(std::move(descriptions));
+        position = 0;
         for (auto const& [param, representation]:
              std::views::zip(pending.source->params, pending.target.parameters))
         {
@@ -155,11 +164,6 @@ namespace
             }
             lowering.bind(param.local, LocalStorage { place, representation });
         }
-        auto descriptions = std::vector<Local> {};
-        for ([[maybe_unused]] auto const each:
-             std::views::iota(std::size_t { 0 }, pending.target.descriptions))
-            descriptions.push_back(code.parameter(position++));
-        lowering.setDescriptions(std::move(descriptions));
         code.at(module.tree().expr(pending.source->body).range);
         // A program can run forever only through a loop or a function that can be entered again from itself.
         if (pending.source->group || mentionsItself(module.tree(), pending))
@@ -486,6 +490,7 @@ namespace
                                              .place = bound.place,
                                              .type = source->second.type,
                                              .runtimeType = std::string { bound.runtimeType },
+                                             .descriptions = bound.descriptions,
                                              .visible = source->second.visible });
             }
         }

@@ -89,6 +89,19 @@ namespace
 
         [[nodiscard]] runtime::DebugAccess const& access() const noexcept { return *_access; }
 
+        /// @return A collected copy of a counted value, see runtime::CountedFunctions::collected.
+        [[nodiscard]] std::optional<api::Value> collected(uint32_t description, uint64_t slot)
+        {
+            auto const functions = _access->counted();
+            auto const arguments =
+                std::array { api::Value { api::I32 { description } }, api::Value { api::I64 { slot } } };
+            auto results = std::array<api::Value, 1> {};
+            if (description == 0 || !functions
+                || !_guest->call(functions->collected, arguments, results, Budget))
+                return std::nullopt;
+            return results.front();
+        }
+
         /// @return What a value is; nothing if it cannot be told.
         [[nodiscard]] std::optional<DebuggedKind> kindOf(api::Value const& value)
         {
@@ -395,18 +408,28 @@ namespace
     class MemoryOfProgram final: public IValueMemory
     {
       public:
-        explicit MemoryOfProgram(runtime::DebugAccess const& access) noexcept: _access { &access } {}
+        explicit MemoryOfProgram(Reader& reader) noexcept: _reader { &reader } {}
 
         [[nodiscard]] std::expected<void, OutsideOfMemory> read(uint32_t address,
                                                                 std::span<std::byte> into) override
         {
-            if (!_access->readMemory(address, into))
+            if (!_reader->access().readMemory(address, into))
                 return std::unexpected { OutsideOfMemory {} };
             return {};
         }
 
+        [[nodiscard]] std::optional<std::string> describedText(uint32_t description, uint64_t slot) override
+        {
+            auto const scope = api::RootScope { _reader->store() };
+            return _reader->collected(description, slot).transform([&](api::Value const& copy) {
+                auto text = ShortText {};
+                _reader->write(text, copy);
+                return std::move(text).take();
+            });
+        }
+
       private:
-        runtime::DebugAccess const* _access; ///< Never null.
+        Reader* _reader; ///< Never null.
     };
 
     /// @return What a slot with the value holds, see counted.wat; nothing if no counted value looks like
@@ -423,32 +446,66 @@ namespace
                           value);
     }
 
+    [[nodiscard]] ShownValue shown(Reader& reader,
+                                   std::string name,
+                                   std::optional<TypeOfValue> const& type,
+                                   api::Value const& value,
+                                   std::string_view runtimeType = {});
+
     /// @return A counted value, to be shown.
-    [[nodiscard]] ShownValue shownCounted(CountedReader& reader, std::string name, CountedValue const& value)
+    [[nodiscard]] ShownValue shownCounted(Reader& reader, std::string name, CountedValue const& value)
     {
+        auto memory = MemoryOfProgram { reader };
+        auto counted = CountedReader { memory };
+        auto const type = resolved(value.type);
+        if (type && type->description)
+        {
+            // The copy says itself what it is, but not its type.
+            auto result =
+                ShownValue { .name = name, .type = {}, .text = std::string { Unreadable }, .parts = {} };
+            if (auto const copy = reader.collected(*type->description, value.slot))
+                result = shown(reader, std::move(name), std::nullopt, *copy);
+            result.type = CountedReader::typeOf(value.type);
+            return result;
+        }
         auto result = ShownValue { .name = std::move(name),
-                                   .type = reader.typeOf(value.type),
-                                   .text = reader.textOf(value),
+                                   .type = CountedReader::typeOf(value.type),
+                                   .text = counted.textOf(value),
                                    .parts = {} };
-        if (!reader.partsOf(value, 0, 1).empty())
+        if (!counted.partsOf(value, 0, 1).empty())
             result.parts = value;
         return result;
+    }
+
+    /// @return The type, with what the program knows of its variables.
+    [[nodiscard]] TypeInScope inScope(TypeOfValue const& type)
+    {
+        auto variables = std::vector<TypeInScope> {};
+        for (auto const description: type.descriptions)
+            variables.push_back({ .tables = type.tables, .id = type.id, .description = description });
+        // A variable is written with its own name.
+        for (auto const index: std::views::iota(std::size_t { 0 }, type.tables->types.size()))
+        {
+            auto const id = typedtree::TypeId { static_cast<uint32_t>(index) };
+            if (auto const* const variable = std::get_if<typedtree::TypeVariable>(&type.tables->types[id]);
+                variable != nullptr && variable->index < variables.size())
+                variables[variable->index].id = id;
+        }
+        return { .tables = type.tables,
+                 .id = type.id,
+                 .variables = std::make_shared<std::vector<TypeInScope> const>(std::move(variables)) };
     }
 
     [[nodiscard]] ShownValue shown(Reader& reader,
                                    std::string name,
                                    std::optional<TypeOfValue> const& type,
                                    api::Value const& value,
-                                   std::string_view runtimeType = {})
+                                   std::string_view runtimeType)
     {
         if (type && type->tables->isCounted)
         {
-            auto memory = MemoryOfProgram { reader.access() };
-            auto counted = CountedReader { memory };
             return shownCounted(
-                counted,
-                std::move(name),
-                { .type = { .tables = type->tables, .id = type->id }, .slot = slotWith(value).value_or(0) });
+                reader, std::move(name), { .type = inScope(*type), .slot = slotWith(value).value_or(0) });
         }
         auto result = ShownValue { .name = std::move(name), .type = textOf(type), .text = {}, .parts = {} };
         auto const* const reference = referenceIn(value);
@@ -547,6 +604,21 @@ namespace
         return RawValue { value };
     }
 
+    /// See Values::descriptionsOf().
+    [[nodiscard]] std::vector<uint32_t> descriptionsIn(std::vector<isoline::debug::DebugValue> const& locals,
+                                                       codegen::DebugVariable const& variable)
+    {
+        auto result = std::vector<uint32_t> {};
+        for (auto const index: variable.descriptions)
+        {
+            auto const* const value =
+                index < locals.size() ? std::get_if<api::Value>(&locals[index]) : nullptr;
+            auto const* const address = value != nullptr ? std::get_if<api::I32>(value) : nullptr;
+            result.push_back(address != nullptr ? address->bits : 0);
+        }
+        return result;
+    }
+
     [[nodiscard]] ShownValue shownRaw(Reader& reader,
                                       std::string name,
                                       TypeOfValue const& type,
@@ -576,7 +648,9 @@ std::vector<ShownValue> Values::variables(uint32_t frame,
         if (auto const value = variableOf(reader, *locals, tables, *variable))
             result.push_back(shownRaw(reader,
                                       variable->name,
-                                      { .tables = &tables, .id = variable->type },
+                                      { .tables = &tables,
+                                        .id = variable->type,
+                                        .descriptions = descriptionsIn(*locals, *variable) },
                                       *value,
                                       variable->runtimeType));
     return result;
@@ -608,6 +682,13 @@ std::optional<RawValue> Values::valueOf(uint32_t instance,
     return RawValue { *found };
 }
 
+std::vector<uint32_t> Values::descriptionsOf(uint32_t frame, codegen::DebugVariable const& variable)
+{
+    return _guest->locals(frame)
+        .transform([&](auto const& locals) { return descriptionsIn(locals, variable); })
+        .value_or(std::vector<uint32_t> {});
+}
+
 ShownValue Values::show(std::string name,
                         TypeOfValue const& type,
                         RawValue const& value,
@@ -635,12 +716,14 @@ std::vector<ShownValue> Values::parts(ValueWithParts const& value, uint32_t firs
 {
     if (auto const* const collected = std::get_if<CollectedWithParts>(&value))
         return collectedParts(*collected, first, count);
-    auto memory = MemoryOfProgram { *_access };
+    auto collected = Reader { *_guest, *_access };
+    auto const scope = api::RootScope { collected.store() };
+    auto memory = MemoryOfProgram { collected };
     auto reader = CountedReader { memory };
     auto result = std::vector<ShownValue> {};
     for (auto& [name, part]: reader.partsOf(
              std::get<CountedValue>(value), first, std::min(count, MaxParts - std::min(first, MaxParts))))
-        result.push_back(shownCounted(reader, std::move(name), part));
+        result.push_back(shownCounted(collected, std::move(name), part));
     return result;
 }
 
@@ -652,7 +735,8 @@ std::optional<std::string> Values::stringOf(RawValue const& value, std::size_t m
         return runtime::readText(_guest->store(), *reference).transform([&](std::string text) {
             return text.substr(0, most);
         });
-    auto memory = MemoryOfProgram { *_access };
+    auto collected = Reader { *_guest, *_access };
+    auto memory = MemoryOfProgram { collected };
     auto const* const address = std::get_if<api::I32>(&*value);
     return address != nullptr ? CountedReader { memory }.stringAt(address->bits, most) : std::nullopt;
 }

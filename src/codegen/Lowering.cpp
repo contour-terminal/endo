@@ -362,13 +362,17 @@ void ModuleContext::declareValue(typedtree::BindingId binding, Representation co
 
 void ModuleContext::noteLocal(typedtree::LocalId local,
                               FunctionBuilder const& code,
-                              LocalStorage const& storage)
+                              LocalStorage const& storage,
+                              std::span<Local const> descriptions)
 {
-    _boundLocals.push_back({ .owner = _owner,
-                             .local = local,
-                             .function = code.ref(),
-                             .place = storage.placeIn(code),
-                             .runtimeType = storage.representation().runtimeType });
+    _boundLocals.push_back(
+        { .owner = _owner,
+          .local = local,
+          .function = code.ref(),
+          .place = storage.placeIn(code),
+          .runtimeType = storage.representation().runtimeType,
+          .descriptions = descriptions | std::views::transform([&](Local it) { return code.indexOf(it); })
+                          | std::ranges::to<std::vector>() });
 }
 
 LocalStorage const& ModuleContext::value(typedtree::BindingId binding) const
@@ -617,7 +621,7 @@ Lowered Lowering::lowerAs(typedtree::ExprId id, Representation const& wanted)
 void Lowering::bind(typedtree::LocalId local, LocalStorage const& storage)
 {
     _locals.insert_or_assign(local, storage);
-    _module.noteLocal(local, _code, storage);
+    _module.noteLocal(local, _code, storage, _descriptions);
 }
 
 LocalStorage const& Lowering::declareLocal(typedtree::LocalId local,

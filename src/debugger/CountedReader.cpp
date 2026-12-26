@@ -35,27 +35,13 @@ namespace
     /// How many digits of 32 bits a bigint can have to be shown.
     constexpr auto MostDigits = uint32_t { 1000 };
 
-    /// @return The type that a type stands for; nothing if it is a variable that nobody knows.
-    std::optional<TypeInScope> resolved(TypeInScope type)
-    {
-        while (auto const* const variable =
-                   std::get_if<typedtree::TypeVariable>(&type.tables->types[type.id]))
-        {
-            if (type.variables == nullptr || variable->index >= type.variables->size())
-                return std::nullopt;
-            auto next = (*type.variables)[variable->index];
-            type = std::move(next);
-        }
-        return type;
-    }
-
     /// Puts what the variables of a type stand for in their place.
     /// @param table Gets what it lacks for that.
     TypeId closed(typedtree::TypeTable& table, TypeInScope const& type)
     {
         auto const known = resolved(type);
-        if (!known)
-            return type.id;
+        if (!known || known->description)
+            return table.intern(type.tables->types[known ? known->id : type.id]);
         auto const part = [&](TypeId id) {
             return closed(table, { .tables = known->tables, .id = id, .variables = known->variables });
         };
@@ -118,6 +104,21 @@ namespace
         return text;
     }
 } // namespace
+
+std::optional<TypeInScope> resolved(TypeInScope type)
+{
+    while (!type.description)
+    {
+        auto const* const variable = std::get_if<typedtree::TypeVariable>(&type.tables->types[type.id]);
+        if (variable == nullptr)
+            break;
+        if (type.variables == nullptr || variable->index >= type.variables->size())
+            return std::nullopt;
+        auto next = (*type.variables)[variable->index];
+        type = std::move(next);
+    }
+    return type;
+}
 
 std::optional<uint32_t> CountedReader::word(uint32_t address)
 {
@@ -245,7 +246,10 @@ void CountedReader::write(ShortText& text, CountedValue const& value, int depth)
         return;
     }
     auto const type = resolved(value.type);
-    if (!type || !writeResolved(text, { .type = *type, .slot = value.slot }, depth))
+    if (type && type->description)
+        text.append(
+            _memory->describedText(*type->description, value.slot).value_or(std::string { Unreadable }));
+    else if (!type || !writeResolved(text, { .type = *type, .slot = value.slot }, depth))
         text.append(Unreadable);
 }
 
@@ -417,7 +421,7 @@ std::string CountedReader::textOf(CountedValue const& value)
 std::vector<CountedPart> CountedReader::partsOf(CountedValue const& value, uint32_t first, uint32_t count)
 {
     auto const type = resolved(value.type);
-    if (!type)
+    if (!type || type->description)
         return {};
     auto const known = CountedValue { .type = *type, .slot = value.slot };
     auto const end = uint64_t { first } + count;
