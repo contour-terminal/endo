@@ -218,3 +218,17 @@ If so: it is written down here and in #280, today's engine stays, and e4 to e9 a
    more memory until it ends; the prompt finds them in e6. Proposal: `endo check` names the types that can do it.
 3. **4 GiB** for a program with all of its threads, since addresses have 4 bytes. Proposal: accept it, and say it in the
    docs.
+
+### What it gives, looked at on 26 December
+
+The executable hardly gets smaller: the precompiled library for collected values is well below 1 MB of 61 MB. What it
+gives is one way less to maintain and to test.
+
+- **Goes at once:** `--memory`, the second library with its build step, the way back to collected values in
+  `program::compile`, in the playground and in the prompt, and `endo-test --collected`.
+- **Goes after that:** the rules of the code generator that LoweringCounted.cpp replaces. It still calls those for some
+  ten kinds of nodes, such as blocks, assignments and `if`. So these become the only ones, one group after the other.
+- **Stays:** runtime.wat and the engine's garbage collector. Texts, numbers without a limit and what the host gives are
+  still collected values on their way into and out of a program (Crossing.cpp).
+- **Is lost:** the comparison of both kinds, by which the random programs find mistakes every night. They need something
+  else to be compared with before, such as an interpreter of the typed tree, or the results of the last release.
