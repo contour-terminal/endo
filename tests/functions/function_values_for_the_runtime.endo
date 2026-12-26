@@ -1,0 +1,25 @@
+# mode: check
+# description: The runtime calls function values that keep texts, lists and values of any type
+# expect: a1a1a1
+# expect: ["b2"; "b2"]
+# expect: [3; 3]
+
+uses console, clock
+
+let doubled (text: str): str
+    uses clock
+  =
+    let cell = ref [text]
+    let _ = time (fun () -> cell.value <- $"{text}{text}" :: cell.value)
+    cell.value |> join ""
+
+let twice (x: 'a): list<'a>
+    uses clock
+  =
+    let cell = ref [x]
+    let _ = time (fun () -> cell.value <- x :: cell.value)
+    cell.value
+
+println (doubled $"a{1}")
+println (twice $"b{2}")
+println (twice 3)

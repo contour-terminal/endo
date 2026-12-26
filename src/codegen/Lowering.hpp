@@ -435,6 +435,7 @@ struct LoopTargets
 };
 
 class SequenceCode;
+struct FunctionsForRuntime;
 
 /// What the body of a function is in the source.
 enum class BodyKind : uint8_t
@@ -535,6 +536,17 @@ class Lowering
 
     /// @return What setSequence() was told; null for any other function.
     [[nodiscard]] SequenceCode* sequence() const noexcept { return _sequence; }
+
+    /// Says what becomes of function values that the call under construction hands to the runtime.
+    /// @param functions Where they are noted; null if it cannot get any. Has to outlive the call.
+    /// @return What was set before.
+    FunctionsForRuntime* setFunctionsForRuntime(FunctionsForRuntime* functions) noexcept
+    {
+        return std::exchange(_functionsForRuntime, functions);
+    }
+
+    /// @return What setFunctionsForRuntime() was told.
+    [[nodiscard]] FunctionsForRuntime* functionsForRuntime() const noexcept { return _functionsForRuntime; }
 
     /// Says that the next path has nothing to release for some locals, since they never got their values.
     /// @param locals The locals.
@@ -668,6 +680,7 @@ class Lowering
     std::vector<Local> _descriptions;                                        ///< See setDescriptions().
     Locals _passed;                                                          ///< See passAtStart().
     SequenceCode* _sequence = nullptr;                                       ///< See setSequence().
+    FunctionsForRuntime* _functionsForRuntime = nullptr; ///< See setFunctionsForRuntime().
     std::vector<LoopTargets> _loops;       ///< The loops around the next instruction, outermost first.
     std::deque<typedtree::Expr> _invented; ///< What invent() made; never move.
 

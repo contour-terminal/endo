@@ -29,8 +29,56 @@ namespace endo::codegen
 using namespace typedtree;
 using enum wasm::Opcode;
 
+/// What the runtime does with the function values that it gets.
+enum class FunctionUse : uint8_t
+{
+    DuringCall, ///< It calls them until it returns.
+    Forever,    ///< It keeps them as long as the program runs.
+};
+
+/// The function values that a call hands to the runtime.
+struct FunctionsForRuntime
+{
+    FunctionUse use = FunctionUse::DuringCall; ///< What becomes of them.
+    std::vector<Temporary> given;              ///< Where they are, with counted values.
+};
+
 namespace
 {
+    /// The field of a wrapped function value that has the counted one. The descriptions come behind it.
+    constexpr auto WrappedField = uint32_t { 2 };
+
+    /// The number of the code of a counted function value, in its slot 0.
+    constexpr auto CodeNumber =
+        Representation { .layout = Layout::Unboxed, .value = wasm::I32, .runtimeType = "box_u32" };
+
+    /// A function of the host or the runtime that can get function values.
+    struct FunctionTaker
+    {
+        std::string_view name; ///< Its name.
+        FunctionUse use;       ///< What it does with them, as its declaration in Natives.endoi says.
+    };
+
+    /// Those of threads are not here: what a function value keeps is in the memory of one thread.
+    constexpr auto FunctionTakers = std::to_array<FunctionTaker>({
+        { .name = "time", .use = FunctionUse::DuringCall },
+        { .name = "httpServe", .use = FunctionUse::DuringCall },
+        { .name = "Completion.register", .use = FunctionUse::Forever },
+        { .name = "Prompt.setFunction", .use = FunctionUse::Forever },
+    });
+
+    /// @return What a node does with function values; nothing if it cannot get any.
+    std::optional<FunctionUse> functionUseOf(Expr const& expr)
+    {
+        auto const* const call = std::get_if<CallDirectExpr>(&expr.kind);
+        auto const* const builtin = call != nullptr ? std::get_if<BuiltinRef>(&call->target) : nullptr;
+        if (builtin == nullptr)
+            return std::nullopt;
+        auto const takers = std::span { FunctionTakers };
+        auto const taker = std::ranges::find(takers, builtin->name, &FunctionTaker::name);
+        return taker != takers.end() ? std::optional { taker->use } : std::nullopt;
+    }
+
     /// Changes how the module writes code, for as long as this exists.
     class ModeScope
     {
@@ -667,9 +715,129 @@ namespace
         return code.ref();
     }
 
+    /// Writes the code of a function value of today that calls one with counted values.
+    /// @param wrapper Its type: a function value with the other one and the descriptions behind the usual
+    /// fields.
+    /// @param descriptions How many descriptions there are.
+    FunctionRef addWrapperCode(ModuleContext& module, TypeId type, TypeRef wrapper, std::size_t descriptions)
+    {
+        auto const& types = module.tree().types();
+        auto const arity = arityOf(types, type);
+        auto& code =
+            module.builder().addFunction(module.runtimeType(nameForArguments("code_", arity)), "wrapper");
+        code.at(SourceRange {});
+        auto body = Lowering { module, code, GenericRepresentation };
+        auto const pushField = [&](uint32_t field) {
+            code.emit(LocalGet, code.parameter(0));
+            code.emit(RefCast, refTo(wrapper));
+            code.emit(StructGet, wrapper, field);
+        };
+        auto known = std::vector<Local> {};
+        for (auto const index: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(descriptions)))
+        {
+            known.push_back(code.local(wasm::I32));
+            pushField(WrappedField + 1 + index);
+            code.emit(LocalSet, known.back());
+        }
+        body.setDescriptions(std::move(known));
+
+        auto const function = code.temporary(wasm::I32);
+        pushField(WrappedField);
+        code.emit(LocalSet, function);
+        // The call takes over one user.
+        keep(body, function);
+        code.emit(LocalGet, function);
+        auto rest = type;
+        for (auto const index: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(arity)))
+        {
+            auto const& curried = std::get<FunctionType>(types[rest]);
+            auto copier = copierOf(body, curried.parameter);
+            copier.count([&] { code.emit(LocalGet, code.parameter(index + 1)); });
+            changeRepresentation(module, code, copier.representation(), SlotRepresentation);
+            rest = curried.result;
+        }
+        code.emit(LocalGet, function);
+        module.useHeap();
+        loadSlot(body, CodeNumber, 0);
+        module.builder().importTable("counted", "functions");
+        auto const signature = module.builder().internType(slotSignature(arity));
+        body.countdown().call([&] { code.emitCallOfTable(CallIndirect, signature); });
+
+        auto copier = copierOf(body, rest);
+        auto const counted = copier.representation();
+        changeRepresentation(module, code, SlotRepresentation, counted);
+        if (counted.layout == Layout::Nothing)
+        {
+            changeRepresentation(module, code, counted, GenericRepresentation);
+            return code.ref();
+        }
+        auto const result = code.temporary(counted.value);
+        code.emit(LocalSet, result);
+        copier.collect([&] { code.emit(LocalGet, result); });
+        release(body, counted, result);
+        return code.ref();
+    }
+
+    /// Replaces the function value on the stack with one of today that calls it, for the call under
+    /// construction.
+    void wrapFunction(Lowering& lowering, TypeId type)
+    {
+        auto& module = lowering.module();
+        auto& code = lowering.code();
+        auto* const functions = lowering.functionsForRuntime();
+        auto const arity = arityOf(module.tree().types(), type);
+        if (functions == nullptr || arity > MostSeparateArguments)
+            throw NotCountedYet { "not supported yet: values of type fun for the runtime" };
+        auto const descriptions = lowering.descriptions();
+        auto const field = [](wasm::ValueType const& value) {
+            return wasm::FieldType { .storage = { .value = value }, .mutability = wasm::Mutability::Const };
+        };
+        // The first two are those of `$function`.
+        auto structure = wasm::StructType { .fields = { field(wasm::I32), field(wasm::NonNullFuncRef) } };
+        structure.fields.insert(structure.fields.end(), 1 + descriptions.size(), field(wasm::I32));
+        auto const wrapper = module.builder().internType(wasm::SubType {
+            .finality = wasm::Finality::Final,
+            .supertype = std::to_underlying(module.runtimeType("function")),
+            .composite = std::move(structure),
+        });
+        auto const written = addWrapperCode(module, type, wrapper, descriptions.size());
+        auto& function = functions->given.emplace_back(code.temporary(wasm::I32));
+        code.emit(LocalSet, function);
+        code.constI32(static_cast<int32_t>(arity));
+        code.emit(RefFunc, written);
+        code.emit(LocalGet, function);
+        for (auto const description: descriptions)
+            code.emit(LocalGet, description);
+        code.emit(StructNew, wrapper);
+    }
+
+    /// Writes what becomes of the function values that a call has handed to the runtime, behind that call.
+    void endFunctions(Lowering& lowering, FunctionsForRuntime const& functions)
+    {
+        auto& code = lowering.code();
+        for (auto const& function: functions.given)
+        {
+            if (functions.use == FunctionUse::DuringCall)
+            {
+                release(lowering, function);
+                continue;
+            }
+            code.emit(LocalGet, function);
+            code.emit(Call,
+                      lowering.module().countedFunction(
+                          "forever", { .params = { wasm::I32 }, .results = { wasm::I32 } }));
+            code.emit(Drop);
+        }
+    }
+
     /// Replaces the counted value on the stack with a collected copy.
     void toCollected(Lowering& lowering, TypeId type)
     {
+        if (std::holds_alternative<FunctionType>(lowering.module().tree().types()[type]))
+        {
+            wrapFunction(lowering, type);
+            return;
+        }
         auto& code = lowering.code();
         auto& module = lowering.module();
         auto const counted = representationFor(lowering, type);
@@ -751,8 +919,14 @@ Lowered lowerAsIsland(Lowering& lowering, Expr const& expr, LowerFunction rule)
     {
         auto const scope = ModeScope { module, ValueMode::Island };
         collected = representationFor(lowering, expr.type);
-        if (auto lowered = rule(lowering, expr); !lowered)
+        auto const use = functionUseOf(expr);
+        auto functions = FunctionsForRuntime { .use = use.value_or(FunctionUse::DuringCall), .given = {} };
+        auto* const outer = lowering.setFunctionsForRuntime(use ? &functions : nullptr);
+        auto lowered = rule(lowering, expr);
+        lowering.setFunctionsForRuntime(outer);
+        if (!lowered)
             return lowered;
+        endFunctions(lowering, functions);
     }
     auto const counted = representationFor(lowering, expr.type);
     if ((!canHaveUsers(counted) && counted.runtimeType != HostNumber) || isBytes(counted))
