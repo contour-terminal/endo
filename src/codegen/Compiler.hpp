@@ -35,6 +35,14 @@ enum class InterruptChecks : uint8_t
     typedtree::ProofTable const& proofs,
     InterruptChecks interrupts = InterruptChecks::InLongRuns);
 
+/// The same for a program whose values are counted, and not collected; see Counted.hpp. No program uses it
+/// yet, and it refuses most of them, with an error of the kind CompileErrorKind::NotSupported.
+/// @param tree The tree.
+/// @param proofs Which of its marks are proven.
+/// @return The module; or why the tree cannot be compiled.
+[[nodiscard]] std::expected<CompiledModule, CompileError> compileCounted(typedtree::Tree const& tree,
+                                                                         typedtree::ProofTable const& proofs);
+
 /// The name that compileQuestion() exports the function as. No name in the source has a `#`.
 inline constexpr auto QuestionName = std::string_view { "#question" };
 

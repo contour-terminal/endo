@@ -1430,6 +1430,25 @@ std::expected<Session::KeptEnding, std::string> Session::callKept(
     });
 }
 
+std::expected<uint32_t, std::string> Session::countedObjects()
+{
+    auto const found = _state->parts.find(RuntimePart::Heap);
+    if (found == _state->parts.end())
+        return 0;
+    auto const sweep = found->second.function("sweep");
+    auto const objects = found->second.global("objects");
+    if (!sweep || !objects)
+        return std::unexpected { std::string { "the module for counted values lacks something" } };
+    auto rest = std::array { api::Value { api::I32 { 1 } } };
+    while (std::get<api::I32>(rest[0]).bits != 0)
+        if (!_state->store->call(*sweep, std::array { api::Value { api::I32 { 100'000 } } }, rest))
+            return std::unexpected { std::string { "counted values cannot be freed" } };
+    auto const value = _state->store->globalValue(*objects);
+    if (!value)
+        return std::unexpected { std::string { "counted values cannot be counted" } };
+    return std::get<api::I32>(*value).bits;
+}
+
 EngineKind Session::engine() const noexcept
 {
     return _state->kind;

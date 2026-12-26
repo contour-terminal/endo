@@ -57,6 +57,7 @@ endif()
 if(ENDO_TESTING)
     add_executable(test-endo-program
         ../runtime/test_main.cpp
+        Counted_test.cpp
         LastUses_test.cpp
         Program_test.cpp
     )

@@ -21,8 +21,10 @@
 
 #include <codegen/Builtins.hpp>
 #include <codegen/Compiler.hpp>
+#include <codegen/Counted.hpp>
 #include <codegen/DebugScopes.hpp>
 #include <codegen/FunctionValues.hpp>
+#include <codegen/LastUses.hpp>
 #include <codegen/Linking.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/ModuleBuilder.hpp>
@@ -300,7 +302,9 @@ namespace
             return defined;
 
         // All are declared first, as those of a group call each other.
-        auto const generic = functionsWithGenericResult(tree);
+        // A function with counted values returns each in the form of its type.
+        auto const generic =
+            module.isCounted() ? std::set<typedtree::BindingId> {} : functionsWithGenericResult(tree);
         auto pending = std::vector<PendingFunction> {};
         for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))
         {
@@ -529,7 +533,8 @@ namespace
         typedtree::Tree const& tree,
         typedtree::ProofTable const& proofs,
         InterruptChecks interrupts,
-        std::function<void(ModuleContext&)> const& addMore)
+        std::function<void(ModuleContext&)> const& addMore,
+        std::optional<LastUses> lastUses = std::nullopt)
     try
     {
         if (auto valid = requireValid(tree); !valid)
@@ -539,7 +544,7 @@ namespace
             return defect(types.error());
         auto const name = tree.moduleName();
         auto builder = ModuleBuilder { name.empty() ? std::string_view { tree.fileName() } : name };
-        auto module = ModuleContext { tree, proofs, *types, builder };
+        auto module = ModuleContext { tree, proofs, *types, builder, std::move(lastUses) };
         if (interrupts == InterruptChecks::Everywhere)
             builder.checkEverywhere({ .isWanted = module.runtimeGlobal("ask_everywhere"),
                                       .ask = module.runtimeFunction("check") });
@@ -552,9 +557,51 @@ namespace
     {
         throw;
     }
+    catch (NotCountedYet const& error)
+    {
+        return std::unexpected { CompileError {
+            .message = error.what(), .range = std::nullopt, .kind = CompileErrorKind::NotSupported } };
+    }
     catch (std::exception const& error)
     {
         return defect(error.what());
+    }
+
+    /// Where all functions and statements of a tree are done with their values.
+    std::expected<LastUses, CompileError> lastUsesOf(typedtree::Tree const& tree)
+    {
+        auto all = LastUses {};
+        auto const add = [&](typedtree::ExprId body, Locals const& params) -> Lowered {
+            auto found = findLastUses(tree, body, params);
+            if (!found)
+                return notSupported(typedtree::nodeInfo(tree.expr(found.error().expr).kind).name,
+                                    tree.expr(found.error().expr).range);
+            // No expression is in two of them.
+            all.uses.merge(found->uses);
+            all.captures.merge(found->captures);
+            all.atStart.merge(found->atStart);
+            all.whenSkipped.merge(found->whenSkipped);
+            all.whenRefused.merge(found->whenRefused);
+            all.unused.merge(found->unused);
+            all.leftBehind.merge(found->leftBehind);
+            all.afterExit.merge(found->afterExit);
+            all.afterFinally.merge(found->afterFinally);
+            all.whenAbandoned.merge(found->whenAbandoned);
+            return {};
+        };
+        for (auto const& binding: tree.bindings())
+            if (auto const* const function = std::get_if<typedtree::Function>(&binding.definition))
+            {
+                auto params = Locals {};
+                for (auto const& param: function->params)
+                    params.insert(param.local);
+                if (auto added = add(function->body, params); !added)
+                    return std::unexpected { std::move(added).error() };
+            }
+        for (auto const statement: tree.main().statements)
+            if (auto added = add(statement, {}); !added)
+                return std::unexpected { std::move(added).error() };
+        return all;
     }
 } // namespace
 
@@ -563,6 +610,16 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
                                                     InterruptChecks interrupts)
 {
     return compileWith(tree, proofs, interrupts, [](ModuleContext&) {});
+}
+
+std::expected<CompiledModule, CompileError> compileCounted(typedtree::Tree const& tree,
+                                                           typedtree::ProofTable const& proofs)
+{
+    // The search for last uses relies on a valid tree, too.
+    return requireValid(tree).and_then([&] { return lastUsesOf(tree); }).and_then([&](LastUses lastUses) {
+        return compileWith(
+            tree, proofs, InterruptChecks::InLongRuns, [](ModuleContext&) {}, std::move(lastUses));
+    });
 }
 
 std::string questionValueName(typedtree::BindingId binding)

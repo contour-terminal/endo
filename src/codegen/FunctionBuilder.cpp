@@ -218,6 +218,15 @@ void ExpressionBuilder::constF32(float value)
     append({ .opcode = wasm::Opcode::F32Const, .c = std::bit_cast<uint32_t>(value) });
 }
 
+void ExpressionBuilder::emitAccess(wasm::Opcode opcode, uint32_t offset)
+{
+    using enum wasm::Opcode;
+    auto const isWide = opcode == I64Load || opcode == I64Store;
+    if (!isWide && opcode != I32Load && opcode != I32Store)
+        throw BuilderMisuse { "an instruction for memory was expected" };
+    append(wasm::Instruction { .opcode = opcode, .a = isWide ? 3U : 2U, .c = offset });
+}
+
 void ExpressionBuilder::constF64(double value)
 {
     append({ .opcode = wasm::Opcode::F64Const, .c = std::bit_cast<uint64_t>(value) });

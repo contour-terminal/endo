@@ -8,7 +8,9 @@
 #include <string>
 #include <utility>
 #include <variant>
+#include <vector>
 
+#include <codegen/Counted.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/Objects.hpp>
 #include <codegen/Representation.hpp>
@@ -71,6 +73,7 @@ namespace
         {
             case Nothing: code.emit(wasm::Opcode::GlobalGet, module.runtimeGlobal("unit")); break;
             case Unboxed: code.emit(wasm::Opcode::StructNew, module.runtimeType(from.runtimeType)); break;
+            case Counted: throw NotCountedYet { "not supported yet: a counted value in generic code" };
             case Object:
             case Generic: break;
         }
@@ -82,6 +85,7 @@ namespace
         switch (to.layout)
         {
             case Nothing: code.emit(wasm::Opcode::Drop); break;
+            case Counted: throw NotCountedYet { "not supported yet: a counted value in generic code" };
             case Unboxed: {
                 auto const box = module.runtimeType(to.runtimeType);
                 code.emit(wasm::Opcode::RefCast, refTo(box));
@@ -126,6 +130,37 @@ namespace
     }
 } // namespace
 
+namespace
+{
+    /// How the values of a type look that is neither primitive nor a variable, if values are counted.
+    Represented countedRepresentationOf(ModuleContext& module, typedtree::TypeId id)
+    {
+        auto const& types = module.tree().types();
+        auto const& type = types[id];
+        if (std::holds_alternative<typedtree::ListType>(type)
+            || std::holds_alternative<typedtree::TupleType>(type) || hasCases(module, type))
+            return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedType };
+        if (!std::holds_alternative<typedtree::FunctionType>(type))
+            return notSupported(describeValues(type));
+
+        // A function value is a function of WebAssembly that gets all arguments at once. It cannot keep
+        // anything yet.
+        auto parameters = std::vector<Representation> {};
+        while (auto const* const function = std::get_if<typedtree::FunctionType>(&types[id]))
+        {
+            auto parameter = representationOf(module, function->parameter);
+            if (!parameter)
+                return parameter;
+            parameters.push_back(*std::move(parameter));
+            id = function->result;
+        }
+        return representationOf(module, id).transform([&](Representation const& result) {
+            auto const signature = module.builder().internType(signatureOf(parameters, result));
+            return Representation { .layout = Object, .value = refTo(signature), .runtimeType = {} };
+        });
+    }
+} // namespace
+
 std::string describeValues(typedtree::Type const& type)
 {
     auto const ofType = [](std::string_view name) {
@@ -157,6 +192,8 @@ Represented representationOf(ModuleContext& module, typedtree::TypeId id)
         return ofPrimitive(module, primitive->primitive);
     if (std::holds_alternative<typedtree::TypeVariable>(type))
         return GenericRepresentation;
+    if (module.isCounted())
+        return countedRepresentationOf(module, id);
     if (std::holds_alternative<typedtree::FunctionType>(type))
         return Representation { .layout = Object,
                                 .value = refTo(module.runtimeType("function")),
