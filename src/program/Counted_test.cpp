@@ -559,6 +559,18 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "$\"n{n}\"\n    if n > 0 then yield! count (n - 1)\n}\nprintln (join (Seq.toList (twiceAll "
              "(count 3))))\nprintln (join (Seq.take 5 (twiceAll (count 3))))\nprintln (byte_length (join "
              "(Seq.toList (count 20000))))\nprintln (Seq.toList (twiceAll (seq { yield 1; yield 2 })))\n"),
+        // Values that occur more than once.
+        with("",
+             "let run (n: i64): unit =\n"
+             "    let texts = map (fun x -> $\"t{x % n}\") [1 .. 50]\n"
+             "    println (distinct texts)\n"
+             "    println (groupBy (fun (x: str) -> x) texts)\n"
+             "    println (groupBy byte_length texts)\n"
+             "    println (distinct (map (fun x -> Some [x; $\"{x}!\"]) texts))\n"
+             "    println (groupBy (fun x -> [x % 3]) [1 .. 20])\n"
+             "    println (length (distinct (map (fun x -> (x, $\"{x}\")) [1 .. 300])))\n"
+             "run 3\n"
+             "run 7\n"),
         // More arguments than one call can give a function value, and a type with many parts.
         with("",
              "let f (a0: str) (a1: str) (a2: str) (a3: str) (a4: str) (a5: str) (a6: str) (a7: str) (a8: "

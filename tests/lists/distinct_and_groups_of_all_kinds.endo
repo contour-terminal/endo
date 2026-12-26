@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: distinct and groupBy for values of all kinds
+# expect: [1; 2; 3; 4; 5; 6; 0]
+# expect: [0.0; 1.5]
+# expect: ["text number 1 with more than eight bytes"; "text number 2 with more than eight bytes"; "text number 3 with more than eight bytes"; "text number 4 with more than eight bytes"; "text number 0 with more than eight bytes"]
+# expect: ["a"; ""; "ab"; "abcdefgh"; "abcdefghi"]
+# expect: [Dot; Circle 1.0; Rect (1.0, 2.0); Rect (2.0, 1.0); Circle 0.0]
+# expect: [{ x = 1; name = "a" }; { x = 2; name = "a" }]
+# expect: [[1; 2]; []; [1]; [2; 1]]
+# expect: [Some [Some 1]; None; Some []; Some [None]]
+# expect: [(1, true, "x"); (1, false, "x")]
+# expect: [123456789012345678901234567890; -1; 1]
+# expect: [()]
+# expect: 1500
+# expect: [(1, [1; 4; 7; 10]); (2, [2; 5; 8]); (0, [3; 6; 9])]
+# expect: [(2, ["aa"; "cc"]); (1, ["b"; "d"]); (0, [""]); (3, ["eee"])]
+# expect: [(0.0, [0.0; -0.0; 0.0]); (1.0, [1.0])]
+# expect: [("a", [{ x = 1; name = "a" }; { x = 3; name = "a" }]); ("b", [{ x = 2; name = "b" }])]
+# expect: [([1; 1], [1; 7]); ([0; 2], [2; 8]); ([1; 0], [3]); ([0; 1], [4]); ([1; 2], [5]); ([0; 0], [6])]
+# expect: 400
+# expect: ([], [])
+# mode: check
+
+uses console
+
+type Shape =
+    | Dot
+    | Circle of f64
+    | Rect of f64 * f64
+
+type Point = { x: i64; name: str }
+
+let numbers = [1..200]
+println (distinct (map (fun n -> n % 7) numbers))
+println (distinct [0.0; -0.0; 1.5; 1.5; -0.0])
+println (distinct (map (fun n -> $"text number {n % 5} with more than eight bytes") numbers))
+println (distinct ["a"; ""; "ab"; "a"; ""; "abcdefgh"; "abcdefghi"; "abcdefgh"])
+println (distinct [
+    Dot;
+    Circle 1.0;
+    Rect (1.0, 2.0);
+    Circle 1.0;
+    Dot;
+    Rect (2.0, 1.0);
+    Circle 0.0;
+    Circle -0.0
+])
+println (distinct [{ x = 1; name = "a" }; { x = 2; name = "a" }; { x = 1; name = $"{"a"}" }])
+println (distinct [[1; 2]; []; [1]; [1; 2]; [2; 1]; []])
+println (distinct [Some [Some 1]; None; Some []; Some [None]; Some [Some 1]; None])
+println (distinct [(1, true, "x"); (1, false, "x"); (1, true, "x")])
+
+let large: list<bigint> = [
+    123456789012345678901234567890;
+    -1;
+    123456789012345678901234567890;
+    1;
+    -1
+]
+
+println (distinct large)
+println (distinct [(); (); ()])
+println (length (distinct (map (fun n -> n * 7919 % 100003) [1..1500])))
+println (groupBy (fun n -> n % 3) [1..10])
+println (groupBy (fun (s: str) -> byte_length s) ["aa"; "b"; "cc"; "d"; ""; "eee"])
+println (groupBy (fun x -> x) [0.0; -0.0; 1.0; 0.0])
+println (groupBy (fun p -> p.name) [
+    { x = 1; name = "a" };
+    { x = 2; name = "b" };
+    { x = 3; name = "a" }
+])
+println (groupBy (fun n -> [n % 2; n % 3]) [1..8])
+println (length (groupBy (fun n -> n % 400) [1..1500]))
+let none: list<str> = []
+println (distinct none, groupBy byte_length none)

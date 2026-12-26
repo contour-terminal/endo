@@ -31,6 +31,7 @@
 #include <codegen/ModuleBuilder.hpp>
 #include <codegen/Representation.hpp>
 #include <codegen/RuntimeTypes.hpp>
+#include <codegen/TypeDescriptions.hpp>
 #include <isoline/binary/Encoder.hpp>
 #include <runtime/RuntimeModule.hpp>
 #include <typedtree/Validator.hpp>
@@ -136,6 +137,31 @@ namespace
         return false;
     }
 
+    /// A function of the library whose definition in Endo is for the proofs, and slow: counted.wat has a
+    /// faster one that gives the same. It gets the only argument, a list, and the description of the first
+    /// type variable.
+    struct FasterFunction
+    {
+        std::string_view name;   ///< The function in Prelude.endo.
+        std::string_view import; ///< The one in counted.wat.
+    };
+
+    constexpr auto FasterFunctions = std::array {
+        FasterFunction { .name = "distinct", .import = "distinct" },
+        FasterFunction { .name = "grouped", .import = "grouped" },
+    };
+
+    /// @return The faster function to be called instead of the body of a function, or null if there is none.
+    FasterFunction const* fasterOf(ModuleContext const& module, typedtree::BindingId id)
+    {
+        auto const& tree = module.tree();
+        if (!module.isCounted() || libraryModuleOf(tree.fileName()) != libraryModuleOf("Prelude.endo"))
+            return nullptr;
+        auto const rows = std::span { FasterFunctions };
+        auto const row = std::ranges::find(rows, tree.binding(id).name, &FasterFunction::name);
+        return row != rows.end() ? &*row : nullptr;
+    }
+
     /// Writes the body of a top-level function.
     Lowered defineFunction(ModuleContext& module, PendingFunction const& pending)
     {
@@ -165,6 +191,15 @@ namespace
             lowering.bind(param.local, LocalStorage { place, representation });
         }
         code.at(module.tree().expr(pending.source->body).range);
+        if (auto const* const faster = fasterOf(module, pending.id))
+        {
+            code.emit(wasm::Opcode::LocalGet, code.parameter(0));
+            pushDescriptionOf(lowering, 0);
+            code.emit(wasm::Opcode::Call,
+                      module.countedFunction(
+                          faster->import, { .params = { wasm::I32, wasm::I32 }, .results = { wasm::I32 } }));
+            return {};
+        }
         // A program can run forever only through a loop or a function that can be entered again from itself.
         if (pending.source->group || mentionsItself(module.tree(), pending))
             lowering.countdown().count();
