@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <codegen/DebugTables.hpp>
+#include <debugger/ShortText.hpp>
 #include <isoline/api/Roots.hpp>
 #include <isoline/debug/PausedGuest.hpp>
 #include <runtime/DebugAccess.hpp>
@@ -19,9 +20,6 @@
 
 namespace endo::debugger
 {
-
-/// How many characters of a value are shown. What is longer ends with `…`.
-inline constexpr auto MaxValueLength = std::size_t { 200 };
 
 /// How many parts of a value can be looked at.
 inline constexpr auto MaxParts = uint32_t { 1000 };

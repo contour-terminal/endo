@@ -82,6 +82,7 @@ struct DebugFields
     std::string caseName; ///< The name of the case; empty for a record.
     /// Their types. `(var n)` in there is the `n`-th argument of the type.
     std::vector<typedtree::TypeId> types;
+    std::vector<std::string> names; ///< Their names, one for each; empty for a field without one.
 };
 
 /// The variables of a module. What the compiler has invented is left out.

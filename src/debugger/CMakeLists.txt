@@ -1,6 +1,8 @@
 # Programs under a debugger: what lies between Isoline's debugging of instructions and a protocol that talks to a
 # user about lines and variables.
 add_library(endo-debugger STATIC
+    CountedReader.cpp
+    CountedReader.hpp
     DebugSession.hpp
     DebuggedModules.cpp
     DebuggedModules.hpp
@@ -12,6 +14,7 @@ add_library(endo-debugger STATIC
     ProgramOutput.hpp
     SourceLines.cpp
     SourceLines.hpp
+    ShortText.hpp
     Values.cpp
     Values.hpp
 )
@@ -23,6 +26,7 @@ enable_clang_tidy(endo-debugger)
 if(ENDO_TESTING)
     add_executable(test-endo-debugger
         ../runtime/test_main.cpp
+        CountedReader_test.cpp
         DebuggedProgram_test.cpp
         Expressions_test.cpp
         ProgramOutput_test.cpp

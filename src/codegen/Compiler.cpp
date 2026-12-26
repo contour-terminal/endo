@@ -441,12 +441,16 @@ namespace
         auto const typesOf = [](std::vector<typedtree::Field> const& fields) {
             return fields | std::views::transform(&typedtree::Field::type) | std::ranges::to<std::vector>();
         };
+        auto const namesOf = [](std::vector<typedtree::Field> const& fields) {
+            return fields | std::views::transform(&typedtree::Field::name) | std::ranges::to<std::vector>();
+        };
         if (auto const* const record = std::get_if<typedtree::RecordDecl>(&declaration.definition))
-            return { { .caseName = {}, .types = typesOf(record->fields) } };
+            return { { .caseName = {}, .types = typesOf(record->fields), .names = namesOf(record->fields) } };
         auto cases = std::vector<DebugFields> {};
         if (auto const* const declared = std::get_if<typedtree::UnionDecl>(&declaration.definition))
             for (auto const& each: declared->cases)
-                cases.push_back({ .caseName = each.name, .types = typesOf(each.fields) });
+                cases.push_back(
+                    { .caseName = each.name, .types = typesOf(each.fields), .names = namesOf(each.fields) });
         return cases;
     }
 
