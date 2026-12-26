@@ -454,6 +454,35 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "odd\"\nlet f (xs: list<i64>): str =\n    try\n        let mut all = \"\"\n        for x in xs "
              "do all <- $\"{all}{(half x) ?}\"\n        all\n    with\n    | Error text -> $\"failed: "
              "{text}\"\nprintln (f [2; 4])\nprintln (f [2; 3; 4])\n"),
+        // What runs at the end, whichever way that comes.
+        with(Generic,
+             "let half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else Error $\"{n} is "
+             "odd\"\nlet show2 (x: result<str, str>): str =\n    match x with\n    | Ok s -> s\n    | Error "
+             "s -> s\nlet f (n: i64) (text: str): result<str, str> =\n    let xs = twice text\n    let mut "
+             "log = \"\"\n    try\n        log <- $\"{text}{(half n) ?}\"\n        Ok $\"{log}{join xs}\"\n  "
+             "  finally\n        println $\"end {log} {join xs}\"\nprintln (show2 (f 4 $\"a{1}\"))\nprintln "
+             "(show2 (f 3 $\"a{1}\"))\n"),
+        with(Generic,
+             "let half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else Error $\"{n} is "
+             "odd\"\nlet f (xs: list<i64>) (text: str): str =\n    let mut all = \"\"\n    for x in xs do\n  "
+             "      let note = $\"{text}{x}\"\n        try\n            if x == 3 then continue\n            "
+             "if x == 5 then break\n            all <- $\"{all}{note}\"\n        finally\n            "
+             "println note\n    all\nprintln (f [1; 3; 4; 5; 6] $\"n{0}\")\n"),
+        with(Generic,
+             "own type Device closed by Device.close = { name: str }\nmodule Device =\n    let open (name: "
+             "str): Device = { name = name }\n    let close (device: own Device): unit = println $\"close "
+             "{device.name}\"\nlet half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else "
+             "Error $\"{n} is odd\"\nlet show2 (x: result<str, str>): str =\n    match x with\n    | Ok s -> "
+             "s\n    | Error s -> s\nlet f (n: i64): result<str, str> =\n    let a = Device.open $\"a{n}\"\n "
+             "   let b = Device.open $\"b{n}\"\n    let h = (half n) ?\n    Ok "
+             "$\"{a.name}{b.name}{h}\"\nprintln (show2 (f 2))\nprintln (show2 (f 3))\nlet g (n: i64): unit "
+             "=\n    let a = Device.open $\"c{n}\"\n    if n > 1 then Device.close a\ng 1\ng 2\n"),
+        // Top-level values that change.
+        with(Generic,
+             "let mut t = [\"a\"]\nlet add (s: str): unit = t <- s :: t\nadd $\"b{1}\"\nt <- reverseOnto t "
+             "t\nprintln (join t)\n"
+             "let mut n = 1\nn <- n + 1\nprintln n\nfor i in 1 .. 3 do t <- [$\"{i}{join t}\"]\nprintln "
+             "(join t)\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
@@ -530,7 +559,7 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
     CHECK_THAT(found.output, Catch::Matchers::Equals(expected.output));
     CHECK_THAT(found.output, !Catch::Matchers::StartsWith("not supported yet"));
     // Only the program itself keeps something: its top-level values.
-    CHECK((found.left == 0 || source.contains("\nlet t = ")));
+    CHECK((found.left == 0 || source.contains("\nlet t = ") || source.contains("let mut t = ")));
 }
 
 TEST_CASE("Counted.what_is_missing_is_refused")

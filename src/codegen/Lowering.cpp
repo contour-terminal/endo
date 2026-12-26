@@ -343,7 +343,10 @@ void ModuleContext::declareValue(typedtree::BindingId binding, Representation co
         place = _builder.addGlobal(wasm::GlobalType { .type = LocalStorage::slotType(representation),
                                                       .mutability = wasm::Mutability::Var },
                                    [&](ExpressionBuilder& initial) {
-                                       pushDefault(initial, LocalStorage::slotType(representation));
+                                       if (representation.layout == Layout::Counted)
+                                           initial.constI32(static_cast<int32_t>(UnsetCounted));
+                                       else
+                                           pushDefault(initial, LocalStorage::slotType(representation));
                                    });
     _values.insert_or_assign(binding, LocalStorage { place, representation });
 }
@@ -442,6 +445,13 @@ void LocalStorage::read(FunctionBuilder& code) const
 void LocalStorage::readIsSet(FunctionBuilder& code) const
 {
     auto const* const global = std::get_if<GlobalRef>(&_place);
+    if (global != nullptr && _representation.layout == Layout::Counted)
+    {
+        code.emit(wasm::Opcode::GlobalGet, *global);
+        code.constI32(static_cast<int32_t>(UnsetCounted));
+        code.emit(wasm::Opcode::I32Ne);
+        return;
+    }
     if (global == nullptr || _representation.value.kind != wasm::ValueKind::Ref)
         throw BuilderMisuse { "only a global with a reference tells whether it was written" };
     code.emit(wasm::Opcode::GlobalGet, *global);

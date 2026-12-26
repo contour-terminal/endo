@@ -492,6 +492,22 @@ class Lowering
     /// @return Where the descriptions of its type variables are.
     [[nodiscard]] std::span<Local const> descriptions() const noexcept { return _descriptions; }
 
+    /// Notes what a way out releases behind a `finally` part that it passes.
+    /// @param part The `tryFinally`.
+    /// @param target The number of the target of the way out. All that go there release the same.
+    /// @param locals What it releases.
+    void noteBehind(typedtree::ExprId part, uint32_t target, Locals const& locals)
+    {
+        _behind.insert_or_assign(std::pair { part, target }, locals);
+    }
+
+    /// @return What noteBehind() was told; null if nothing.
+    [[nodiscard]] Locals const* behind(typedtree::ExprId part, uint32_t target) const
+    {
+        auto const found = _behind.find(std::pair { part, target });
+        return found != _behind.end() ? &found->second : nullptr;
+    }
+
     /// Keeps the value on the stack in a local, too, if a way out could leave it behind while it waits for
     /// the rest of the expression that it is an operand of.
     /// @param id The operand.
@@ -636,6 +652,7 @@ class Lowering
     std::map<typedtree::LocalId, LocalStorage> _locals;
     typedtree::ExprId _current {};                                           ///< See current().
     std::map<typedtree::ExprId, std::pair<Representation, Temporary>> _held; ///< See hold().
+    std::map<std::pair<typedtree::ExprId, uint32_t>, Locals> _behind;        ///< See noteBehind().
     std::vector<Local> _descriptions;                                        ///< See setDescriptions().
     Locals _passed;                                                          ///< See passAtStart().
     std::vector<LoopTargets> _loops;       ///< The loops around the next instruction, outermost first.

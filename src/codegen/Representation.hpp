@@ -75,6 +75,10 @@ inline constexpr auto CountedBigint = std::string_view { "counted bigint" };
     return representation.runtimeType == CountedText || representation.runtimeType == CountedBigint;
 }
 
+/// What a global with the layout Counted holds before it gets its value. The heap ignores it like every
+/// constant, and no case has this number.
+inline constexpr auto UnsetCounted = uint32_t { 255 };
+
 /// Names the values of a type for messages.
 /// @param type The type.
 /// @return Such as "values of type list".

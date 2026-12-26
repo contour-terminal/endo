@@ -98,6 +98,13 @@ void keep(Lowering& lowering, Local value)
     keep(lowering, CountedRepresentation, value);
 }
 
+void releaseLocal(Lowering& lowering, typedtree::LocalId local)
+{
+    changeUsers(lowering, local, [&](Representation const& representation, Local value) {
+        release(lowering, representation, value);
+    });
+}
+
 void accessSlot(Lowering& lowering, wasm::Opcode opcode, std::size_t slot)
 {
     lowering.module().useHeap();
@@ -135,7 +142,7 @@ void pushObject(Lowering& lowering,
                 std::span<Representation const> values,
                 std::function<void(std::size_t)> const& pushValue)
 {
-    if (values.size() > MostSlots || number >= FirstAddress)
+    if (values.size() > MostSlots || number >= UnsetCounted)
         throw NotCountedYet { "not supported yet: a value with so many parts or cases" };
     auto info = static_cast<uint32_t>(values.size()) | (static_cast<uint32_t>(number) << 24);
     for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))

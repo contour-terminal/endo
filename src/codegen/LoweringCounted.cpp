@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -47,27 +48,6 @@ namespace
     }
 
     // ---- The heap
-
-    /// Calls keep() or release() for the value of a local of the source.
-    template <typename Change>
-    void changeUsers(Lowering& lowering, LocalId local, Change const& change)
-    {
-        auto const& storage = lowering.storageOf(local);
-        auto const& representation = storage.representation();
-        if (!canHaveUsers(representation))
-            return;
-        auto const value = lowering.code().temporary(representation.value);
-        storage.read(lowering.code());
-        lowering.code().emit(LocalSet, value);
-        change(representation, value);
-    }
-
-    void releaseLocal(Lowering& lowering, LocalId local)
-    {
-        changeUsers(lowering, local, [&](Representation const& representation, Local value) {
-            release(lowering, representation, value);
-        });
-    }
 
     void releaseLocals(Lowering& lowering, Locals const* locals)
     {
@@ -129,7 +109,11 @@ namespace
         auto& code = lowering.code();
         storage.read(code);
         auto const& representation = storage.representation();
-        if (!canHaveUsers(representation) || usesOf(lowering).uses.at(id) == LocalUse::Moves)
+        if (!canHaveUsers(representation))
+            return {};
+        // One that is not in the tree closes the local, and takes its value.
+        auto const use = usesOf(lowering).uses.find(id);
+        if (use == usesOf(lowering).uses.end() || use->second == LocalUse::Moves)
             return {};
         auto const value = code.temporary(representation.value);
         code.emit(LocalSet, value);
@@ -157,10 +141,30 @@ namespace
     Lowered lowerAssignTo(Lowering& lowering, Expr const& expr)
     {
         auto const& assign = std::get<AssignExpr>(expr.kind);
-        if (!std::holds_alternative<LocalRef>(assign.target)
-            && representationOfExpr(lowering, expr.children.front()).layout == Layout::Counted)
-            throw NotCountedYet { "not supported yet: a change of a top-level value" };
-        return givesValue<collectedRule<AssignExpr>>(lowering, expr);
+        auto const value = expr.children.front();
+        auto const representation = representationOfExpr(lowering, value);
+        if (std::holds_alternative<LocalRef>(assign.target) || !canHaveUsers(representation))
+            return givesValue<collectedRule<AssignExpr>>(lowering, expr);
+        // A top-level value always has something, which ends here.
+        auto& module = lowering.module();
+        auto const* const own = std::get_if<TopLevelRef>(&assign.target);
+        auto const storage = own != nullptr
+                                 ? std::expected<LocalStorage, CompileError> { module.value(own->binding) }
+                                 : importValue(module, std::get<ImportRef>(assign.target));
+        if (!storage)
+            return std::unexpected { storage.error() };
+        auto& code = lowering.code();
+        auto const old = code.temporary(representation.value);
+        return storage
+            ->write(code,
+                    [&] {
+                        return lowering.lower(value).transform([&] {
+                            // Only now, as the new value can depend on the old one.
+                            storage->read(code);
+                            code.emit(LocalSet, old);
+                        });
+                    })
+            .transform([&] { release(lowering, representation, old); });
     }
 
     /// Writes a call of a function of the file whose arguments are on the stack.
@@ -574,7 +578,7 @@ namespace
             throw BuilderMisuse { "a type lacks one of its cases" };
         if (!expr.children.empty())
             return pushWithChildren(lowering, expr, form->caseNumber);
-        if (form->caseNumber >= FirstAddress)
+        if (form->caseNumber >= UnsetCounted)
             throw NotCountedYet { "not supported yet: a type with so many cases" };
         lowering.code().constI32(static_cast<int32_t>(form->caseNumber));
         return {};
@@ -1387,6 +1391,18 @@ namespace
         });
     }
 
+    /// @return The number of the target of a way out.
+    template <typename Exit>
+    uint32_t targetOf(Lowering& lowering, Expr const& expr)
+    {
+        if constexpr (std::same_as<Exit, BreakExpr>)
+            return lowering.innermostLoop().end.number;
+        else if constexpr (std::same_as<Exit, ContinueExpr>)
+            return lowering.innermostLoop().next.number;
+        else
+            return lowering.exits().targetOf(std::get<ExitWithExpr>(expr.kind).target);
+    }
+
     template <typename Exit>
     Lowered lowerExit(Lowering& lowering, Expr const& expr)
     {
@@ -1400,7 +1416,24 @@ namespace
             if (held != nullptr)
                 release(lowering, held->first, held->second);
         }
+        // What the `finally` parts on the way have kept ends behind each of them.
+        for (auto const& [part, locals]: usesOf(lowering).afterExit.at(lowering.current()))
+            lowering.noteBehind(part, targetOf<Exit>(lowering, expr), locals);
         return collectedRule<Exit>(lowering, expr);
+    }
+
+    Lowered lowerTryFinally(Lowering& lowering, Expr const& expr)
+    {
+        auto const id = lowering.current();
+        auto const result = representationFor(lowering, expr.type);
+        return lowering.exits()
+            .withCleanup(
+                result,
+                [&] { return lowering.lowerAs(expr.children[0], result); },
+                { .run = [&] { return lowering.lower(expr.children[1]); },
+                  .pushIsNeeded = {},
+                  .behind = [&](uint32_t target) { releaseLocals(lowering, lowering.behind(id, target)); } })
+            .transform([&] { releaseLocals(lowering, find(usesOf(lowering).afterFinally, id)); });
     }
 
     // ---- Functions
@@ -1556,13 +1589,6 @@ namespace
         return lowerIsland<CallDirectExpr>(lowering, expr);
     }
 
-    Lowered lowerBlock(Lowering& lowering, Expr const& expr, BlockExpr const& block)
-    {
-        if (!block.cleanup.empty())
-            throw NotCountedYet { "not supported yet: a value that is closed at the end" };
-        return collectedRule<BlockExpr>(lowering, expr);
-    }
-
     /// What is not here yet is refused.
     template <typename Node>
     Lowered refuse(Lowering& /*lowering*/, Expr const& expr)
@@ -1599,7 +1625,6 @@ namespace
         rule<RecordExpr, lowerRecord>(),
         rule<UpdateRecordExpr, lowerUpdateRecord>(),
         rule<FieldExpr, lowerField>(),
-        rule<BlockExpr, lowerBlock>(),
         rule<MatchExpr, lowerMatch>(),
         rule<AndExpr, lowerAnd>(),
         rule<OrExpr, lowerOr>(),
@@ -1626,7 +1651,7 @@ namespace
         refused<YieldExpr>(),
         refused<YieldAllExpr>(),
         rule<TryWithExpr, lowerTryWith>(),
-        refused<TryFinallyExpr>(),
+        rowFor<TryFinallyExpr, lowerTryFinally>(),
         rowFor<ExitWithExpr, lowerExitWith>(),
         rowFor<CommandExpr, lowerIsland<CommandExpr>>(),
     };

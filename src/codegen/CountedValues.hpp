@@ -64,6 +64,23 @@ void release(Lowering& lowering, Local value);
 /// The same for one that is certainly in linear memory.
 void keep(Lowering& lowering, Local value);
 
+/// Calls keep() or release() for the value of a local of the source.
+template <typename Change>
+void changeUsers(Lowering& lowering, typedtree::LocalId local, Change const& change)
+{
+    auto const& storage = lowering.storageOf(local);
+    auto const& representation = storage.representation();
+    if (!canHaveUsers(representation))
+        return;
+    auto const value = lowering.code().temporary(representation.value);
+    storage.read(lowering.code());
+    lowering.code().emit(wasm::Opcode::LocalSet, value);
+    change(representation, value);
+}
+
+/// Takes a user from the value of a local of the source.
+void releaseLocal(Lowering& lowering, typedtree::LocalId local);
+
 /// Reads or writes a slot, whose object is on the stack, for a write with the value behind it.
 void accessSlot(Lowering& lowering, wasm::Opcode opcode, std::size_t slot);
 
