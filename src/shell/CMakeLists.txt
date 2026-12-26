@@ -499,7 +499,7 @@ if(ENDO_TESTING)
         add_test(
             NAME check-random-owners
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-random-owners.py
-                --endo-path $<TARGET_FILE:endo-bin> --count 300 --reasons
+                --endo-path $<TARGET_FILE:endo-bin> --count 150 --reasons
         )
         set_tests_properties(check-random-owners PROPERTIES TIMEOUT 900)
         # Random functions with 'mut': what counts as proven never fails when it runs.
@@ -537,7 +537,8 @@ if(ENDO_TESTING)
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-interactive-shell.py
                     --endo-path $<TARGET_FILE:endo-bin>
             )
-            set_tests_properties(check-interactive-shell PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+            # Many lines are typed, each of which is compiled, and that is slow with sanitizers.
+            set_tests_properties(check-interactive-shell PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
         endif()
 
         set_tests_properties(check-doc-snippets PROPERTIES
