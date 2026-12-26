@@ -118,7 +118,7 @@ class Machine
     Any function(ExprId body, std::map<LocalId, Any> locals)
     {
         auto const around = std::exchange(_waiting, {});
-        if (++_depth > 100)
+        if (++_depth > MostCalls)
             throw Stop::TooLong;
         auto frame = std::exchange(_locals, std::move(locals));
         auto result = Any {};
@@ -616,6 +616,8 @@ class Machine
     std::vector<std::pair<ExprId, Any>> _waiting;
     int64_t _objects = 0;
     int64_t _steps = 0;
+    /// How many functions can call each other. The stack of a program has only 1 MB on Windows.
+    static constexpr auto MostCalls = 12;
     int _depth = 0;
     std::optional<LocalId> _itself; ///< The name of the recursive function that comes next.
 };
