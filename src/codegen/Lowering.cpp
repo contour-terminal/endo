@@ -14,6 +14,7 @@
 #include <utility>
 
 #include <codegen/Counted.hpp>
+#include <codegen/Crossing.hpp>
 #include <codegen/Lowering.hpp>
 #include <runtime/RuntimeModule.hpp>
 
@@ -167,17 +168,6 @@ wasm::FuncType signatureOf(CallTarget const& target)
 std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
                                                     typedtree::UsedFunction const& used)
 {
-    // The runtime takes and gives collected texts and values of any type, also if those of the program are
-    // counted.
-    auto const asCollected = [&](Representation const& representation) {
-        if (representation.layout == Layout::Slot)
-            return GenericRepresentation;
-        if (representation.runtimeType != CountedText)
-            return representation;
-        return Representation { .layout = Layout::Object,
-                                .value = refTo(module.runtimeType("string")),
-                                .runtimeType = "string" };
-    };
     auto target = CallTarget {};
     auto type = used.type;
     for ([[maybe_unused]] auto const index: std::views::iota(uint32_t { 0 }, used.arity))
@@ -186,11 +176,11 @@ std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
         auto parameter = representationOf(module, curried.parameter);
         if (!parameter)
             return std::unexpected { std::move(parameter).error() };
-        target.parameters.push_back(asCollected(*parameter));
+        target.parameters.push_back(*std::move(parameter));
         type = curried.result;
     }
     return representationOf(module, type).transform([&](Representation const& result) {
-        target.result = asCollected(result);
+        target.result = result;
         return std::move(target);
     });
 }
@@ -229,7 +219,8 @@ ModuleContext::ModuleContext(typedtree::Tree const& tree,
     _builder { builder },
     _objects { *this },
     _functionValues { *this },
-    _lastUses { std::move(lastUses) }
+    _lastUses { std::move(lastUses) },
+    _mode { _lastUses ? ValueMode::Counted : ValueMode::Collected }
 {
 }
 
@@ -528,6 +519,8 @@ InstructionRole roleOf(typedtree::ExprKind const& kind) noexcept
 
 Lowered Lowering::lower(typedtree::ExprId id)
 {
+    if (_module.mode() == ValueMode::Island)
+        return lowerForIsland(*this, id);
     if (!_module.isCounted())
         return lower(expr(id));
     releaseAtStart(*this, id);

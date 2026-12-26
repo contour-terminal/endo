@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "TestFileParser.hpp"
+#include <codegen/Compiler.hpp>
 
 namespace endo::test
 {
@@ -40,8 +41,11 @@ class TestExecutor
     /// Runs a single parsed test file.
     ///
     /// @param testFile The parsed test file to execute
+    /// @param memory Where programs keep their values. The prompt knows only collected ones, so its tests are
+    ///               skipped for others.
     /// @return The test result
-    [[nodiscard]] static TestResult run(TestFile const& testFile);
+    [[nodiscard]] static TestResult run(TestFile const& testFile,
+                                        codegen::ValueMemory memory = codegen::ValueMemory::Collected);
 };
 
 } // namespace endo::test

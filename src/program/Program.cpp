@@ -209,8 +209,10 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
     auto compiled = std::vector<codegen::CompiledModule> {};
     for (auto const& [file, table]: std::views::zip(files, *proven))
     {
-        auto module =
-            codegen::compile(*file.tree, omitsChecks ? table : typedtree::ProofTable {}, interrupts);
+        auto const known = omitsChecks ? table : typedtree::ProofTable {};
+        auto module = library.memory() == codegen::ValueMemory::Counted
+                          ? codegen::compileCounted(*file.tree, known)
+                          : codegen::compile(*file.tree, known, interrupts);
         if (!module)
             return std::unexpected { rejectionOf(std::move(module).error(), file.file) };
         // The code generator only knows the name of the file, not the folders in front of it.

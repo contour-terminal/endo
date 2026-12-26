@@ -81,7 +81,7 @@ namespace
             case Counted: code.emit(I64ExtendI32U); return;
             case Unboxed: break;
             case Object:
-            case Generic: throw NotCountedYet { std::string { NoSlot } };
+            case Generic: throw NotCountedYet { std::format("{}: {}", NoSlot, from.runtimeType) };
         }
         switch (from.value.kind)
         {
@@ -108,7 +108,7 @@ namespace
             case Counted: code.emit(I32WrapI64); return;
             case Unboxed: break;
             case Object:
-            case Generic: throw NotCountedYet { std::string { NoSlot } };
+            case Generic: throw NotCountedYet { std::format("{}: {}", NoSlot, to.runtimeType) };
         }
         switch (to.value.kind)
         {

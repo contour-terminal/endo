@@ -87,6 +87,17 @@ runs, in ms. "Own" are programs that bring their functions with them.
 No program is slower than 1.2 times what it is today. Not measured yet, as it does not compile yet: sequences, threads, and
 programs that change top-level values. A cell of a list is not used again in place yet, except by `turned`.
 
+### Islands
+
+What the host and the runtime do is not written again. Such an expression is an **island**: its operands are computed with
+counted values and copied into collected ones, the code of today does its work, and the result is copied back. That is
+right for every expression that computes something from its operands. It is slow for large values, so what matters gets
+rules of its own. Function values, and values whose type is not known, cannot cross yet.
+
+`endo-test --counted` runs the test collection this way. On 26 December, 1,588 programs gave the right result and none a
+wrong one; 512 were skipped, most of them since something is missing. What is missing most often: big integers inside of
+other values, function values for the runtime, `for` over a list, `try`, and patterns with `or`.
+
 ## What would stop it
 
 Checked after e3, with real compiled programs in place of those written by hand:

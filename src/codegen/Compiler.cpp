@@ -662,9 +662,11 @@ std::expected<Question, CompileError> compileQuestion(typedtree::Tree const& tre
 }
 
 std::expected<CompiledModule, CompileError> compileLibrary(typedtree::Tree const& tree,
-                                                           typedtree::ProofTable const& proofs)
+                                                           typedtree::ProofTable const& proofs,
+                                                           ValueMemory memory)
 {
-    return compile(tree, proofs).transform([&](CompiledModule module) {
+    auto compiled = memory == ValueMemory::Counted ? compileCounted(tree, proofs) : compile(tree, proofs);
+    return std::move(compiled).transform([&](CompiledModule module) {
         module.name = libraryModuleOf(tree.fileName());
         return module;
     });

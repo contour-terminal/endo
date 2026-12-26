@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include <codegen/Compiler.hpp>
 #include <runtime/SharedModule.hpp>
 
 namespace endo::program
@@ -35,6 +36,12 @@ class LibraryModules
     /// @param name The name of a module, see codegen::libraryModuleOf().
     /// @return The module, or why there is none. That is a defect of endo.
     [[nodiscard]] virtual std::expected<LibraryModule, std::string> find(std::string_view name) = 0;
+
+    /// @return Where its modules keep their values. A program that uses them has to do the same.
+    [[nodiscard]] virtual codegen::ValueMemory memory() const noexcept
+    {
+        return codegen::ValueMemory::Collected;
+    }
 };
 
 /// @param library Has the modules.
@@ -49,10 +56,19 @@ class LibraryCompiler final: public LibraryModules
     /// @return The one that all programs of this process share.
     [[nodiscard]] static LibraryCompiler& instance();
 
+    /// @return One for programs whose values are counted. Only tests use it so far, as it refuses some
+    /// modules.
+    [[nodiscard]] static LibraryCompiler& counted();
+
     [[nodiscard]] std::expected<LibraryModule, std::string> find(std::string_view name) override;
 
+    [[nodiscard]] codegen::ValueMemory memory() const noexcept override { return _memory; }
+
   private:
-    std::mutex _mutex; ///< Guards the modules.
+    explicit LibraryCompiler(codegen::ValueMemory memory) noexcept: _memory { memory } {}
+
+    codegen::ValueMemory _memory; ///< See memory().
+    std::mutex _mutex;            ///< Guards the modules.
     std::map<std::string, std::expected<LibraryModule, std::string>, std::less<>> _modules; ///< By name.
 };
 

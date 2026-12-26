@@ -73,6 +73,14 @@ void pushDefault(ExpressionBuilder& code, wasm::ValueType const& type);
 
 class ModuleContext;
 
+/// Where the values are that code works with.
+enum class ValueMode : uint8_t
+{
+    Collected, ///< In the memory that WebAssembly collects.
+    Counted,   ///< In linear memory, with a count of their users.
+    Island,    ///< Collected for a moment, in a module with counted values; see Crossing.hpp.
+};
+
 /// A function of a module that makes the description of a type; see TypeDescriptions.hpp.
 struct DescriptionMaker
 {
@@ -146,7 +154,18 @@ class ModuleContext
     [[nodiscard]] ModuleBuilder& builder() noexcept { return _builder; }
 
     /// @return Whether values are counted, and not collected.
-    [[nodiscard]] bool isCounted() const noexcept { return _lastUses.has_value(); }
+    [[nodiscard]] bool isCounted() const noexcept { return _mode == ValueMode::Counted; }
+
+    /// @return How code is written now.
+    [[nodiscard]] ValueMode mode() const noexcept { return _mode; }
+
+    /// Changes how code is written from now on. A module starts as Counted if it was given last uses.
+    /// @return How it was before.
+    [[nodiscard]] ValueMode setMode(ValueMode mode) noexcept { return std::exchange(_mode, mode); }
+
+    /// @return The functions that copy between counted and collected values, by what they copy; see
+    /// Crossing.cpp.
+    [[nodiscard]] std::map<std::string, FunctionRef>& copiers() noexcept { return _copiers; }
 
     /// @return Where the functions of a module with counted values are done with them.
     [[nodiscard]] LastUses const& lastUses() const { return _lastUses.value(); }
@@ -325,9 +344,11 @@ class ModuleContext
     uint32_t _threadPlaces = 0;            ///< How many functions go to other threads.
     Objects _objects;
     FunctionValues _functionValues;
-    std::optional<typedtree::BindingId> _owner; ///< See startOwner().
-    std::optional<LastUses> _lastUses;          ///< See isCounted().
-    DescriptionMakers _descriptionMakers;       ///< See descriptionMakers().
+    std::optional<typedtree::BindingId> _owner;  ///< See startOwner().
+    std::optional<LastUses> _lastUses;           ///< See isCounted().
+    ValueMode _mode;                             ///< See mode().
+    std::map<std::string, FunctionRef> _copiers; ///< See copiers().
+    DescriptionMakers _descriptionMakers;        ///< See descriptionMakers().
     std::vector<BoundLocal> _boundLocals;
 };
 

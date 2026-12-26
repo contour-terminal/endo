@@ -384,6 +384,18 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "let both (xs: list<str>): str =\n    let ys = \"0\" :: xs\n    let a = reverse ys\n    let b = "
              "map (fun s -> s) ys\n"
              "    $\"{join a} {join b} {join xs} {join (reverse a)}\"\nprintln (both [$\"a{1}\"; \"b\"])\n"),
+        // What only the runtime of today makes or knows, and what it gives back.
+        with("",
+             "println [(1, \"a\"); (2, $\"b{1}\")]\nprintln (Some [1.5])\nlet none (): option<i64> = "
+             "None\nprintln (none ())\n"
+             "println (sort [3KB; 1MB; 20B])\nprintln (3KB < 1MB)\nprintln (max 5s "
+             "1500ms)\n"),
+        with("",
+             "let f (xs: list<i64>): i64 = xs[1] + sum xs\nprintln (f [1 .. 4])\nprintln (split \",\" "
+             "\"a,b\")\nprintln (checkedAdd 1 2)\n"),
+        with("",
+             "type Shape = | Dot | Box of i64 * str\ntype Pair = { a: Shape; b: list<Shape> }\n"
+             "println { a = Dot; b = [Box (1, \"x\"); Dot] }\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
@@ -465,7 +477,7 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
-    CHECK_THAT(run("let f (xs: list<i64>): i64 = xs[0]\nprintln (f [1])\n", counted).output,
+    CHECK_THAT(run("let f (xs: list<i64>): unit =\n    for x in xs do println x\nf [1]\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
     CHECK_THAT(run("let f (s: seq<i64>): i64 = 1\nprintln 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));

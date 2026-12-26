@@ -340,10 +340,16 @@
     (i32.const 0))
 
   ;; How two values of a type with an order compare: 1 less, 2 equal, 4 greater, 0 none of them, as with nan. Both are
-  ;; lent. The type is of the kinds 1 to 5.
+  ;; lent. The type is of the kinds 1 to 5, or one of the records Size, TimeSpan and DateTime.
   (func (export "order") (param $type i32) (param $left i64) (param $right i64) (result i32)
     (local $kind i32) (local $a f64) (local $b f64)
     (local.set $kind (i32.load (local.get $type)))
+    ;; The only objects with an order are a Size, a TimeSpan and a DateTime. They go by their last field, an `i64`.
+    (if (i32.eq (local.get $kind) (i32.const 7))
+      (then
+        (local.set $kind (i32.const 1))
+        (local.set $left (call $last_slot (i32.wrap_i64 (local.get $left))))
+        (local.set $right (call $last_slot (i32.wrap_i64 (local.get $right))))))
     (if (i32.eq (local.get $kind) (i32.const 5))
       (then
         (local.set $left
@@ -375,4 +381,11 @@
       (i32.or
         (i32.shl (i64.eq (local.get $left) (local.get $right)) (i32.const 1))
         (i32.shl (i64.gt_s (local.get $left) (local.get $right)) (i32.const 2)))))
+
+  ;; The last slot of $object.
+  (func $last_slot (param $object i32) (result i64)
+    (i64.load
+      (i32.add
+        (local.get $object)
+        (i32.shl (i32.and (i32.load offset=4 (local.get $object)) (i32.const 0xff)) (i32.const 3)))))
 )

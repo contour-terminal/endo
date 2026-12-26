@@ -16,6 +16,8 @@
 
 #include <codegen/Builtins.hpp>
 #include <codegen/Counted.hpp>
+#include <codegen/CountedValues.hpp>
+#include <codegen/Crossing.hpp>
 #include <codegen/LastUses.hpp>
 #include <codegen/Linking.hpp>
 #include <codegen/Lowering.hpp>
@@ -31,32 +33,6 @@ using enum wasm::Opcode;
 
 namespace
 {
-    /// Where the first slot of an object is, see heap.wat.
-    constexpr auto FirstSlot = uint32_t { 8 };
-    /// How many slots an object can have that say whether they hold values.
-    constexpr auto MostSlots = std::size_t { 16 };
-    /// Smaller values are constants without an object.
-    constexpr auto FirstAddress = uint32_t { 256 };
-    /// The parts of a cell of a list.
-    constexpr auto HeadSlot = std::size_t { 0 };
-    constexpr auto TailSlot = std::size_t { 1 };
-
-    constexpr auto CountedRepresentation =
-        Representation { .layout = Layout::Counted, .value = wasm::I32, .runtimeType = CountedType };
-
-    Representation representationFor(Lowering& lowering, TypeId type)
-    {
-        auto representation = representationOf(lowering.module(), type);
-        if (!representation)
-            throw NotCountedYet { representation.error().message };
-        return *std::move(representation);
-    }
-
-    Representation representationOfExpr(Lowering& lowering, ExprId id)
-    {
-        return representationFor(lowering, lowering.expr(id).type);
-    }
-
     LastUses const& usesOf(Lowering const& lowering)
     {
         return lowering.lastUses();
@@ -71,65 +47,6 @@ namespace
     }
 
     // ---- The heap
-
-    void callHeap(Lowering& lowering, std::string_view name, bool hasResult)
-    {
-        auto& builder = lowering.module().builder();
-        auto type = wasm::FuncType { .params = { wasm::I32 }, .results = {} };
-        if (hasResult)
-            type.results.push_back(wasm::I32);
-        lowering.code().emit(Call, builder.importFunction("heap", name, builder.internType(type)));
-    }
-
-    /// Whether values of a type can have users to count.
-    bool canHaveUsers(Representation const& representation)
-    {
-        return representation.layout == Layout::Counted || representation.layout == Layout::Slot;
-    }
-
-    /// Calls a function of the heap for a value, if that has users to count.
-    void callForUsers(Lowering& lowering,
-                      std::string_view name,
-                      Representation const& representation,
-                      Local value)
-    {
-        auto& code = lowering.code();
-        if (representation.layout == Layout::Counted)
-        {
-            code.emit(LocalGet, value);
-            callHeap(lowering, name, false);
-        }
-        else if (representation.layout == Layout::Slot)
-        {
-            pushHasUsers(lowering, representation.variable);
-            code.ifThen([&] {
-                code.emit(LocalGet, value);
-                code.emit(I32WrapI64);
-                callHeap(lowering, name, false);
-            });
-        }
-    }
-
-    void release(Lowering& lowering, Representation const& representation, Local value)
-    {
-        callForUsers(lowering, "release", representation, value);
-    }
-
-    void keep(Lowering& lowering, Representation const& representation, Local value)
-    {
-        callForUsers(lowering, "keep", representation, value);
-    }
-
-    /// The same for one that is certainly in linear memory.
-    void release(Lowering& lowering, Local value)
-    {
-        release(lowering, CountedRepresentation, value);
-    }
-
-    void keep(Lowering& lowering, Local value)
-    {
-        keep(lowering, CountedRepresentation, value);
-    }
 
     /// Calls keep() or release() for the value of a local of the source.
     template <typename Change>
@@ -158,93 +75,6 @@ namespace
             return;
         for (auto const local: *locals)
             releaseLocal(lowering, local);
-    }
-
-    /// Reads or writes a slot, whose object is on the stack, for a write with the value behind it.
-    void accessSlot(Lowering& lowering, wasm::Opcode opcode, std::size_t slot)
-    {
-        lowering.module().useHeap();
-        lowering.code().emitAccess(opcode, FirstSlot + (static_cast<uint32_t>(slot) * 8));
-    }
-
-    /// Turns the slot of the object on the stack into its value.
-    void loadSlot(Lowering& lowering, Representation const& value, std::size_t slot)
-    {
-        auto& code = lowering.code();
-        switch (value.layout)
-        {
-            case Layout::Nothing: code.emit(Drop); return;
-            case Layout::Counted: accessSlot(lowering, I32Load, slot); return;
-            case Layout::Slot: accessSlot(lowering, I64Load, slot); return;
-            case Layout::Unboxed: break;
-            case Layout::Object:
-            case Layout::Generic:
-                throw NotCountedYet { "not supported yet: such a value inside of another one" };
-        }
-        if (value.value.kind == wasm::ValueKind::I32 || value.value.kind == wasm::ValueKind::F32)
-        {
-            accessSlot(lowering, I32Load, slot);
-            if (value.value.kind == wasm::ValueKind::F32)
-                code.emit(F32ReinterpretI32);
-            return;
-        }
-        accessSlot(lowering, I64Load, slot);
-        if (value.value.kind == wasm::ValueKind::F64)
-            code.emit(F64ReinterpretI64);
-    }
-
-    /// Stores the value on the stack into a slot of the object below it.
-    void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot)
-    {
-        auto& code = lowering.code();
-        if (value.layout == Layout::Counted)
-        {
-            accessSlot(lowering, I32Store, slot);
-            return;
-        }
-        changeRepresentation(lowering.module(), code, value, SlotRepresentation);
-        accessSlot(lowering, I64Store, slot);
-    }
-
-    /// Pushes a new object.
-    /// @param number Its number, such as that of a case.
-    /// @param values How its slots look. A slot can be Nothing, and then holds anything.
-    /// @param pushValue Pushes the value of a slot.
-    void pushObject(Lowering& lowering,
-                    std::size_t number,
-                    std::span<Representation const> values,
-                    std::function<void(std::size_t)> const& pushValue)
-    {
-        if (values.size() > MostSlots || number >= FirstAddress)
-            throw NotCountedYet { "not supported yet: a value with so many parts or cases" };
-        auto info = static_cast<uint32_t>(values.size()) | (static_cast<uint32_t>(number) << 24);
-        for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
-            info |= (values[slot].layout == Layout::Counted ? 0x100U : 0U) << slot;
-        auto& code = lowering.code();
-        auto const object = code.temporary(wasm::I32);
-        code.constI32(static_cast<int32_t>(info));
-        for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
-        {
-            if (values[slot].layout != Layout::Slot)
-                continue;
-            pushHasUsers(lowering, values[slot].variable);
-            code.constI32(static_cast<int32_t>(slot) + 8);
-            code.emit(I32Shl);
-            code.emit(I32Or);
-        }
-        callHeap(lowering, "make", true);
-        code.emit(LocalTee, object);
-        code.emit(I32Eqz);
-        code.ifThen([&] { code.emit(Unreachable); });
-        for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
-        {
-            if (values[slot].layout == Layout::Nothing)
-                continue;
-            code.emit(LocalGet, object);
-            pushValue(slot);
-            storeSlot(lowering, values[slot], slot);
-        }
-        code.emit(LocalGet, object);
     }
 
     /// The operands of a node, each in a local of its own.
@@ -1468,18 +1298,19 @@ namespace
 
     // ---- Calls
 
-    /// Refuses a call of a built-in that would get or give counted values that it does not know.
-    void requireKnownValues(Lowering& lowering, Expr const& expr, bool takesTexts)
+    /// Lets the code of today do it, with collected values; see Crossing.hpp.
+    template <typename Node>
+    Lowered lowerIsland(Lowering& lowering, Expr const& expr)
     {
-        auto const isOther = [&](TypeId type) {
-            if (std::holds_alternative<FunctionType>(lowering.module().tree().types()[type]))
-                return true;
-            auto const representation = representationFor(lowering, type);
-            return canHaveUsers(representation) && (!takesTexts || representation.runtimeType != CountedText);
-        };
-        if (isOther(expr.type)
-            || std::ranges::any_of(expr.children, isOther, [&](ExprId id) { return lowering.expr(id).type; }))
-            throw NotCountedYet { "not supported yet: a function of the library with such a value" };
+        return lowerAsIsland(lowering, expr, collectedRule<Node>);
+    }
+
+    Lowered lowerExitWith(Lowering& lowering, Expr const& expr)
+    {
+        // The runtime gets what the program ends with.
+        if (lowering.kind() == BodyKind::Main && !std::get<ExitWithExpr>(expr.kind).target)
+            return lowerIsland<ExitWithExpr>(lowering, expr);
+        return lowerExit<ExitWithExpr>(lowering, expr);
     }
 
     /// The built-in that makes a text of any value.
@@ -1545,15 +1376,8 @@ namespace
             if (reference->name == IntegerText
                 && isInteger(lowering, lowering.expr(expr.children.front()).type))
                 return lowerIntegerText(lowering, expr);
-            auto const* const builtin = findBuiltin(reference->name);
-            // Those of the host and of the runtime module get collected texts; see signatureOf().
-            requireKnownValues(
-                lowering,
-                expr,
-                builtin != nullptr
-                    && (builtin->home == BuiltinHome::Host || builtin->home == BuiltinHome::RuntimeModule));
         }
-        return collectedRule<CallDirectExpr>(lowering, expr);
+        return lowerIsland<CallDirectExpr>(lowering, expr);
     }
 
     Lowered lowerBlock(Lowering& lowering, Expr const& expr, BlockExpr const& block)
@@ -1610,8 +1434,8 @@ namespace
         rowFor<CallDirectExpr, lowerCallDirect>(),
         rowFor<CompareExpr, lowerCompare>(),
         refused<ImportExpr>(),
-        refused<BuiltinExpr>(),
-        refused<IndexExpr>(),
+        rowFor<BuiltinExpr, lowerIsland<BuiltinExpr>>(),
+        rowFor<IndexExpr, lowerIsland<IndexExpr>>(),
         refused<NewRefExpr>(),
         refused<ReadRefExpr>(),
         refused<WriteRefExpr>(),
@@ -1623,8 +1447,8 @@ namespace
         refused<YieldAllExpr>(),
         refused<TryWithExpr>(),
         refused<TryFinallyExpr>(),
-        refused<ExitWithExpr>(),
-        refused<CommandExpr>(),
+        rowFor<ExitWithExpr, lowerExitWith>(),
+        rowFor<CommandExpr, lowerIsland<CommandExpr>>(),
     };
 } // namespace
 
