@@ -80,12 +80,14 @@ namespace
         return representationOf(module, body.type).transform_error(at).transform([&](auto const& ofBody) {
             auto const result = generic.contains(id) ? GenericRepresentation : ofBody;
             auto& builder = module.builder();
-            auto& code = builder.addFunction(builder.internType(signatureOf(parameters, result)), name);
             auto target = CallTarget {
-                .function = code.ref(),
+                .function = {},
                 .parameters = std::move(parameters),
                 .result = result,
+                .descriptions = module.isCounted() ? tree.binding(id).generics.size() : 0,
             };
+            auto& code = builder.addFunction(builder.internType(signatureOf(target)), name);
+            target.function = code.ref();
             module.declare(id, target);
             return PendingFunction {
                 .id = id, .source = &function, .target = std::move(target), .code = &code
@@ -152,6 +154,11 @@ namespace
             }
             lowering.bind(param.local, LocalStorage { place, representation });
         }
+        auto descriptions = std::vector<Local> {};
+        for ([[maybe_unused]] auto const each:
+             std::views::iota(std::size_t { 0 }, pending.target.descriptions))
+            descriptions.push_back(code.parameter(position++));
+        lowering.setDescriptions(std::move(descriptions));
         code.at(module.tree().expr(pending.source->body).range);
         // A program can run forever only through a loop or a function that can be entered again from itself.
         if (pending.source->group || mentionsItself(module.tree(), pending))

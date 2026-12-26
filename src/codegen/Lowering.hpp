@@ -73,12 +73,32 @@ void pushDefault(ExpressionBuilder& code, wasm::ValueType const& type);
 
 class ModuleContext;
 
+/// A function of a module that makes the description of a type; see TypeDescriptions.hpp.
+struct DescriptionMaker
+{
+    /// Whether its code is there.
+    enum class State : uint8_t
+    {
+        Started,
+        Complete,
+    };
+
+    FunctionRef function {};      ///< The function.
+    State state = State::Started; ///< How far it is.
+};
+
+/// Those of a module, by what they describe.
+using DescriptionMakers = std::map<std::string, DescriptionMaker>;
+
 /// A function that generated code can call directly.
 struct CallTarget
 {
     FunctionRef function {};                ///< The function.
     std::vector<Representation> parameters; ///< What it takes. Those of layout Nothing are not passed.
     Representation result;                  ///< What it returns.
+    /// How many descriptions of types it takes behind its parameters, if values are counted: one for each of
+    /// its generics.
+    std::size_t descriptions = 0;
 };
 
 /// The WebAssembly type of a function.
@@ -87,6 +107,10 @@ struct CallTarget
 /// @return The type.
 [[nodiscard]] wasm::FuncType signatureOf(std::span<Representation const> parameters,
                                          Representation const& result);
+
+/// The same for a function whose types are known, with the descriptions that it takes.
+/// @param target The function.
+[[nodiscard]] wasm::FuncType signatureOf(CallTarget const& target);
 
 /// How a function that another module or the runtime module implements is called.
 /// @param module The module under construction.
@@ -139,6 +163,19 @@ class ModuleContext
     /// starts as 0.
     /// @param text The literal.
     [[nodiscard]] GlobalRef countedLiteral(std::string const& text);
+
+    /// Finds the global for the description of a type without variables; see TypeDescriptions.hpp. It starts
+    /// as 0.
+    /// @param type The type.
+    [[nodiscard]] GlobalRef descriptionGlobal(typedtree::TypeId type);
+
+    /// Finds the global for something about the code of a function value, such as its number. It starts as 0.
+    /// @param what What it holds.
+    /// @param code The code.
+    [[nodiscard]] GlobalRef functionGlobal(std::string_view what, FunctionRef code);
+
+    /// @return The functions that make descriptions, by what they describe; see TypeDescriptions.hpp.
+    [[nodiscard]] DescriptionMakers& descriptionMakers() noexcept { return _descriptionMakers; }
 
     /// @param mark A mark of the tree.
     /// @return Whether its check can be left out.
@@ -268,6 +305,9 @@ class ModuleContext
     template <typename Reference>
     using Known = std::map<std::string, Reference, std::less<>>;
 
+    /// Finds the global with a key, an `i32` that starts as 0.
+    [[nodiscard]] GlobalRef zeroGlobal(std::string const& key);
+
     typedtree::Tree const& _tree;
     typedtree::ProofTable const& _proofs;
     RuntimeTypes const& _runtime;
@@ -287,6 +327,7 @@ class ModuleContext
     FunctionValues _functionValues;
     std::optional<typedtree::BindingId> _owner; ///< See startOwner().
     std::optional<LastUses> _lastUses;          ///< See isCounted().
+    DescriptionMakers _descriptionMakers;       ///< See descriptionMakers().
     std::vector<BoundLocal> _boundLocals;
 };
 
@@ -418,6 +459,13 @@ class Lowering
     /// @return Where the functions of the module are done with counted values.
     [[nodiscard]] LastUses const& lastUses() const { return _module.lastUses(); }
 
+    /// Says where the function has the descriptions of its type variables. Without a call, it has none.
+    /// @param descriptions One for each variable, in order.
+    void setDescriptions(std::vector<Local> descriptions) { _descriptions = std::move(descriptions); }
+
+    /// @return Where the descriptions of its type variables are.
+    [[nodiscard]] std::span<Local const> descriptions() const noexcept { return _descriptions; }
+
     /// Says that the next path has nothing to release for some locals, since they never got their values.
     /// @param locals The locals.
     void passAtStart(Locals locals) { _passed = std::move(locals); }
@@ -545,6 +593,7 @@ class Lowering
     Exits _exits;
     std::map<typedtree::LocalId, LocalStorage> _locals;
     typedtree::ExprId _current {};         ///< See current().
+    std::vector<Local> _descriptions;      ///< See setDescriptions().
     Locals _passed;                        ///< See passAtStart().
     std::vector<LoopTargets> _loops;       ///< The loops around the next instruction, outermost first.
     std::deque<typedtree::Expr> _invented; ///< What invent() made; never move.

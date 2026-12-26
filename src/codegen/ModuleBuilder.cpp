@@ -115,6 +115,19 @@ GlobalRef ModuleBuilder::importGlobal(std::string_view module,
                                           .mutability = type.mutability }) };
 }
 
+void ModuleBuilder::importTable(std::string_view module, std::string_view name)
+{
+    requireOpen();
+    if (std::ranges::contains(_module.imports, wasm::ExternKind::Table, &wasm::Import::kind))
+        return;
+    auto entry = wasm::Import {};
+    entry.moduleIndex = importModuleIndex(module);
+    entry.name = name;
+    entry.kind = wasm::ExternKind::Table;
+    entry.table = { .element = wasm::FuncRef, .limits = {} };
+    _module.imports.push_back(std::move(entry));
+}
+
 void ModuleBuilder::importMemory(std::string_view module, std::string_view name, wasm::MemoryType const& type)
 {
     requireOpen();

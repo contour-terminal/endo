@@ -348,6 +348,11 @@ class ExpressionBuilder
     /// @param value The number; the payload of a nan is kept.
     void constF64(double value);
 
+    /// Appends `call_indirect` or `return_call_indirect` for the only table of the module.
+    /// @param opcode The instruction.
+    /// @param type The type of the function.
+    void emitCallOfTable(wasm::Opcode opcode, TypeRef type);
+
     /// Adds an instruction that reads or writes the memory of the module.
     /// @param opcode A load or store of 4 or 8 bytes, whose address is a multiple of that.
     /// @param offset What is added to the address on the stack.

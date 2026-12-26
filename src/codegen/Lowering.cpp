@@ -157,11 +157,21 @@ wasm::FuncType signatureOf(std::span<Representation const> parameters, Represent
     return signature;
 }
 
+wasm::FuncType signatureOf(CallTarget const& target)
+{
+    auto signature = signatureOf(target.parameters, target.result);
+    signature.params.insert(signature.params.end(), target.descriptions, wasm::I32);
+    return signature;
+}
+
 std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
                                                     typedtree::UsedFunction const& used)
 {
-    // The runtime takes and gives collected texts, also if those of the program are counted.
+    // The runtime takes and gives collected texts and values of any type, also if those of the program are
+    // counted.
     auto const asCollected = [&](Representation const& representation) {
+        if (representation.layout == Layout::Slot)
+            return GenericRepresentation;
         if (representation.runtimeType != CountedText)
             return representation;
         return Representation { .layout = Layout::Object,
@@ -234,12 +244,27 @@ FunctionRef ModuleContext::countedFunction(std::string_view name, wasm::FuncType
     return _builder.importFunction("counted", name, _builder.internType(type));
 }
 
-GlobalRef ModuleContext::countedLiteral(std::string const& text)
+GlobalRef ModuleContext::zeroGlobal(std::string const& key)
 {
-    return remembered(_literalGlobals, std::format("{} {}", CountedText, text), [&] {
+    return remembered(_literalGlobals, key, [&] {
         return _builder.addGlobal(wasm::GlobalType { .type = wasm::I32, .mutability = wasm::Mutability::Var },
                                   [](ExpressionBuilder& initial) { initial.constI32(0); });
     });
+}
+
+GlobalRef ModuleContext::countedLiteral(std::string const& text)
+{
+    return zeroGlobal(std::format("{} {}", CountedText, text));
+}
+
+GlobalRef ModuleContext::descriptionGlobal(typedtree::TypeId type)
+{
+    return zeroGlobal(std::format("description {}", std::to_underlying(type)));
+}
+
+GlobalRef ModuleContext::functionGlobal(std::string_view what, FunctionRef code)
+{
+    return zeroGlobal(std::format("function {} {}", what, std::to_underlying(code)));
 }
 
 bool ModuleContext::isProven(typedtree::MarkId mark) const

@@ -69,6 +69,12 @@ namespace
         auto const& binding = tree.binding(id);
         auto const& body = tree.expr(function.body);
         auto const& target = module.function(id);
+        if (module.isCounted())
+        {
+            // It gives its result in the only form there is, and whoever wants it as a value makes one.
+            module.builder().exportAs(exportName(plainName, ExportForm::Plain), target.function);
+            return {};
+        }
         auto const plain = representationOf(module, body.type);
         if (!plain)
             return std::unexpected { plain.error() };
@@ -100,6 +106,32 @@ namespace
         return *used;
     }
 
+    /// Imports a function of a module whose values are counted, too.
+    std::expected<CallTarget, CompileError> importCounted(ModuleContext& module,
+                                                          std::string_view from,
+                                                          std::string_view name,
+                                                          UsedFunction const& used)
+    {
+        auto target = CallTarget { .descriptions = used.generics.size() };
+        auto const& types = module.tree().types();
+        auto type = used.type;
+        for ([[maybe_unused]] auto const each: std::views::iota(uint32_t { 0 }, used.arity))
+        {
+            auto const& curried = std::get<FunctionType>(types[type]);
+            auto parameter = representationOf(module, curried.parameter);
+            if (!parameter)
+                return std::unexpected { std::move(parameter).error() };
+            target.parameters.push_back(*std::move(parameter));
+            type = curried.result;
+        }
+        return representationOf(module, type).transform([&](Representation const& result) {
+            target.result = result;
+            target.function = module.builder().importFunction(
+                from, exportName(name, ExportForm::Plain), module.builder().internType(signatureOf(target)));
+            return target;
+        });
+    }
+
     /// Imports the function @p name of the module @p from, to call it.
     std::expected<CallTarget, CompileError> importAs(ModuleContext& module,
                                                      std::string_view from,
@@ -107,6 +139,8 @@ namespace
                                                      UsedFunction const& used,
                                                      CallPosition position)
     {
+        if (module.isCounted())
+            return importCounted(module, from, name, used);
         return signatureOf(module, used).transform([&](CallTarget target) {
             auto const isTail = position == CallPosition::Tail;
             if (isTail)

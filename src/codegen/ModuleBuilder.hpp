@@ -120,6 +120,11 @@ class ModuleBuilder
     /// @param type Its type.
     void importMemory(std::string_view module, std::string_view name, wasm::MemoryType const& type);
 
+    /// Imports the only table of the module, which holds functions. Another call does nothing.
+    /// @param module The name of the module it comes from.
+    /// @param name What that module exports it as.
+    void importTable(std::string_view module, std::string_view name);
+
     /// Imports an exception tag.
     /// @param module The name of the module it comes from.
     /// @param name What that module exports it as.

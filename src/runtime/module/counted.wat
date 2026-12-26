@@ -18,6 +18,8 @@
 ;;                6  lists: 0, or an object with the first element in slot 0 and the rest of the list in slot 1
 ;;                7  tuples, records and unions, `option` and `result` among them. An object, whose highest 8 bits of
 ;;                   the second word are the number of the case; or for a case without fields only that number
+;;                8  function values: an object with the number of its code in slot 0, and what it keeps. They cannot be
+;;                   compared
 ;;   4          of a list the description of its elements; of kind 7 how many cases it has
 ;;   8 + 4 * c  of kind 7 the address of what describes case c: the number of its fields, and then the description of
 ;;              each field
@@ -28,7 +30,9 @@
   (import "memory" "memory" (memory 1 65536 shared))
   (import "heap" "make" (func $make (param i32) (result i32)))
   (import "heap" "make_bytes" (func $make_bytes (param i32) (result i32)))
+  (import "heap" "keep" (func $keep (param i32)))
   (import "heap" "release" (func $release (param i32)))
+  (import "heap" "objects" (global $objects (mut i32)))
   (import "runtime" "countdown" (global $countdown (mut i32)))
   (import "runtime" "check" (func $check))
 
@@ -56,6 +60,97 @@
         (br $next)))
     ;; One is the start of the other: the shorter one is less.
     (local.get $shorter))
+
+  ;; The number of elements of $list, which it takes over.
+  (func (export "length") (param $list i32) (result i64)
+    (local $rest i32) (local $length i64)
+    (local.set $rest (local.get $list))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eqz (local.get $rest)))
+        (local.set $length (i64.add (local.get $length) (i64.const 1)))
+        (local.set $rest (i32.load offset=16 (local.get $rest)))
+        (br $next)))
+    (call $release (local.get $list))
+    (local.get $length))
+
+  ;; The elements of $list in the opposite order. A cell that only this list has is used again.
+  (func (export "turned") (param $list i32) (result i32)
+    (local $behind i32) (local $rest i32) (local $cell i32) (local $info i32)
+    (block $end
+      (loop $next
+        (br_if $end (i32.eqz (local.get $list)))
+        (local.set $rest (i32.load offset=16 (local.get $list)))
+        (local.set $cell (local.get $list))
+        (if (i32.ne (i32.load (local.get $list)) (i32.const 1))
+          (then
+            (local.set $info (i32.load offset=4 (local.get $list)))
+            (local.set $cell (call $make (local.get $info)))
+            (if (i32.eqz (local.get $cell)) (then (unreachable)))
+            (i64.store offset=8 (local.get $cell) (i64.load offset=8 (local.get $list)))
+            (if (i32.and (local.get $info) (i32.const 0x100))
+              (then (call $keep (i32.load offset=8 (local.get $list)))))
+            (call $keep (local.get $rest))
+            (call $release (local.get $list))))
+        (i32.store offset=16 (local.get $cell) (local.get $behind))
+        (local.set $behind (local.get $cell))
+        (local.set $list (local.get $rest))
+        (br $next)))
+    (local.get $behind))
+
+  ;; Room for $size bytes of a description, which stays as long as the program.
+  (func $allocate (export "allocate") (param $size i32) (result i32)
+    (local $address i32)
+    (local.set $address (call $make_bytes (i32.add (local.get $size) (i32.const 8))))
+    (if (i32.eqz (local.get $address)) (then (unreachable)))
+    ;; It is no value that somebody could have forgotten to release.
+    (global.set $objects (i32.sub (global.get $objects) (i32.const 1)))
+    (i32.add (local.get $address) (i32.const 8)))
+
+  ;; The description that `remember` has noted in the list $noted for the same parts, or 0.
+  (func (export "find") (param $noted i32) (param $a i32) (param $b i32) (param $c i32) (param $d i32) (result i32)
+    (block $end
+      (loop $next
+        (br_if $end (i32.eqz (local.get $noted)))
+        (if
+          (i32.and
+            (i32.and
+              (i32.eq (i32.load offset=8 (local.get $noted)) (local.get $a))
+              (i32.eq (i32.load offset=12 (local.get $noted)) (local.get $b)))
+            (i32.and
+              (i32.eq (i32.load offset=16 (local.get $noted)) (local.get $c))
+              (i32.eq (i32.load offset=20 (local.get $noted)) (local.get $d))))
+          (then (return (i32.load offset=4 (local.get $noted)))))
+        (local.set $noted (i32.load (local.get $noted)))
+        (br $next)))
+    (i32.const 0))
+
+  ;; Notes a description with its parts. The result is the longer list.
+  (func (export "remember") (param $noted i32) (param $type i32) (param $a i32) (param $b i32) (param $c i32) (param $d i32) (result i32)
+    (local $entry i32)
+    (local.set $entry (call $allocate (i32.const 24)))
+    (i32.store (local.get $entry) (local.get $noted))
+    (i32.store offset=4 (local.get $entry) (local.get $type))
+    (i32.store offset=8 (local.get $entry) (local.get $a))
+    (i32.store offset=12 (local.get $entry) (local.get $b))
+    (i32.store offset=16 (local.get $entry) (local.get $c))
+    (i32.store offset=20 (local.get $entry) (local.get $d))
+    (local.get $entry))
+
+  ;; The code of all function values. The first place is empty, so that 0 is no code.
+  (table $functions (export "functions") 1 funcref)
+
+  ;; Gives $code a place in the table. The result is its number.
+  (func (export "register") (param $code funcref) (result i32)
+    (local $number i32)
+    (local.set $number (table.grow $functions (local.get $code) (i32.const 1)))
+    (if (i32.eq (local.get $number) (i32.const -1)) (then (unreachable)))
+    (local.get $number))
+
+  ;; The program keeps $value until its end, so nobody could have forgotten to release it.
+  (func (export "forever") (param $value i32) (result i32)
+    (global.set $objects (i32.sub (global.get $objects) (i32.const 1)))
+    (local.get $value))
 
   ;; Whether the texts $left and $right have the same bytes: 1 or 0.
   (func (export "equal_texts") (param $left i32) (param $right i32) (result i32)

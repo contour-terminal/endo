@@ -68,6 +68,60 @@ namespace
         };
     }
 
+    constexpr auto NoSlot = std::string_view { "not supported yet: such a value inside of another one" };
+
+    /// Turns the value on the stack into the 8 bytes of a slot, as counted.wat describes them.
+    void toSlot(FunctionBuilder& code, Representation const& from)
+    {
+        using enum wasm::Opcode;
+        switch (from.layout)
+        {
+            case Nothing: code.constI64(0); return;
+            case Slot: return;
+            case Counted: code.emit(I64ExtendI32U); return;
+            case Unboxed: break;
+            case Object:
+            case Generic: throw NotCountedYet { std::string { NoSlot } };
+        }
+        switch (from.value.kind)
+        {
+            case wasm::ValueKind::I32:
+                code.emit(from.runtimeType.starts_with("box_i") ? I64ExtendI32S : I64ExtendI32U);
+                return;
+            case wasm::ValueKind::F32:
+                code.emit(I32ReinterpretF32);
+                code.emit(I64ExtendI32U);
+                return;
+            case wasm::ValueKind::F64: code.emit(I64ReinterpretF64); return;
+            default: return;
+        }
+    }
+
+    /// The reverse.
+    void fromSlot(FunctionBuilder& code, Representation const& to)
+    {
+        using enum wasm::Opcode;
+        switch (to.layout)
+        {
+            case Nothing: code.emit(Drop); return;
+            case Slot: return;
+            case Counted: code.emit(I32WrapI64); return;
+            case Unboxed: break;
+            case Object:
+            case Generic: throw NotCountedYet { std::string { NoSlot } };
+        }
+        switch (to.value.kind)
+        {
+            case wasm::ValueKind::I32: code.emit(I32WrapI64); return;
+            case wasm::ValueKind::F32:
+                code.emit(I32WrapI64);
+                code.emit(F32ReinterpretI32);
+                return;
+            case wasm::ValueKind::F64: code.emit(F64ReinterpretI64); return;
+            default: return;
+        }
+    }
+
     /// Turns the counted value on the stack, which ends here, into one for the runtime of today.
     void toCollected(ModuleContext& module, FunctionBuilder& code, Representation const& from)
     {
@@ -97,6 +151,7 @@ namespace
             case Nothing: code.emit(wasm::Opcode::GlobalGet, module.runtimeGlobal("unit")); break;
             case Unboxed: code.emit(wasm::Opcode::StructNew, module.runtimeType(from.runtimeType)); break;
             case Counted: toCollected(module, code, from); break;
+            case Slot: throw NotCountedYet { "not supported yet: a value of any type for the host" };
             case Object:
             case Generic: break;
         }
@@ -109,6 +164,7 @@ namespace
         {
             case Nothing: code.emit(wasm::Opcode::Drop); break;
             case Counted: toCounted(module, code, to); break;
+            case Slot: throw NotCountedYet { "not supported yet: a value of any type from the host" };
             case Unboxed: {
                 auto const box = module.runtimeType(to.runtimeType);
                 code.emit(wasm::Opcode::RefCast, refTo(box));
@@ -160,35 +216,47 @@ namespace
     {
         auto const& types = module.tree().types();
         auto const& type = types[id];
-        // The host and the runtime make those, as collected values.
-        if (auto const* const named = std::get_if<typedtree::NamedType>(&type);
-            named != nullptr && named->module == BuiltinModule)
-            return notSupported(describeValues(type));
-        // All others are records and unions, as only the language declares types with a number of the host.
+        if (auto const* const named = std::get_if<typedtree::NamedType>(&type))
+        {
+            auto const* const declaration = module.tree().findTypeDecl(named->module, named->name);
+            auto const isFunction = [&](typedtree::TypeId part) {
+                return std::holds_alternative<typedtree::FunctionType>(types[part]);
+            };
+            if (declaration == nullptr
+                || std::holds_alternative<typedtree::OpaqueDecl>(declaration->definition)
+                || std::ranges::any_of(named->arguments, isFunction))
+                return notSupported(describeValues(type));
+        }
         if (std::holds_alternative<typedtree::NamedType>(type)
             || std::holds_alternative<typedtree::ListType>(type)
             || std::holds_alternative<typedtree::TupleType>(type) || hasCases(module, type))
             return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedType };
-        if (!std::holds_alternative<typedtree::FunctionType>(type))
-            return notSupported(describeValues(type));
-
-        // A function value is a function of WebAssembly that gets all arguments at once. It cannot keep
-        // anything yet.
-        auto parameters = std::vector<Representation> {};
-        while (auto const* const function = std::get_if<typedtree::FunctionType>(&types[id]))
-        {
-            auto parameter = representationOf(module, function->parameter);
-            if (!parameter)
-                return parameter;
-            parameters.push_back(*std::move(parameter));
-            id = function->result;
-        }
-        return representationOf(module, id).transform([&](Representation const& result) {
-            auto const signature = module.builder().internType(signatureOf(parameters, result));
-            return Representation { .layout = Object, .value = refTo(signature), .runtimeType = {} };
-        });
+        // A function value is an object with the number of its code and what it keeps; see
+        // LoweringCounted.cpp.
+        if (std::holds_alternative<typedtree::FunctionType>(type))
+            return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedType };
+        return notSupported(describeValues(type));
     }
 } // namespace
+
+wasm::FuncType slotSignature(std::size_t parameters)
+{
+    auto signature =
+        wasm::FuncType { .params = std::vector(parameters + 1, wasm::I64), .results = { wasm::I64 } };
+    signature.params.front() = wasm::I32;
+    return signature;
+}
+
+std::size_t arityOf(typedtree::TypeTable const& types, typedtree::TypeId id)
+{
+    auto count = std::size_t { 0 };
+    while (auto const* const function = std::get_if<typedtree::FunctionType>(&types[id]))
+    {
+        ++count;
+        id = function->result;
+    }
+    return count;
+}
 
 std::string describeValues(typedtree::Type const& type)
 {
@@ -219,8 +287,12 @@ Represented representationOf(ModuleContext& module, typedtree::TypeId id)
     auto const& type = module.tree().types()[id];
     if (auto const* const primitive = std::get_if<typedtree::PrimitiveType>(&type))
         return ofPrimitive(module, primitive->primitive);
-    if (std::holds_alternative<typedtree::TypeVariable>(type))
-        return GenericRepresentation;
+    if (auto const* const variable = std::get_if<typedtree::TypeVariable>(&type))
+    {
+        auto representation = module.isCounted() ? SlotRepresentation : GenericRepresentation;
+        representation.variable = variable->index;
+        return representation;
+    }
     if (module.isCounted())
         return countedRepresentationOf(module, id);
     if (std::holds_alternative<typedtree::FunctionType>(type))
@@ -276,6 +348,16 @@ void changeRepresentation(ModuleContext& module,
 {
     if (from == to)
         return;
+    if (to.layout == Slot)
+    {
+        toSlot(code, from);
+        return;
+    }
+    if (from.layout == Slot)
+    {
+        fromSlot(code, to);
+        return;
+    }
     if (from.layout == Counted && to.runtimeType == "string")
     {
         toCollected(module, code, from);

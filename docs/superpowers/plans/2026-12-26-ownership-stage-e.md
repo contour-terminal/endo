@@ -58,10 +58,10 @@ How the descriptions get there:
 - **A type with variables in it**, such as `list<'a>` inside of a generic function, is known only while the program runs.
   `counted.wat` makes its description from those of its parts, and keeps it, so that the same parts give the same
   description again. There are few of them, as the source has few types.
-- **One word more in each description** says whether its values have users to count. `keep` and `release` of a value of
-  type `'a` ask it, and so does the mask of an object that has such a value in a slot.
-- **A function value of a generic type**, such as `'a -> 'b`, takes and gives 8 bytes for each value of type `'a` or `'b`.
-  Where a function with other sizes goes to such a place, a small function in between converts.
+- **The kind in a description** says whether its values have users to count. `keep` and `release` of a value of type `'a`
+  ask it, and so does the mask of an object that has such a value in a slot.
+- **Every function value** takes and gives 8 bytes for each value, whether its types are known or not. So the same one fits
+  `i64 -> str` and `'a -> 'b`, and nothing has to convert in between.
 
 | Step | What | Done when |
 |---|---|---|
@@ -69,6 +69,23 @@ How the descriptions get there:
 | e3.2 | Functions, numbers, `if`, loops, tuples and lists, for programs that need nothing else. Others are refused with the reason | `map`, `filter` and `tree` of the trial, written in Endo, run on both engines |
 | e3.3 | Texts, options, results, records and unions; the library | the test corpus for these, on both engines |
 | e3.4 | The table of the trial again, with these compiled programs | the limits still hold, or it stops here |
+
+### Measured with compiled programs, 26 December
+
+The same program and the same library (`Prelude.endo`), compiled for both kinds of memory. One free core, the middle of three
+runs, in ms. "Own" are programs that bring their functions with them.
+
+| | Today | Counted | |
+|---|---|---|---|
+| `map`, 1,000,000 numbers | 51.9 | 25.7 | 0.50 |
+| `filter` | 46.2 | 23.6 | 0.51 |
+| `sort`, 100,000 numbers | 172.9 | 122.0 | 0.70 |
+| `groupBy`, 20,000 texts in 20 groups | 33.7 | 34.3 | 1.01 |
+| own: 300,000 texts | 53.8 | 27.8 | 0.52 |
+| own: a tree of 131,071 nodes | 4.8 | 3.4 | 0.71 |
+
+No program is slower than 1.2 times what it is today. Not measured yet, as it does not compile yet: sequences, threads, and
+programs that change top-level values. A cell of a list is not used again in place yet, except by `turned`.
 
 ## What would stop it
 

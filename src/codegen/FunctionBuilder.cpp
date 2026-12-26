@@ -218,6 +218,12 @@ void ExpressionBuilder::constF32(float value)
     append({ .opcode = wasm::Opcode::F32Const, .c = std::bit_cast<uint32_t>(value) });
 }
 
+void ExpressionBuilder::emitCallOfTable(wasm::Opcode opcode, TypeRef type)
+{
+    requireImmediate(opcode, wasm::ImmediateKind::CallIndirect, "a type and a table");
+    append({ .opcode = opcode, .a = std::to_underlying(type), .b = 0 });
+}
+
 void ExpressionBuilder::emitAccess(wasm::Opcode opcode, uint32_t offset)
 {
     using enum wasm::Opcode;

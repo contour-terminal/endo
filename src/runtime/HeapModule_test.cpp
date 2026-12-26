@@ -177,6 +177,7 @@ class Heap
         imports.define("heap", "memory", *_memory);
         for (auto const* const name: { "make", "make_bytes", "keep", "release" })
             imports.define("heap", name, *_instance->function(name));
+        imports.define("heap", "objects", *_instance->global("objects"));
         auto counted = _store->instantiate(testing::loadOrSkip(_engine, countedModule()), imports);
         REQUIRE(counted.has_value());
         _counted.emplace(*std::move(counted));

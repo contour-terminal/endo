@@ -10,20 +10,25 @@
 #include <chrono>
 #include <expected>
 #include <format>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include <codegen/Builtins.hpp>
 #include <codegen/CompiledModule.hpp>
 #include <codegen/Compiler.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Library.hpp>
 #include <frontend/check/Lowering.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/TestFixes.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
+#include <typedtree/Tree.hpp>
 
 using namespace endo;
 
@@ -67,7 +72,45 @@ std::expected<codegen::CompiledModule, codegen::CompileError> counted(typedtree:
     return codegen::compileCounted(tree, {});
 }
 
-/// Runs a program of one file, which uses no module of the library.
+/// @return A module of the library.
+std::expected<codegen::CompiledModule, std::string> libraryModule(std::string const& name, Compile compile)
+{
+    static auto const trees = frontend::lowerLibrary(frontend::builtInLibrary()).value();
+    auto const tree = std::ranges::find(
+        trees, name, [](typedtree::Tree const& each) { return codegen::libraryModuleOf(each.fileName()); });
+    if (tree == trees.end())
+        return std::unexpected { "no module " + name };
+    return compile(*tree)
+        .transform([&](codegen::CompiledModule module) {
+            module.name = name;
+            return module;
+        })
+        .transform_error(
+            [&](codegen::CompileError const& error) { return std::format("{} in {}", error.message, name); });
+}
+
+/// Runs the modules of the library that a module needs.
+std::expected<void, std::string> runLibrary(runtime::Session& session,
+                                            std::span<std::string const> names,
+                                            Compile compile,
+                                            std::set<std::string>& done)
+{
+    for (auto const& name: names)
+    {
+        if (!done.insert(name).second)
+            continue;
+        auto module = libraryModule(name, compile);
+        if (!module)
+            return std::unexpected { std::move(module).error() };
+        if (auto ran = runLibrary(session, module->imports, compile, done); !ran)
+            return ran;
+        if (auto const ending = session.run(*std::move(module)); !ending)
+            return std::unexpected { ending.error() };
+    }
+    return {};
+}
+
+/// Runs a program of one file.
 Ran run(std::string source, Compile compile)
 {
     auto const files = core::platform::testing::InMemoryFileSystem {};
@@ -88,22 +131,19 @@ Ran run(std::string source, Compile compile)
     auto host = TestHost {};
     auto session = runtime::Session::create({}, host);
     REQUIRE(session.has_value());
+    auto done = std::set<std::string> {};
+    if (auto const ran = runLibrary(*session, module->imports, compile, done); !ran)
+        FAIL("the library: " << ran.error());
     auto const start = std::chrono::steady_clock::now();
     auto const ending = session->run(*std::move(module));
     auto const time = std::chrono::duration<double, std::milli> { std::chrono::steady_clock::now() - start };
     if (!ending)
-        return { .output = "defect: " + ending.error() };
+        FAIL("defect: " << ending.error());
     auto const left = session->countedObjects();
     REQUIRE(left.has_value());
     return { .output = host.output + (std::holds_alternative<runtime::Completed>(*ending) ? "" : "it failed"),
              .left = *left,
              .milliseconds = time.count() };
-}
-
-/// @return At most how many literals of texts a source has.
-uint32_t literalsIn(std::string_view source)
-{
-    return static_cast<uint32_t>(std::ranges::count(source, '"'));
 }
 
 constexpr auto Lists = std::string_view { R"(
@@ -147,6 +187,38 @@ let rec lengthOf (sum: i64) (texts: list<str>): i64 =
     match texts with
     | [] -> sum
     | first :: rest -> lengthOf (sum + byte_length first) rest
+)" };
+
+constexpr auto Generic = std::string_view { R"(
+let rec reverseOnto (behind: list<'a>) (xs: list<'a>): list<'a> =
+    match xs with
+    | [] -> behind
+    | first :: rest -> reverseOnto (first :: behind) rest
+let rec mapAll (taken: list<'b>) (f: 'a -> 'b) (xs: list<'a>): list<'b> =
+    match xs with
+    | [] -> reverseOnto [] taken
+    | first :: rest -> mapAll (f first :: taken) f rest
+let rec filterAll (taken: list<'a>) (f: 'a -> bool) (xs: list<'a>): list<'a> =
+    match xs with
+    | [] -> reverseOnto [] taken
+    | first :: rest -> filterAll (if f first then first :: taken else taken) f rest
+let rec foldAll (f: 's -> 'a -> 's) (state: 's) (xs: list<'a>): 's =
+    match xs with
+    | [] -> state
+    | first :: rest -> foldAll f (f state first) rest
+let rec has (wanted: 'a) (xs: list<'a>): bool =
+    match xs with
+    | [] -> false
+    | first :: rest -> first == wanted || has wanted rest
+let pairUp (a: 'a) (b: 'b): ('a, 'b) = (a, b)
+let swap (pair: ('a, 'b)): ('b, 'a) =
+    match pair with
+    | (a, b) -> (b, a)
+let twice (x: 'a): list<'a> = [x; x]
+let ignoreIt (x: 'a): i64 = 1
+let show (b: bool): i64 = if b then 1 else 0
+let sum (xs: list<i64>): i64 = foldAll (fun (s: i64) (x: i64) -> s + x) 0 xs
+let join (xs: list<str>): str = foldAll (fun (s: str) (x: str) -> $"{s},{x}") "" xs
 )" };
 
 /// A program with its functions in front.
@@ -237,6 +309,119 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "println (lengthOf 0 (names [] 50))\nlet f (xs: list<str>): str =\n    match xs with\n    | a "
              ":: \"name 2\" :: _ -> a\n    | _ -> \"none\"\n"
              "println (f (names [] 3))\nprintln (f [])\n"),
+        // Functions for any type.
+        with(Generic,
+             "println (sum (mapAll [] (fun (x: i64) -> x * 2) [1; 2; 3]))\n"
+             "println (join (mapAll [] (fun (x: i64) -> $\"n{x}\") [1; 2; 3]))\n"
+             "println (sum (mapAll [] (fun (s: str) -> byte_length s) [\"a\"; \"bc\"]))\n"),
+        with(Generic,
+             "println (join (filterAll [] (fun (s: str) -> s != \"b\") [\"a\"; \"b\"; $\"c{1}\"]))\n"
+             "println (sum (filterAll [] (fun (x: i64) -> x > 1) [1; 2; 3]))\n"),
+        with(Generic,
+             "println (show (has 2 [1; 2]))\nprintln (show (has $\"b{1}\" [\"a\"; \"b1\"]))\nprintln (show "
+             "(has [1] [[]; [2]]))\n"
+             "println (show (has (Some \"x\") [None; Some $\"{\"x\"}\"]))\nprintln (show (has 1.5 [0.5; "
+             "1.5]))\n"),
+        with(Generic,
+             "let f (n: i64): str =\n    match swap (pairUp n $\"t{n}\") with\n    | (text, number) -> "
+             "$\"{text} {number}\"\n"
+             "println (f 3)\nprintln (ignoreIt $\"x{1}\" + ignoreIt 4 + ignoreIt (twice (twice \"a\")))\n"),
+        with(Generic,
+             "let nested (xs: list<list<str>>): list<str> = mapAll [] join xs\n"
+             "println (join (nested (twice (twice $\"q{7}\"))))\n"
+             "println (sum (mapAll [] ignoreIt (twice [$\"q{7}\"])))\n"),
+        with(Generic,
+             "let small (x: i8): bool = x < i8 0\nprintln (show (small (foldAll (fun (s: i8) (x: i8) -> x) "
+             "(i8 1) [i8 3; i8 (0 - 5)])))\n"
+             "let half (x: f64): f64 = x / 2.0\nprintln (show (foldAll (fun (s: f64) (x: f64) -> s + x) 0.0 "
+             "(mapAll [] half [1.0; 2.0]) == 1.5))\n"),
+        with(Generic,
+             "type Tree<'a> = | Leaf | Node of Tree<'a> * 'a * Tree<'a>\n"
+             "let rec insert (less: 'a -> 'a -> bool) (x: 'a) (t: Tree<'a>): Tree<'a> =\n    match t "
+             "with\n    | Leaf -> Node (Leaf, x, Leaf)\n"
+             "    | Node (l, v, r) -> if less x v then Node (insert less x l, v, r) else Node (l, v, insert "
+             "less x r)\n"
+             "let rec walk (behind: list<'a>) (t: Tree<'a>): list<'a> =\n    match t with\n    | Leaf -> "
+             "behind\n    | Node (l, v, r) -> walk (v :: walk behind r) l\n"
+             "let sorted (xs: list<str>): Tree<str> = foldAll (fun (t: Tree<str>) (x: str) -> insert (fun "
+             "(a: str) (b: str) -> a < b) x t) Leaf xs\n"
+             "println (join (walk [] (sorted [\"c\"; \"a\"; $\"b{1}\"])))\n"
+             "println (show (sorted [\"a\"] == sorted [$\"{\"a\"}\"]))\nprintln (show (sorted [\"a\"; \"b\"] "
+             "== sorted [\"b\"; \"a\"]))\n"),
+        // The library, which is compiled in the same way.
+        with("let join (xs: list<str>): str = fold \"\" (fun (s: str) (x: str) -> $\"{s},{x}\") xs\nlet add "
+             "(xs: list<i64>): i64 = fold 0 (fun (s: i64) (x: i64) -> s * 10 + x) xs\n",
+             "println (length [1; 2; 3])\nprintln (add (map (fun x -> x + 1) [1; 2; 3]))\nprintln (add "
+             "(filter (fun x -> x != 2) [1; 2; 3]))\nprintln (add (reverse [1; 2; 3]))\n"),
+        with("let join (xs: list<str>): str = fold \"\" (fun (s: str) (x: str) -> $\"{s},{x}\") xs\nlet add "
+             "(xs: list<i64>): i64 = fold 0 (fun (s: i64) (x: i64) -> s * 10 + x) xs\n",
+             "println (join (sort [\"c\"; $\"b{1}\"; \"a\"]))\nprintln (add (sortBy (fun x -> 0 - x) [2; 3; "
+             "1; 3]))\nprintln (add (distinct [1; 2; 1; 3; 2]))\n"),
+        with("let join (xs: list<str>): str = fold \"\" (fun (s: str) (x: str) -> $\"{s},{x}\") xs\nlet add "
+             "(xs: list<i64>): i64 = fold 0 (fun (s: i64) (x: i64) -> s * 10 + x) xs\n",
+             "let show (group: (i64, list<str>)): str =\n    match group with\n    | (key, texts) -> "
+             "$\"{key}:{join texts}\"\nprintln (join (map show (groupBy (fun (s: str) -> byte_length s) "
+             "[\"a\"; \"bb\"; $\"{1}\"; \"cc\"])))\n"),
+        with("let join (xs: list<str>): str = fold \"\" (fun (s: str) (x: str) -> $\"{s},{x}\") xs\nlet add "
+             "(xs: list<i64>): i64 = fold 0 (fun (s: i64) (x: i64) -> s * 10 + x) xs\n",
+             "println (add (map (fun (p: (i64, i64)) -> fst p * snd p) (zip [1; 2; 3] [3; 2])))\nprintln "
+             "(add (flatten [[1; 2]; []; [3]]))\nprintln (add (take 2 [1; 2; 3]))\nprintln (add (drop 2 [1; "
+             "2; 3]))\nprintln (join (replicate 3 $\"r{1}\"))\n"),
+        with("let join (xs: list<str>): str = fold \"\" (fun (s: str) (x: str) -> $\"{s},{x}\") xs\nlet add "
+             "(xs: list<i64>): i64 = fold 0 (fun (s: i64) (x: i64) -> s * 10 + x) xs\n",
+             "let orNone (x: option<str>): str = Option.defaultValue \"none\" x\nprintln (orNone (head "
+             "[$\"h{1}\"; \"b\"]))\nprintln (orNone (nth 5 [\"a\"]))\nprintln (orNone (last [\"a\"; "
+             "$\"l{2}\"]))\nprintln (orNone (find (fun s -> s == \"b\") [\"a\"; \"b\"]))\nprintln (orNone "
+             "(Option.map (fun (s: str) -> $\"{s}!\") (Some \"x\")))\nprintln (orNone (reduce (fun a b -> "
+             "$\"{a}{b}\") [\"a\"; \"b\"; \"c\"]))\n"),
+        with("let join (xs: list<str>): str = fold \"\" (fun (s: str) (x: str) -> $\"{s},{x}\") xs\nlet add "
+             "(xs: list<i64>): i64 = fold 0 (fun (s: i64) (x: i64) -> s * 10 + x) xs\n",
+             "let t = map (fun x -> $\"n{x}\") [1; 2]\neach (fun s -> println s) t\nlet show (b: bool): i64 "
+             "= if b then 1 else 0\nprintln (show (exists (fun s -> s == \"n2\") t) + show (forall (fun s -> "
+             "s == \"n2\") t))\n"),
+        // Of a list that is turned around, another name can still have some or all cells.
+        with(Generic,
+             "let both (xs: list<str>): str =\n    let ys = \"0\" :: xs\n    let a = reverse ys\n    let b = "
+             "map (fun s -> s) ys\n"
+             "    $\"{join a} {join b} {join xs} {join (reverse a)}\"\nprintln (both [$\"a{1}\"; \"b\"])\n"),
+        // Function values that keep something.
+        with(Generic,
+             "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
+             "println (sum (addAll 10 [1; 2]))\nprintln (sum (addAll 10 []))\n"),
+        with(Generic,
+             "let tag (p: str) (xs: list<str>): list<str> =\n    let f = fun (x: str) -> $\"{p}{x}{p}\"\n    "
+             "mapAll [] f (mapAll [] f xs)\n"
+             "println (join (tag $\"<{1}>\" [\"a\"; $\"b{2}\"]))\n"),
+        with(Generic,
+             "let compose (f: 'b -> 'c uses none) (g: 'a -> 'b uses none): 'a -> 'c = fun x -> f (g x)\n"
+             "let h (n: i64): i64 = (compose (fun (s: str) -> byte_length s) (fun (x: i64) -> $\"{x}!\")) "
+             "n\nprintln (h 123)\n"),
+        with(Generic,
+             "let has2 (wanted: 'a) (xs: list<'a>): list<'a> = filterAll [] (fun x -> x == wanted) xs\n"
+             "println (join (has2 $\"b{1}\" [\"a\"; \"b1\"; \"b1\"]))\nprintln (sum (has2 3 [3; 4; 3]))\n"),
+        with(Generic,
+             "let count (n: i64) (step: i64): i64 =\n    let rec go (left: i64) (sum: i64): i64 = if left == "
+             "0 then sum else go (left - 1) (sum + step)\n    go n 0\n"
+             "println (count 100000 3)\n"),
+        with(Generic,
+             "let repeat (text: str) (n: i64): list<str> =\n    let rec go (left: i64): list<str> = if left "
+             "== 0 then [] else $\"{text}{left}\" :: go (left - 1)\n"
+             "    if n < 0 then [] else go n\nprintln (join (repeat $\"r{1}\" 3))\nprintln (join (repeat "
+             "$\"r{1}\" (0 - 1)))\n"),
+        with(Generic,
+             "let addTo (a: i64) (b: i64): i64 = a + b\nlet wrap (a: str) (b: str) (c: str): str = "
+             "$\"{a}{b}{c}\"\n"
+             "println (sum (mapAll [] (addTo 5) [1; 2]))\nprintln (join (mapAll [] (wrap $\"({1}\" \"-\") "
+             "[\"x\"; $\"y{2}\"]))\n"),
+        with(Generic,
+             "let f (b: bool) (text: str): i64 =\n    let g = fun (x: i64) -> x + byte_length text\n    if b "
+             "then g 1 else 0\n"
+             "println (f true $\"a{1}\")\nprintln (f false $\"a{1}\")\n"),
+        with(Generic,
+             "let all (fs: list<(i64 -> i64)>) (x: i64): i64 =\n    match fs with\n    | f :: g :: _ -> f (g "
+             "x)\n    | _ -> 0\n"
+             "let make (n: i64): list<(i64 -> i64)> = [(fun (x: i64) -> x * n); (fun (x: i64) -> x + "
+             "n)]\nprintln (all (make 3) 4)\n"),
         // Records, options and results.
         with("",
              "type Point = { name: str; x: i64; tags: list<str> }\n"
@@ -273,15 +458,16 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
     auto const expected = run(source, collected);
     auto const found = run(source, counted);
     CHECK_THAT(found.output, Catch::Matchers::Equals(expected.output));
-    // A top-level value and a literal live as long as the program, and here there are only a few.
-    CHECK(found.left <= (source.contains("\nlet t = ") ? 15U : 0U) + literalsIn(source));
+    CHECK_THAT(found.output, !Catch::Matchers::StartsWith("not supported yet"));
+    // Only the program itself keeps something: its top-level values.
+    CHECK((found.left == 0 || source.contains("\nlet t = ")));
 }
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
-    CHECK_THAT(run("println (length [1; 2])\n", counted).output,
+    CHECK_THAT(run("let f (xs: list<i64>): i64 = xs[0]\nprintln (f [1])\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
-    CHECK_THAT(run("let f (n: i64): i64 -> i64 = fun (x: i64) -> x + n\nprintln (f 1 2)\n", counted).output,
+    CHECK_THAT(run("let f (s: seq<i64>): i64 = 1\nprintln 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
 }
 
@@ -306,6 +492,47 @@ TEST_CASE("Counted.speed", "[.speed]")
                "    for i in 1 .. times do\n        let ys = filterOnto [] (fun (x: i64) -> x % 2 == 0) xs\n"
                "        match ys with\n        | first :: _ -> sum <- sum + first\n        | [] -> ()\n    "
                "sum + sumOnto 0 xs\n") },
+        { "map any",
+          with(Generic,
+               "let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n"
+               "    for i in 1 .. count do xs <- (count - i + 1) :: xs\n    xs\n"
+               "let go (times: i64): i64 =\n    let mut xs = numbers 1000000\n"
+               "    for i in 1 .. times do xs <- mapAll [] (fun (x: i64) -> x + 1) xs\n    sum xs\n") },
+        { "filter any",
+          with(Generic,
+               "let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n"
+               "    for i in 1 .. count do xs <- (count - i + 1) :: xs\n    xs\n"
+               "let go (times: i64): i64 =\n    let xs = numbers 1000000\n    let mut sum = 0\n"
+               "    for i in 1 .. times do\n        let ys = filterAll [] (fun (x: i64) -> x % 2 == 0) xs\n"
+               "        match ys with\n        | first :: _ -> sum <- sum + first\n        | [] -> ()\n    "
+               "sum\n") },
+        { "map keeps",
+          with(Generic,
+               "let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n"
+               "    for i in 1 .. count do xs <- (count - i + 1) :: xs\n    xs\n"
+               "let go (times: i64): i64 =\n    let mut xs = numbers 1000000\n"
+               "    for i in 1 .. times do xs <- mapAll [] (fun (x: i64) -> x + times) xs\n    sum xs\n") },
+        { "List.map",
+          with("let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n    for i in 1 .. "
+               "count do xs <- (count - i + 1) :: xs\n    xs\n",
+               "let go (times: i64): i64 =\n    let mut xs = numbers 1000000\n    for i in 1 .. times do xs "
+               "<- map (fun x -> x + 1) xs\n    length xs\n") },
+        { "List.filter",
+          with("let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n    for i in 1 .. "
+               "count do xs <- (count - i + 1) :: xs\n    xs\n",
+               "let go (times: i64): i64 =\n    let xs = numbers 1000000\n    let mut sum = 0\n    for i in "
+               "1 .. times do sum <- sum + length (filter (fun x -> x % 2 == 0) xs)\n    sum\n") },
+        { "List.sort",
+          with("let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n    for i in 1 .. "
+               "count do xs <- (count - i + 1) :: xs\n    xs\n",
+               "let go (times: i64): i64 =\n    let xs = map (fun x -> x * 7919 % 100003) (numbers 100000)\n "
+               "   let mut sum = 0\n    for i in 1 .. times do sum <- sum + length (sort xs)\n    sum\n") },
+        { "List.groupBy",
+          with("let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n    for i in 1 .. "
+               "count do xs <- (count - i + 1) :: xs\n    xs\n",
+               "let go (times: i64): i64 =\n    let xs = map (fun x -> $\"k{x % 20}\") (numbers 20000)\n    "
+               "let mut sum = 0\n    for i in 1 .. times do sum <- sum + length (groupBy (fun x -> x) xs)\n  "
+               "  sum\n") },
         { "texts",
           with(Texts,
                "let go (times: i64): i64 =\n    let mut sum = 0\n"

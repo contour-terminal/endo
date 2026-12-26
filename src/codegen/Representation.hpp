@@ -29,7 +29,8 @@ enum class Layout : uint8_t
     Unboxed, ///< As a number. In a generic position it is in a box that tells its type.
     Object,  ///< As a reference to an object, which is the same in a generic position.
     Generic, ///< Of a type variable: as a GenericValue.
-    Counted, ///< As the `i32` of a value in linear memory, see heap.wat. Has no generic form yet.
+    Counted, ///< As the `i32` of a value in linear memory, see heap.wat.
+    Slot,    ///< Of a type variable, if values are counted: the 8 bytes of a slot, see counted.wat.
 };
 
 /// How values of a type of the tree look in generated code.
@@ -41,12 +42,22 @@ struct Representation
     /// has a struct that runtime.wat does not know.
     std::string_view runtimeType;
 
-    bool operator==(Representation const&) const = default;
+    uint32_t variable = 0; ///< Which type variable it is; only for Slot.
+
+    /// Two that look the same are equal, whatever type variable they are of.
+    bool operator==(Representation const& other) const noexcept
+    {
+        return layout == other.layout && value == other.value && runtimeType == other.runtimeType;
+    }
 };
 
 /// How values of any type look in a generic position.
 inline constexpr auto GenericRepresentation =
     Representation { .layout = Layout::Generic, .value = GenericValue, .runtimeType = {} };
+
+/// How values of any type look where the type is not known, if values are counted.
+inline constexpr auto SlotRepresentation =
+    Representation { .layout = Layout::Slot, .value = wasm::I64, .runtimeType = {} };
 
 /// The runtimeType of all representations with the layout Counted, which has no type in runtime.wat.
 inline constexpr auto CountedType = std::string_view { "counted" };
@@ -71,8 +82,19 @@ inline constexpr auto CountedText = std::string_view { "counted text" };
 /// @return The shape.
 [[nodiscard]] BlockShape shapeOf(Representation const& representation) noexcept;
 
+/// The type of the code of a function value, if values are counted. It gets the function value, which ends
+/// with the call, and then its arguments as slots, also for `unit`. It gives a slot.
+/// @param parameters How many it takes.
+/// @return The type.
+[[nodiscard]] wasm::FuncType slotSignature(std::size_t parameters);
+
+/// @param types The types.
+/// @param id A function type.
+/// @return How many arguments it takes until it gives something else than a function.
+[[nodiscard]] std::size_t arityOf(typedtree::TypeTable const& types, typedtree::TypeId id);
+
 /// Turns the value on the stack from one representation of its type into another. One of them has to be
-/// Generic, or both the same, or one of them a counted text and the other a collected one.
+/// Generic or Slot, or both the same, or one of them a counted text and the other a collected one.
 /// @param module The module under construction.
 /// @param code The function under construction.
 /// @param from How the value is.
