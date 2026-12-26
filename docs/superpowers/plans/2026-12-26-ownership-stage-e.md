@@ -150,9 +150,10 @@ It goes in this order, once the nightly random programs have found nothing for a
 
 - **Programs that cannot count their values:** a type with more than 254 cases, and a function value with more than 12
   arguments. Either both get possible, or `endo check` refuses them with a reason.
-- **The playground** compiles for collected values. The memory of counted ones is a shared one, which a browser only
-  allows on pages with two special headers, and GitHub Pages cannot send those. So it needs a `memory.wat` without
-  sharing, as it has only one thread.
+- **The playground** compiles for collected values. The parts of the runtime for a browser are assembled without shared
+  memory already (`--unshared`), so the code generator needs the same switch for the memory that it imports. Then
+  `run.mjs` starts heap.wat, counted.wat and the two others, and does the work of threads on its only one. Chrome 159
+  makes shared memory on a page without special headers, too, but other browsers were not tried.
 - **`--memory=collected` and the second copy of the library** go then, and with them the tests that run twice.
 - **The runtime itself stays on collected values for longer:** printing, commands, files and all else in runtime.wat and
   in C++ get copies, see "Islands". Those cost time only at the border, and no program keeps them. Moving it is a
