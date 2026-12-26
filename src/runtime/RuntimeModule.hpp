@@ -51,6 +51,11 @@ namespace endo::runtime
 /// @return The module's bytes, valid for as long as the process runs.
 [[nodiscard]] std::span<std::byte const> heapModule() noexcept;
 
+/// What generic code does with those objects, such as comparing them: module/counted.wat. It imports from
+/// heapModule(). No program uses it yet.
+/// @return The module's bytes, valid for as long as the process runs.
+[[nodiscard]] std::span<std::byte const> countedModule() noexcept;
+
 /// What the build made of these modules as machine code.
 enum class Precompilation : uint8_t
 {

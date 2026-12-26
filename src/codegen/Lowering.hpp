@@ -21,6 +21,7 @@
 #include <codegen/Exits.hpp>
 #include <codegen/FunctionBuilder.hpp>
 #include <codegen/FunctionValues.hpp>
+#include <codegen/LastUses.hpp>
 #include <codegen/ModuleBuilder.hpp>
 #include <codegen/Objects.hpp>
 #include <codegen/Representation.hpp>
@@ -106,16 +107,28 @@ class ModuleContext
     /// @param proofs Which of its marks are proven.
     /// @param runtime The types of the runtime module.
     /// @param builder The module.
+    /// @param lastUses Where all functions are done with their values, if those are counted. Without it, they
+    /// are collected.
     ModuleContext(typedtree::Tree const& tree,
                   typedtree::ProofTable const& proofs,
                   RuntimeTypes const& runtime,
-                  ModuleBuilder& builder) noexcept;
+                  ModuleBuilder& builder,
+                  std::optional<LastUses> lastUses = std::nullopt) noexcept;
 
     /// @return The tree being compiled.
     [[nodiscard]] typedtree::Tree const& tree() const noexcept { return _tree; }
 
     /// @return The module.
     [[nodiscard]] ModuleBuilder& builder() noexcept { return _builder; }
+
+    /// @return Whether values are counted, and not collected.
+    [[nodiscard]] bool isCounted() const noexcept { return _lastUses.has_value(); }
+
+    /// @return Where the functions of a module with counted values are done with them.
+    [[nodiscard]] LastUses const& lastUses() const { return _lastUses.value(); }
+
+    /// Imports the memory in which counted values are.
+    void useHeap();
 
     /// @param mark A mark of the tree.
     /// @return Whether its check can be left out.
@@ -263,6 +276,7 @@ class ModuleContext
     Objects _objects;
     FunctionValues _functionValues;
     std::optional<typedtree::BindingId> _owner; ///< See startOwner().
+    std::optional<LastUses> _lastUses;          ///< See isCounted().
     std::vector<BoundLocal> _boundLocals;
 };
 
@@ -388,6 +402,19 @@ class Lowering
     /// @return Nothing, or why it cannot be compiled.
     [[nodiscard]] Lowered lower(typedtree::ExprId id);
 
+    /// @return The expression that a rule is called for. Another one as soon as the rule lowers a child.
+    [[nodiscard]] typedtree::ExprId current() const noexcept { return _current; }
+
+    /// @return Where the functions of the module are done with counted values.
+    [[nodiscard]] LastUses const& lastUses() const { return _module.lastUses(); }
+
+    /// Says that the next path has nothing to release for some locals, since they never got their values.
+    /// @param locals The locals.
+    void passAtStart(Locals locals) { _passed = std::move(locals); }
+
+    /// @return What passAtStart() was told since the last call.
+    [[nodiscard]] Locals takePassed() { return std::exchange(_passed, {}); }
+
     /// Writes the code of an expression that need not be one of the tree.
     /// @param node The expression.
     /// @return Nothing, or why it cannot be compiled.
@@ -507,6 +534,8 @@ class Lowering
     Countdown _countdown;
     Exits _exits;
     std::map<typedtree::LocalId, LocalStorage> _locals;
+    typedtree::ExprId _current {};         ///< See current().
+    Locals _passed;                        ///< See passAtStart().
     std::vector<LoopTargets> _loops;       ///< The loops around the next instruction, outermost first.
     std::deque<typedtree::Expr> _invented; ///< What invent() made; never move.
 
@@ -548,6 +577,21 @@ template <typename Node, Lowered (*Function)(Lowering&, typedtree::Expr const&, 
     return { .kind = KindPosition<Node>, .lower = [](Lowering& lowering, typedtree::Expr const& expr) {
                 return Function(lowering, expr, std::get<Node>(expr.kind));
             } };
+}
+
+/// Writes the code of a node as if values were collected.
+/// @param kind The position of its kind in typedtree::ExprKind.
+/// @param lowering The function under construction.
+/// @param expr The node.
+/// @return Nothing, or why it cannot be compiled.
+[[nodiscard]] Lowered lowerCollected(std::size_t kind, Lowering& lowering, typedtree::Expr const& expr);
+
+/// The rule for a kind of node if values are collected.
+/// @tparam Node The kind.
+template <typename Node>
+[[nodiscard]] Lowered collectedRule(Lowering& lowering, typedtree::Expr const& expr)
+{
+    return lowerCollected(KindPosition<Node>, lowering, expr);
 }
 
 /// Says how calls of a built-in with the home BuiltinHome::InPlace are lowered.

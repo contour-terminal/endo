@@ -114,6 +114,12 @@ class ModuleBuilder
                                          std::string_view name,
                                          wasm::GlobalType const& type);
 
+    /// Imports the only memory of the module. Another call does nothing.
+    /// @param module The name of the module it comes from.
+    /// @param name What that module exports it as.
+    /// @param type Its type.
+    void importMemory(std::string_view module, std::string_view name, wasm::MemoryType const& type);
+
     /// Imports an exception tag.
     /// @param module The name of the module it comes from.
     /// @param name What that module exports it as.

@@ -6,12 +6,14 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -165,9 +167,19 @@ class Heap
         auto instance = _store->instantiate(objects, imports);
         REQUIRE(instance.has_value());
         _instance.emplace(*std::move(instance));
+        auto const counting = testing::loadOrSkip(_engine, assemble(R"((module
+            (global $countdown (export "countdown") (mut i32) (i32.const 100))
+            (func (export "check") (global.set $countdown (i32.const 100)))))"));
+        auto const asked = _store->instantiate(counting, imports);
+        REQUIRE(asked.has_value());
+        imports.define("runtime", "countdown", *asked->global("countdown"));
+        imports.define("runtime", "check", *asked->function("check"));
         imports.define("heap", "memory", *_memory);
         for (auto const* const name: { "make", "make_bytes", "keep", "release" })
             imports.define("heap", name, *_instance->function(name));
+        auto counted = _store->instantiate(testing::loadOrSkip(_engine, countedModule()), imports);
+        REQUIRE(counted.has_value());
+        _counted.emplace(*std::move(counted));
         auto const program = testing::loadOrSkip(_engine, assemble(EndlessProgram));
         auto endless = _store->instantiate(program, imports);
         REQUIRE(endless.has_value());
@@ -218,6 +230,29 @@ class Heap
         return hasResult ? std::get<api::I32>(result[0]).bits : 0;
     }
 
+    /// Calls `equal` or `order` of counted.wat.
+    uint32_t compare(std::string_view name, uint32_t type, uint64_t left, uint64_t right)
+    {
+        auto result = std::array { api::Value { api::I32 {} } };
+        auto const arguments = std::array { api::Value { api::I32 { type } },
+                                            api::Value { api::I64 { left } },
+                                            api::Value { api::I64 { right } } };
+        REQUIRE(_store->call(*_counted->function(name), arguments, result).has_value());
+        return std::get<api::I32>(result[0]).bits;
+    }
+
+    void setSlot(uint32_t object, std::size_t index, uint64_t value)
+    {
+        auto const address = object + 8 + (static_cast<uint32_t>(index) * 8);
+        setWord(address, static_cast<uint32_t>(value));
+        setWord(address + 4, static_cast<uint32_t>(value >> 32));
+    }
+
+    void setBytes(uint32_t address, std::string_view text)
+    {
+        REQUIRE(_memory->write(address, std::as_bytes(std::span { text })).has_value());
+    }
+
     [[nodiscard]] uint32_t objects()
     {
         auto const value = _store->globalValue(*_instance->global("objects"));
@@ -255,6 +290,7 @@ class Heap
     api::HeapMemoryAllocator _allocator;
     std::unique_ptr<api::Store> _store;
     std::optional<api::Instance> _instance;
+    std::optional<api::Instance> _counted; ///< countedModule()
     std::optional<api::Instance> _endless; ///< EndlessProgram.
 };
 
@@ -262,6 +298,241 @@ class Heap
 [[nodiscard]] uint32_t slotOf(uint32_t object, std::size_t index)
 {
     return object + 8 + (static_cast<uint32_t>(index) * 8);
+}
+
+/// The kinds of types in counted.wat.
+enum class TypeKind : uint8_t
+{
+    Unit,
+    Signed,
+    Unsigned,
+    F32,
+    F64,
+    Text,
+    List,
+    Object,
+};
+
+/// A type of a random program.
+struct TestType
+{
+    TypeKind kind {};
+    uint32_t address = 0;                            ///< Its description.
+    TestType const* element = nullptr;               ///< Of a list.
+    std::vector<std::vector<TestType const*>> cases; ///< Of an object: the fields of each case.
+};
+
+/// A value of such a type, as a model.
+struct TestValue
+{
+    uint64_t bits = 0;            ///< Of a number.
+    std::string text;             ///< Of a text.
+    std::size_t which = 0;        ///< Of an object: its case.
+    std::vector<TestValue> parts; ///< The elements or fields.
+};
+
+/// Makes random types and values.
+class ValueMaker
+{
+  public:
+    ValueMaker(Heap& heap, uint32_t seed): _heap { heap }, _random { seed } {}
+
+    /// @param depth How many types can be in one another.
+    TestType const& type(int depth)
+    {
+        auto const kind = static_cast<TypeKind>(upTo(depth > 0 ? 8 : 6));
+        auto& made = *_types.emplace_back(std::make_unique<TestType>(TestType { .kind = kind }));
+        if (kind == TypeKind::List)
+            made.element = &type(depth - 1);
+        if (kind == TypeKind::Object)
+        {
+            _around.push_back(&made);
+            // The first case has no fields, so that a type that has itself inside comes to an end.
+            made.cases.resize(1 + upTo(3));
+            for (auto& each: made.cases | std::views::drop(1))
+                for ([[maybe_unused]] auto const index: std::views::iota(uint32_t { 0 }, upTo(4)))
+                    each.push_back(upTo(3) == 0 ? _around[upTo(static_cast<uint32_t>(_around.size()))]
+                                                : &type(depth - 1));
+            _around.pop_back();
+        }
+        return made;
+    }
+
+    /// Writes the descriptions of all types so far.
+    void describe()
+    {
+        for (auto const& type: _types)
+            type->address = _heap.call("make_bytes", 8 + (static_cast<uint32_t>(type->cases.size()) * 4)) + 8;
+        for (auto const& type: _types)
+        {
+            _heap.setWord(type->address, static_cast<uint32_t>(type->kind));
+            _heap.setWord(type->address + 4,
+                          type->element != nullptr ? type->element->address
+                                                   : static_cast<uint32_t>(type->cases.size()));
+            for (auto const index: std::views::iota(std::size_t { 0 }, type->cases.size()))
+            {
+                auto const& fields = type->cases[index];
+                auto const count = static_cast<uint32_t>(fields.size());
+                auto const place = _heap.call("make_bytes", 4 + (count * 4)) + 8;
+                _heap.setWord(type->address + 8 + (static_cast<uint32_t>(index) * 4), place);
+                _heap.setWord(place, count);
+                for (auto const field: std::views::iota(uint32_t { 0 }, count))
+                    _heap.setWord(place + 4 + (field * 4), fields[field]->address);
+            }
+        }
+    }
+
+    TestValue value(TestType const& type, int depth)
+    {
+        auto made = TestValue {};
+        switch (type.kind)
+        {
+            case TypeKind::Unit: break;
+            case TypeKind::Signed:
+                made.bits = static_cast<uint64_t>(static_cast<int64_t>(upTo(5)) - 2);
+                break;
+            case TypeKind::Unsigned: made.bits = upTo(4) == 0 ? ~uint64_t { 0 } - upTo(2) : upTo(3); break;
+            case TypeKind::F32: made.bits = std::bit_cast<uint32_t>(static_cast<float>(number())); break;
+            case TypeKind::F64: made.bits = std::bit_cast<uint64_t>(number()); break;
+            case TypeKind::Text:
+                for ([[maybe_unused]] auto const each: std::views::iota(uint32_t { 0 }, upTo(4)))
+                    made.text += "ab\xC3"[upTo(3)];
+                break;
+            case TypeKind::List:
+                for ([[maybe_unused]] auto const each:
+                     std::views::iota(uint32_t { 0 }, depth > 0 ? upTo(4) : 0))
+                    made.parts.push_back(value(*type.element, depth - 1));
+                break;
+            case TypeKind::Object:
+                made.which = depth > 0 ? upTo(static_cast<uint32_t>(type.cases.size())) : 0;
+                for (auto const* const field: type.cases[made.which])
+                    made.parts.push_back(value(*field, depth - 1));
+                break;
+        }
+        return made;
+    }
+
+    /// Changes one place of a value, or nothing.
+    void change(TestType const& type, TestValue& value)
+    {
+        if (value.parts.empty() || upTo(4) == 0)
+        {
+            value = this->value(type, 1);
+            return;
+        }
+        auto const index = upTo(static_cast<uint32_t>(value.parts.size()));
+        change(type.element != nullptr ? *type.element : *type.cases[value.which][index], value.parts[index]);
+    }
+
+    /// @return What stands for it in a slot. It has one user.
+    uint64_t build(TestType const& type, TestValue const& value)
+    {
+        if (type.kind == TypeKind::Text)
+        {
+            auto const size = static_cast<uint32_t>(value.text.size());
+            auto const text = _heap.call("make_bytes", 8 + size);
+            _heap.setSlot(text, 0, size);
+            _heap.setBytes(text + 16, value.text);
+            return text;
+        }
+        if (type.kind == TypeKind::List)
+        {
+            auto list = uint32_t { 0 };
+            for (auto const& each: value.parts | std::views::reverse)
+            {
+                auto const element = build(*type.element, each);
+                auto const cell = _heap.call("make", 2 | ((hasObjects(*type.element) ? 0b11U : 0b10U) << 8));
+                _heap.setSlot(cell, 0, element);
+                _heap.setSlot(cell, 1, list);
+                list = cell;
+            }
+            return list;
+        }
+        if (type.kind != TypeKind::Object)
+            return value.bits;
+        if (value.parts.empty())
+            return value.which;
+        auto slots = std::vector<uint64_t> {};
+        auto info = static_cast<uint32_t>(value.parts.size()) | (static_cast<uint32_t>(value.which) << 24);
+        for (auto const index: std::views::iota(std::size_t { 0 }, value.parts.size()))
+        {
+            auto const& field = *type.cases[value.which][index];
+            slots.push_back(build(field, value.parts[index]));
+            info |= (hasObjects(field) ? 0x100U : 0U) << index;
+        }
+        auto const object = _heap.call("make", info);
+        for (auto const index: std::views::iota(std::size_t { 0 }, slots.size()))
+            _heap.setSlot(object, index, slots[index]);
+        return object;
+    }
+
+    [[nodiscard]] static bool hasObjects(TestType const& type) { return type.kind >= TypeKind::Text; }
+
+    uint32_t upTo(uint32_t end) { return static_cast<uint32_t>(_random() % end); }
+
+  private:
+    double number()
+    {
+        static constexpr auto Numbers = std::array { 0.0,
+                                                     -0.0,
+                                                     1.5,
+                                                     -2.0,
+                                                     std::numeric_limits<double>::infinity(),
+                                                     std::numeric_limits<double>::quiet_NaN() };
+        return Numbers.at(upTo(static_cast<uint32_t>(Numbers.size())));
+    }
+
+    Heap& _heap;
+    std::mt19937 _random;
+    std::vector<std::unique_ptr<TestType>> _types;
+    std::vector<TestType const*> _around; ///< Those that the next one is inside of.
+};
+
+/// @return Whether two values are equal, by the model.
+bool areEqual(TestType const& type, TestValue const& left, TestValue const& right)
+{
+    switch (type.kind)
+    {
+        case TypeKind::Unit: return true;
+        case TypeKind::Signed:
+        case TypeKind::Unsigned: return left.bits == right.bits;
+        case TypeKind::F32:
+            return std::bit_cast<float>(static_cast<uint32_t>(left.bits))
+                   == std::bit_cast<float>(static_cast<uint32_t>(right.bits));
+        case TypeKind::F64: return std::bit_cast<double>(left.bits) == std::bit_cast<double>(right.bits);
+        case TypeKind::Text: return left.text == right.text;
+        case TypeKind::List:
+        case TypeKind::Object: break;
+    }
+    if (left.which != right.which || left.parts.size() != right.parts.size())
+        return false;
+    return std::ranges::all_of(
+        std::views::iota(std::size_t { 0 }, left.parts.size()), [&](std::size_t index) {
+            auto const& part = type.element != nullptr ? *type.element : *type.cases[left.which][index];
+            return areEqual(part, left.parts[index], right.parts[index]);
+        });
+}
+
+/// @return How two values of an ordered type compare, by the model: as `order` in counted.wat.
+uint32_t orderOf(TestType const& type, TestValue const& left, TestValue const& right)
+{
+    auto const bits = [](auto const& a, auto const& b) {
+        return (a < b ? 1U : 0U) | (a == b ? 2U : 0U) | (a > b ? 4U : 0U);
+    };
+    switch (type.kind)
+    {
+        case TypeKind::Signed: return bits(static_cast<int64_t>(left.bits), static_cast<int64_t>(right.bits));
+        case TypeKind::Unsigned: return bits(left.bits, right.bits);
+        case TypeKind::F32:
+            return bits(std::bit_cast<float>(static_cast<uint32_t>(left.bits)),
+                        std::bit_cast<float>(static_cast<uint32_t>(right.bits)));
+        case TypeKind::F64: return bits(std::bit_cast<double>(left.bits), std::bit_cast<double>(right.bits));
+        case TypeKind::Text: return bits(left.text, right.text);
+        case TypeKind::Unit:
+        case TypeKind::List:
+        case TypeKind::Object: break;
+    }
+    return 0;
 }
 
 /// What the model knows of an object.
@@ -538,4 +809,71 @@ TEST_CASE("HeapModule.each_call_can_be_the_last_one")
         auto const wrong = Player { heap, fuse }.play(60);
         REQUIRE_THAT(wrong, Catch::Matchers::Equals(""));
     }
+}
+
+TEST_CASE("CountedModule.random_values_compare_as_in_a_simple_model")
+{
+    auto const kind = GENERATE(api::ExecutionEngine::Compiled, api::ExecutionEngine::Interpreter);
+    auto heap = Heap { kind, 4096 };
+    heap.fillFreed();
+    auto equals = 0;
+    for (auto const seed: std::views::iota(uint32_t { 0 }, uint32_t { 300 }))
+    {
+        auto maker = ValueMaker { heap, seed };
+        auto const& type = maker.type(3);
+        maker.describe();
+        auto const before = heap.objects();
+        for ([[maybe_unused]] auto const each: std::views::iota(0, 10))
+        {
+            auto const left = maker.value(type, 4);
+            auto right = left;
+            if (maker.upTo(3) != 0)
+                maker.change(type, right);
+            auto const a = maker.build(type, left);
+            auto const b = maker.build(type, right);
+            CAPTURE(seed);
+            auto const isEqual = areEqual(type, left, right);
+            equals += isEqual ? 1 : 0;
+            REQUIRE((heap.compare("equal", type.address, a, b) == 1) == isEqual);
+            if (type.kind != TypeKind::Unit && type.kind < TypeKind::List)
+                REQUIRE(heap.compare("order", type.address, a, b) == orderOf(type, left, right));
+            if (ValueMaker::hasObjects(type))
+            {
+                heap.call("release", static_cast<uint32_t>(a));
+                heap.call("release", static_cast<uint32_t>(b));
+            }
+            while (heap.call("sweep", 1000) != 0)
+            {
+            }
+            // Both were only lent, and what was needed to compare them is gone.
+            REQUIRE(heap.objects() == before);
+        }
+    }
+    // Otherwise the values say little.
+    CHECK(equals > 500);
+    CHECK(equals < 2500);
+}
+
+TEST_CASE("CountedModule.long_and_deep_values_need_no_stack")
+{
+    auto heap = Heap { api::ExecutionEngine::Compiled, 32768 };
+    // A list whose element is such a list again, and so on.
+    auto const type = heap.call("make_bytes", 8) + 8;
+    heap.setWord(type, static_cast<uint32_t>(TypeKind::List));
+    heap.setWord(type + 4, type);
+    auto const deep = [&] {
+        auto value = uint32_t { 0 };
+        for ([[maybe_unused]] auto const each: std::views::iota(0, 50'000))
+        {
+            auto const cell = heap.call("make", 0x302);
+            heap.setSlot(cell, 0, value);
+            heap.setSlot(cell, 1, 0);
+            value = cell;
+        }
+        return value;
+    };
+    auto const left = deep();
+    auto const right = deep();
+    CHECK(heap.compare("equal", type, left, right) == 1);
+    CHECK(heap.compare("equal", type, left, 0) == 0);
 }

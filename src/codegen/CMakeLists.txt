@@ -10,6 +10,7 @@ add_library(endo-codegen STATIC
     Compiler.hpp
     Countdown.cpp
     Countdown.hpp
+    Counted.hpp
     DebugScopes.hpp
     DebugTables.cpp
     DebugTables.hpp
@@ -29,6 +30,7 @@ add_library(endo-codegen STATIC
     LoweringCleanup.cpp
     LoweringCommands.cpp
     LoweringControl.cpp
+    LoweringCounted.cpp
     LoweringData.cpp
     LoweringFunctions.cpp
     LoweringLibrary.cpp

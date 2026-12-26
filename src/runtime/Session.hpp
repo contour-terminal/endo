@@ -392,6 +392,10 @@ class Session
     /// @return How the session runs programs.
     [[nodiscard]] EngineKind engine() const noexcept;
 
+    /// How many counted values its programs have left, see heap.wat. Those that wait to be freed are freed
+    /// first. For tests: where nothing is counted, there are none.
+    [[nodiscard]] std::expected<uint32_t, std::string> countedObjects();
+
     /// @return Why the session interprets although no engine was asked for: why it could not compile. Empty
     ///         if it compiles, or if the interpreter was asked for. Valid as long as the session.
     [[nodiscard]] std::string_view interpretedBecause() const noexcept;

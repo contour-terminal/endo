@@ -29,6 +29,7 @@ enum class Layout : uint8_t
     Unboxed, ///< As a number. In a generic position it is in a box that tells its type.
     Object,  ///< As a reference to an object, which is the same in a generic position.
     Generic, ///< Of a type variable: as a GenericValue.
+    Counted, ///< As the `i32` of a value in linear memory, see heap.wat. Has no generic form yet.
 };
 
 /// How values of a type of the tree look in generated code.
@@ -46,6 +47,9 @@ struct Representation
 /// How values of any type look in a generic position.
 inline constexpr auto GenericRepresentation =
     Representation { .layout = Layout::Generic, .value = GenericValue, .runtimeType = {} };
+
+/// The runtimeType of all representations with the layout Counted, which has no type in runtime.wat.
+inline constexpr auto CountedType = std::string_view { "counted" };
 
 /// Names the values of a type for messages.
 /// @param type The type.

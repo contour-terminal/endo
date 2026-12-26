@@ -13,6 +13,7 @@
 #include <string_view>
 #include <utility>
 
+#include <codegen/Counted.hpp>
 #include <codegen/Lowering.hpp>
 #include <runtime/RuntimeModule.hpp>
 
@@ -49,6 +50,25 @@ namespace
                 if (std::exchange(table.at(rule.kind), rule.lower) != nullptr)
                     throw BuilderMisuse { std::format("node kind {} has two rules", rule.kind) };
         return table;
+    }
+
+    /// The rules for all nodes whose values are collected.
+    RuleTable const& collectedRules()
+    {
+        static auto const rules = makeRuleTable();
+        return rules;
+    }
+
+    /// The rules if values are counted.
+    RuleTable const& rulesWithCounts()
+    {
+        static auto const rules = [] {
+            auto table = collectedRules();
+            for (auto const& rule: countedRules())
+                table.at(rule.kind) = rule.lower;
+            return table;
+        }();
+        return rules;
     }
 
     /// Whether @p Node is one of @p Nodes.
@@ -183,14 +203,22 @@ namespace
 ModuleContext::ModuleContext(typedtree::Tree const& tree,
                              typedtree::ProofTable const& proofs,
                              RuntimeTypes const& runtime,
-                             ModuleBuilder& builder) noexcept:
+                             ModuleBuilder& builder,
+                             std::optional<LastUses> lastUses) noexcept:
     _tree { tree },
     _proofs { proofs },
     _runtime { runtime },
     _builder { builder },
     _objects { *this },
-    _functionValues { *this }
+    _functionValues { *this },
+    _lastUses { std::move(lastUses) }
 {
+}
+
+void ModuleContext::useHeap()
+{
+    _builder.importMemory(
+        "memory", "memory", { .limits = { .min = 1, .max = 65536 }, .sharing = wasm::Sharing::Shared });
 }
 
 bool ModuleContext::isProven(typedtree::MarkId mark) const
@@ -454,12 +482,23 @@ InstructionRole roleOf(typedtree::ExprKind const& kind) noexcept
 
 Lowered Lowering::lower(typedtree::ExprId id)
 {
-    return lower(expr(id));
+    if (!_module.isCounted())
+        return lower(expr(id));
+    releaseAtStart(*this, id);
+    auto const outer = std::exchange(_current, id);
+    auto lowered = lower(expr(id));
+    _current = outer;
+    return lowered;
+}
+
+Lowered lowerCollected(std::size_t kind, Lowering& lowering, typedtree::Expr const& expr)
+{
+    return collectedRules().at(kind)(lowering, expr);
 }
 
 Lowered Lowering::lower(typedtree::Expr const& node)
 {
-    static auto const rules = makeRuleTable();
+    auto const& rules = _module.isCounted() ? rulesWithCounts() : collectedRules();
     auto const scope = _code.within(node.range, roleOf(node.kind));
     auto const lowerNode = rules.at(node.kind.index());
     if (lowerNode == nullptr)
