@@ -396,6 +396,19 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
         with("",
              "type Shape = | Dot | Box of i64 * str\ntype Pair = { a: Shape; b: list<Shape> }\n"
              "println { a = Dot; b = [Box (1, \"x\"); Dot] }\n"),
+        // Bigints, which are objects, too.
+        with(Generic,
+             "let rec power (n: i64): bigint = if n == 0 then bigint 1 else bigint 10 * power (n - 1)\n"
+             "println (power 30)\nprintln (sort [power 20; bigint 0 - power 21; bigint 3; bigint 0 - power "
+             "20; power 20 + bigint 1])\n"
+             "let f (x: bigint): str =\n    match x with\n    | 0 -> \"zero\"\n    | 100000000000000000000 "
+             "-> \"big\"\n    | y -> $\"{y + bigint 1}\"\n"
+             "println (f (power 20))\nprintln (f (power 1 - power 1))\nprintln (f (bigint 7))\n"
+             "println (show (has (power 25) [power 24; power 25]))\nprintln (Some (power 22), power 1 < "
+             "power 2)\n"),
+        with("",
+             "let f (b: bool): i64 =\n    match b with\n    | true -> 1\n    | false -> 2\nprintln (f "
+             "true)\nprintln (f false)\n"),
         // Loops, also those that end early.
         with(Generic,
              "let f (xs: list<str>): str =\n    let mut all = \"\"\n    for x in xs do\n        if x == "

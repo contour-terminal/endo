@@ -61,6 +61,8 @@ namespace
             return notSupported(describeValues(typedtree::PrimitiveType { primitive }));
         if (primitive == Primitive::Str && module.isCounted())
             return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedText };
+        if (primitive == Primitive::BigInt && module.isCounted())
+            return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedBigint };
         return Representation {
             .layout = row->layout,
             .value = row->layout == Object ? refTo(module.runtimeType(row->runtimeType)) : row->number,
@@ -125,22 +127,26 @@ namespace
     /// Turns the counted value on the stack, which ends here, into one for the runtime of today.
     void toCollected(ModuleContext& module, FunctionBuilder& code, Representation const& from)
     {
-        if (from.runtimeType != CountedText)
+        if (!isBytes(from))
             throw NotCountedYet { "not supported yet: a counted value in generic code" };
-        auto const signature =
-            wasm::FuncType { .params = { wasm::I32 }, .results = { refTo(module.runtimeType("string")) } };
-        code.emit(wasm::Opcode::Call, module.countedFunction("to_string", signature));
+        auto const isText = from.runtimeType == CountedText;
+        auto const type = refTo(module.runtimeType(isText ? "string" : "bigint"));
+        code.emit(wasm::Opcode::Call,
+                  module.countedFunction(isText ? "to_string" : "to_bigint",
+                                         { .params = { wasm::I32 }, .results = { type } }));
     }
 
     /// The reverse, for a value in any form.
     void toCounted(ModuleContext& module, FunctionBuilder& code, Representation const& to)
     {
-        if (to.runtimeType != CountedText)
+        if (!isBytes(to))
             throw NotCountedYet { "not supported yet: a counted value in generic code" };
-        auto const string = refTo(module.runtimeType("string"));
-        code.emit(wasm::Opcode::RefCast, string);
+        auto const isText = to.runtimeType == CountedText;
+        auto const type = refTo(module.runtimeType(isText ? "string" : "bigint"));
+        code.emit(wasm::Opcode::RefCast, type);
         code.emit(wasm::Opcode::Call,
-                  module.countedFunction("from_string", { .params = { string }, .results = { wasm::I32 } }));
+                  module.countedFunction(isText ? "from_string" : "from_bigint",
+                                         { .params = { type }, .results = { wasm::I32 } }));
     }
 
     /// Turns the value on the stack into a GenericValue.
@@ -358,12 +364,12 @@ void changeRepresentation(ModuleContext& module,
         fromSlot(code, to);
         return;
     }
-    if (from.layout == Counted && to.runtimeType == "string")
+    if (from.layout == Counted && to.layout == Object)
     {
         toCollected(module, code, from);
         return;
     }
-    if (to.layout == Counted && from.runtimeType == "string")
+    if (to.layout == Counted && from.layout == Object)
     {
         toCounted(module, code, to);
         return;

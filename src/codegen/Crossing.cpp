@@ -121,12 +121,12 @@ namespace
         void collect(std::function<void()> const& push)
         {
             auto const representation = representationFor(_lowering, _type.id);
-            if (representation.runtimeType == CountedText)
+            if (isBytes(representation))
             {
                 auto const text = _code.temporary(wasm::I32);
                 push();
                 _code.emit(LocalSet, text);
-                keep(_lowering, text); // to_string() takes it over.
+                keep(_lowering, text); // The copy takes it over.
                 _code.emit(LocalGet, text);
                 changeRepresentation(_module, _code, representation, GenericRepresentation);
                 return;
@@ -143,7 +143,7 @@ namespace
         {
             auto const representation = representationFor(_lowering, _type.id);
             push();
-            if (representation.layout == Layout::Counted && representation.runtimeType != CountedText)
+            if (representation.layout == Layout::Counted && !isBytes(representation))
                 _code.emit(Call, function(Direction::Count));
             else
                 changeRepresentation(_module, _code, GenericRepresentation, representation);
@@ -460,7 +460,7 @@ namespace
             auto const scope = ModeScope { module, ValueMode::Island };
             return representationFor(lowering, type);
         }();
-        if (counted.runtimeType == CountedText)
+        if (isBytes(counted))
         {
             changeRepresentation(module, code, counted, collected);
             return;
@@ -484,7 +484,7 @@ Lowered lowerAsIsland(Lowering& lowering, Expr const& expr, LowerFunction rule)
             return lowered;
     }
     auto const counted = representationFor(lowering, expr.type);
-    if (counted.layout != Layout::Counted || counted.runtimeType == CountedText)
+    if (counted.layout != Layout::Counted || isBytes(counted))
     {
         changeRepresentation(module, lowering.code(), collected, counted);
         return {};

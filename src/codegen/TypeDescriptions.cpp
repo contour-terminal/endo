@@ -39,6 +39,7 @@ namespace
         List,
         WithCases,
         Function,
+        Bigint,
     };
 
     /// `find` and `remember` in counted.wat take so many parts.
@@ -67,6 +68,8 @@ namespace
             return Kind::Unit;
         if (representation.runtimeType == CountedText)
             return Kind::Text;
+        if (representation.runtimeType == CountedBigint)
+            return Kind::Bigint;
         if (representation.value.kind == wasm::ValueKind::F32)
             return Kind::F32;
         if (representation.value.kind == wasm::ValueKind::F64)

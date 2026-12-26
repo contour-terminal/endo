@@ -986,9 +986,10 @@ namespace
                 return {};
             }
             auto const number = numberOf(_lowering, pattern.type);
-            if (!number)
-                throw NotCountedYet { "not supported yet: a pattern with a literal that is no number" };
-            pushValue();
+            auto const representation = representationFor(_lowering, pattern.type);
+            auto const isBool = std::holds_alternative<BoolExpr>(literal.value);
+            if (!number && !isBool && representation.runtimeType != CountedBigint)
+                throw NotCountedYet { "not supported yet: a pattern with such a literal" };
             auto const expr = Expr {
                 .kind = std::visit([](auto const& value) { return ExprKind { value }; }, literal.value),
                 .type = pattern.type,
@@ -996,8 +997,24 @@ namespace
                 .children = {},
                 .marks = {},
             };
+            auto const written = _code.temporary(representation.value);
             return _lowering.lower(expr).transform([&] {
-                emitComparison(_code, *number, CompareOp::Eq);
+                _code.emit(LocalSet, written);
+                if (representation.runtimeType == CountedBigint)
+                    pushDescription(_lowering, pattern.type);
+                for (auto const& push: { pushValue, PushValue { [&] { _code.emit(LocalGet, written); } } })
+                {
+                    push();
+                    if (representation.runtimeType == CountedBigint)
+                        changeRepresentation(_lowering.module(), _code, representation, SlotRepresentation);
+                }
+                if (number)
+                    emitComparison(_code, *number, CompareOp::Eq);
+                else if (isBool)
+                    _code.emit(I32Eq);
+                else
+                    compareSlots(_lowering, CompareOp::Eq);
+                release(_lowering, representation, written);
                 _code.emit(I32Eqz);
                 _code.branchIf(fail);
             });
@@ -1360,6 +1377,8 @@ namespace
     Lowered lowerForRange(Lowering& lowering, Expr const& expr)
     {
         auto const* const skipped = find(usesOf(lowering).whenSkipped, lowering.current());
+        if (representationOfExpr(lowering, expr.children.front()).layout == Layout::Counted)
+            throw NotCountedYet { "not supported yet: a loop over a range of bigints" };
         // Both ways end at the same place, where nobody can tell which one it was.
         if (skipped != nullptr && canBreak(lowering.module().tree(), expr.children.back()))
             throw NotCountedYet { "not supported yet: a loop with 'break' and a value that ends with it" };
@@ -1454,6 +1473,20 @@ namespace
         if (lowering.kind() == BodyKind::Main && !std::get<ExitWithExpr>(expr.kind).target)
             return lowerIsland<ExitWithExpr>(lowering, expr);
         return lowerExit<ExitWithExpr>(lowering, expr);
+    }
+
+    /// Computes with numbers. Only the runtime knows how to do that with bigints.
+    template <typename Node>
+    Lowered lowerNumbers(Lowering& lowering, Expr const& expr)
+    {
+        auto const isBigint = [&](TypeId type) {
+            return representationFor(lowering, type).runtimeType == CountedBigint;
+        };
+        if (isBigint(expr.type) || std::ranges::any_of(expr.children, isBigint, [&](ExprId id) {
+                return lowering.expr(id).type;
+            }))
+            return lowerIsland<Node>(lowering, expr);
+        return collectedRule<Node>(lowering, expr);
     }
 
     /// The built-in that makes a text of any value.
@@ -1553,6 +1586,10 @@ namespace
     constexpr auto Rules = std::array {
         rule<LocalExpr, lowerLocal>(),
         rule<StringExpr, lowerString>(),
+        rowFor<IntExpr, lowerNumbers<IntExpr>>(),
+        rowFor<ArithExpr, lowerNumbers<ArithExpr>>(),
+        rowFor<NegateExpr, lowerNumbers<NegateExpr>>(),
+        rowFor<ConvertExpr, lowerNumbers<ConvertExpr>>(),
         rowFor<LetExpr, givesValue<collectedRule<LetExpr>>>(),
         rowFor<AssignExpr, lowerAssignTo>(),
         rule<TopLevelExpr, lowerTopLevel>(),
