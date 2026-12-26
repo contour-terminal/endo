@@ -560,7 +560,7 @@ Lowered Lowering::lower(typedtree::ExprId id)
         return lower(expr(id));
     releaseAtStart(*this, id);
     auto const outer = std::exchange(_current, id);
-    auto lowered = lower(expr(id));
+    auto lowered = lower(expr(id)).transform([&] { releaseAtEnd(*this, id); });
     _current = outer;
     if (!lowered || !_module.canBeLeftBehind(id))
         return lowered;

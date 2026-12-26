@@ -619,11 +619,11 @@ namespace
     }
 
     /// Where all functions and statements of a tree are done with their values.
-    std::expected<LastUses, CompileError> lastUsesOf(typedtree::Tree const& tree)
+    std::expected<LastUses, CompileError> lastUsesOf(typedtree::Tree const& tree, ValueEnd end)
     {
         auto all = LastUses {};
         auto const add = [&](typedtree::ExprId body, Locals const& params) -> Lowered {
-            auto found = findLastUses(tree, body, params);
+            auto found = findLastUses(tree, body, params, {}, end);
             if (!found)
                 return notSupported(typedtree::nodeInfo(tree.expr(found.error().expr).kind).name,
                                     tree.expr(found.error().expr).range);
@@ -633,6 +633,9 @@ namespace
             all.atStart.merge(found->atStart);
             all.whenSkipped.merge(found->whenSkipped);
             all.whenRefused.merge(found->whenRefused);
+            all.atEnd.merge(found->atEnd);
+            all.atExit.merge(found->atExit);
+            all.replacing.merge(found->replacing);
             all.unused.merge(found->unused);
             all.unusedFunctions.merge(found->unusedFunctions);
             all.leftBehind.merge(found->leftBehind);
@@ -665,13 +668,16 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
 }
 
 std::expected<CompiledModule, CompileError> compileCounted(typedtree::Tree const& tree,
-                                                           typedtree::ProofTable const& proofs)
+                                                           typedtree::ProofTable const& proofs,
+                                                           ValueEnd end)
 {
     // The search for last uses relies on a valid tree, too.
-    return requireValid(tree).and_then([&] { return lastUsesOf(tree); }).and_then([&](LastUses lastUses) {
-        return compileWith(
-            tree, proofs, InterruptChecks::InLongRuns, [](ModuleContext&) {}, std::move(lastUses));
-    });
+    return requireValid(tree)
+        .and_then([&] { return lastUsesOf(tree, end); })
+        .and_then([&](LastUses lastUses) {
+            return compileWith(
+                tree, proofs, InterruptChecks::InLongRuns, [](ModuleContext&) {}, std::move(lastUses));
+        });
 }
 
 std::string questionValueName(typedtree::BindingId binding)

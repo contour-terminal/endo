@@ -130,8 +130,9 @@ with today's memory; the prompt says so.
 It still runs programs with today's memory. A counted value ends with its last use, so a variable would be gone while
 its block still runs, and whoever has stopped there wants to see it. What the debugger needs, before e9:
 
-1. **A build in which each value lives until its block ends.** The search for last uses gets that as an option; calls at
-   the end of a function are then no tail calls, as something is released behind them.
+1. **Done: a build in which each value lives until its name ends** (`ValueEnd::WithItsName`). Tail calls stay tail
+   calls, as they release everything right before the jump. With this mode for all code, the library included, the test
+   collection and 2,000 random programs gave the same results.
 2. **A reader for values in linear memory.** Where a type is known, it goes by the type, and needs the names of fields in
    the debug tables. In generic code, only the description of the type is there: the program itself then makes a copy
    that the reader of today understands, by the function that the description names.

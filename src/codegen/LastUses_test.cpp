@@ -43,6 +43,9 @@ enum class Mistake : uint8_t
     NoAfterFinally, ///< Nothing is released after a `finally` part.
     KeepsItself,    ///< A recursive function counts itself.
     CapturesMove,   ///< A function value takes what is still used.
+    NoEnd,          ///< Nothing is released where names end.
+    NoExit,         ///< Nothing is released before an exit.
+    NoReplacing,    ///< An `assign` forgets the old value.
 };
 
 /// How a program ends, besides with a value.
@@ -208,7 +211,10 @@ class Machine
 
     void leave(ExprId id)
     {
-        if (_uses == nullptr || _mistake == Mistake::NoLeftBehind)
+        if (_uses == nullptr)
+            return;
+        releaseLocals(_uses->atExit, id, Mistake::NoExit);
+        if (_mistake == Mistake::NoLeftBehind)
             return;
         for (auto const operand: _uses->leftBehind.at(id))
         {
@@ -341,7 +347,10 @@ class Machine
         if (++_steps > (_uses == nullptr ? 5'000 : 20'000))
             throw Stop::TooLong;
         auto const& expr = _tree.expr(id);
-        return std::visit([&](auto const& kind) { return walk(id, expr, kind); }, expr.kind);
+        auto value = std::visit([&](auto const& kind) { return walk(id, expr, kind); }, expr.kind);
+        if (_uses != nullptr)
+            releaseLocals(_uses->atEnd, id, Mistake::NoEnd);
+        return value;
     }
 
     template <typename Kind>
@@ -470,7 +479,15 @@ class Machine
 
     Any walk(ExprId id, Expr const& expr, AssignExpr const& assign)
     {
-        bind(id, std::get<LocalRef>(assign.target).local, run(expr.children.front()));
+        auto const local = std::get<LocalRef>(assign.target).local;
+        auto value = run(expr.children.front());
+        if (_uses != nullptr && _uses->replacing.contains(id))
+        {
+            auto const old = taken(local);
+            if (_mistake != Mistake::NoReplacing)
+                release(old);
+        }
+        bind(id, local, std::move(value));
         return {};
     }
 
@@ -912,11 +929,11 @@ struct Outcome
     bool isFinished = false; ///< Whether it ran to its end.
 };
 
-Outcome outcomeOf(uint32_t seed, Mistake mistake)
+Outcome outcomeOf(uint32_t seed, Mistake mistake, ValueEnd end)
 {
     auto test = TestTree {};
     auto const body = Author { test, seed }.expr(6);
-    auto const uses = findLastUses(test.tree, body, {});
+    auto const uses = findLastUses(test.tree, body, {}, {}, end);
     if (!uses)
         return { .wrong = "not supported" };
 
@@ -954,12 +971,12 @@ Outcome outcomeOf(uint32_t seed, Mistake mistake)
 }
 
 /// Runs random programs, of which none may count wrong.
-void checkPrograms(uint32_t programs)
+void checkPrograms(uint32_t programs, ValueEnd end)
 {
     auto finished = uint32_t { 0 };
     for (auto const seed: std::views::iota(uint32_t { 0 }, programs))
     {
-        auto const outcome = outcomeOf(seed, Mistake::None);
+        auto const outcome = outcomeOf(seed, Mistake::None, end);
         if (!outcome.wrong.empty())
             FAIL("program " << seed << ": " << outcome.wrong);
         finished += outcome.isFinished ? 1U : 0U;
@@ -972,13 +989,13 @@ void checkPrograms(uint32_t programs)
 
 TEST_CASE("LastUses: random programs count right", "[codegen][counting]")
 {
-    checkPrograms(1'000);
+    checkPrograms(1'000, GENERATE(ValueEnd::WithLastUse, ValueEnd::WithItsName));
 }
 
 // Only if it is asked for by its name. Run it after a change of the pass, in a build without sanitizers.
 TEST_CASE("LastUses: a million random programs count right", "[.long][codegen][counting]")
 {
-    checkPrograms(1'000'000);
+    checkPrograms(1'000'000, GENERATE(ValueEnd::WithLastUse, ValueEnd::WithItsName));
 }
 
 TEST_CASE("LastUses: matches in matches take no longer than others", "[codegen][counting]")
@@ -1005,8 +1022,58 @@ TEST_CASE("LastUses: the random programs find mistakes", "[codegen][counting]")
                                   Mistake::KeepsItself,
                                   Mistake::CapturesMove);
     CAPTURE(static_cast<int>(mistake));
-    CHECK(std::ranges::any_of(std::views::iota(uint32_t { 0 }, uint32_t { 20'000 }),
-                              [&](uint32_t seed) { return !outcomeOf(seed, mistake).wrong.empty(); }));
+    CHECK(std::ranges::any_of(std::views::iota(uint32_t { 0 }, uint32_t { 20'000 }), [&](uint32_t seed) {
+        return !outcomeOf(seed, mistake, ValueEnd::WithLastUse).wrong.empty();
+    }));
+}
+
+TEST_CASE("LastUses: the random programs find mistakes where names end", "[codegen][counting]")
+{
+    auto const mistake = GENERATE(Mistake::NoEnd, Mistake::NoExit, Mistake::NoReplacing);
+    CAPTURE(static_cast<int>(mistake));
+    CHECK(std::ranges::any_of(std::views::iota(uint32_t { 0 }, uint32_t { 20'000 }), [&](uint32_t seed) {
+        return !outcomeOf(seed, mistake, ValueEnd::WithItsName).wrong.empty();
+    }));
+}
+
+TEST_CASE("LastUses: with ValueEnd::WithItsName, a name has its value until it ends", "[codegen][counting]")
+{
+    auto test = TestTree {};
+    auto const x = LocalId { 1 };
+    auto const y = LocalId { 2 };
+
+    SECTION("a block ends its names, and the last use only copies")
+    {
+        auto const use = test.local(2, test.str);
+        auto const block = test.block({ test.let(2, test.text()), use, test.nothing() });
+        auto const uses = findLastUses(test.tree, block, { x }, {}, ValueEnd::WithItsName);
+        REQUIRE(uses.has_value());
+        CHECK(uses->uses.at(use) == LocalUse::Copies);
+        CHECK(uses->atStart.empty());
+        CHECK(uses->atEnd == std::map<ExprId, Locals> { { block, { x, y } } });
+    }
+
+    SECTION("a tail call ends all names before it")
+    {
+        auto const argument = test.local(2, test.str);
+        auto const call = test.add(CallIndirectExpr { .position = CallPosition::Tail },
+                                   test.str,
+                                   { test.local(1, test.str), argument });
+        auto const block = test.block({ test.let(2, test.text()), call });
+        auto const uses = findLastUses(test.tree, block, { x }, {}, ValueEnd::WithItsName);
+        REQUIRE(uses.has_value());
+        CHECK(uses->uses.at(argument) == LocalUse::Copies);
+        CHECK(uses->atExit == std::map<ExprId, Locals> { { call, { x, y } } });
+    }
+
+    SECTION("a branch that fails ends nothing, so that a debugger can show it")
+    {
+        auto const failure = test.add(UnreachableExpr {}, test.unit);
+        auto const body = test.add(IfExpr {}, test.unit, { test.flag(), test.local(1, test.unit), failure });
+        auto const uses = findLastUses(test.tree, body, { x }, {}, ValueEnd::WithItsName);
+        REQUIRE(uses.has_value());
+        CHECK(uses->atStart.empty());
+    }
 }
 
 TEST_CASE("LastUses: small functions, whose answer one can read", "[codegen][counting]")

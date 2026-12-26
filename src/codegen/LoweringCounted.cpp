@@ -150,14 +150,19 @@ namespace
         auto const& assign = std::get<AssignExpr>(expr.kind);
         auto const value = expr.children.front();
         auto const representation = representationOfExpr(lowering, value);
-        if (std::holds_alternative<LocalRef>(assign.target) || !canHaveUsers(representation))
+        auto const* const local = std::get_if<LocalRef>(&assign.target);
+        auto const isReplacing = local == nullptr || usesOf(lowering).replacing.contains(lowering.current());
+        if (!isReplacing || !canHaveUsers(representation))
             return givesValue<collectedRule<AssignExpr>>(lowering, expr);
-        // A top-level value always has something, which ends here.
+        // It has a value, as a top-level one always does, and that ends here.
         auto& module = lowering.module();
-        auto const* const own = std::get_if<TopLevelRef>(&assign.target);
-        auto const storage = own != nullptr
-                                 ? std::expected<LocalStorage, CompileError> { module.value(own->binding) }
-                                 : importValue(module, std::get<ImportRef>(assign.target));
+        auto const storage = [&] -> std::expected<LocalStorage, CompileError> {
+            if (local != nullptr)
+                return lowering.storageOf(local->local);
+            if (auto const* const own = std::get_if<TopLevelRef>(&assign.target))
+                return module.value(own->binding);
+            return importValue(module, std::get<ImportRef>(assign.target));
+        }();
         if (!storage)
             return std::unexpected { storage.error() };
         auto& code = lowering.code();
@@ -2202,6 +2207,7 @@ namespace
             if (held != nullptr)
                 release(lowering, held->first, held->second);
         }
+        releaseLocals(lowering, find(usesOf(lowering).atExit, lowering.current()));
         // What the `finally` parts on the way have kept ends behind each of them.
         for (auto const& [part, locals]: usesOf(lowering).afterExit.at(lowering.current()))
             lowering.noteBehind(part, targetOf<Exit>(lowering, expr), locals);
@@ -2248,6 +2254,8 @@ namespace
                 given.emplace_back(representationOfExpr(lowering, argument), slot.local());
             auto const isTail =
                 call.position == CallPosition::Tail && lowering.result() == SlotRepresentation;
+            if (isTail)
+                releaseLocals(lowering, find(usesOf(lowering).atExit, lowering.current()));
             callFunctionValue(lowering, function, given, isTail ? CallPosition::Tail : CallPosition::Inner);
             if (!isTail)
                 changeRepresentation(
@@ -2268,6 +2276,7 @@ namespace
         // A function that calls itself with a tail call has the same result, so the stack does not grow.
         if (call.position == CallPosition::Tail && target.result == lowering.result())
         {
+            releaseLocals(lowering, find(usesOf(lowering).atExit, lowering.current()));
             callFunction(lowering, target, call.typeArguments, CallPosition::Tail);
             return {};
         }
@@ -2601,6 +2610,11 @@ void releaseAtStart(Lowering& lowering, ExprId path)
     });
     if (!written)
         throw BuilderMisuse { "a release failed to be written" };
+}
+
+void releaseAtEnd(Lowering& lowering, ExprId expr)
+{
+    releaseLocals(lowering, find(usesOf(lowering).atEnd, expr));
 }
 
 } // namespace endo::codegen
