@@ -142,11 +142,13 @@ class ModuleContext
     /// @param builder The module.
     /// @param lastUses Where all functions are done with their values, if those are counted. Without it, they
     /// are collected.
+    /// @param sharing Whether threads share the memory of counted values.
     ModuleContext(typedtree::Tree const& tree,
                   typedtree::ProofTable const& proofs,
                   RuntimeTypes const& runtime,
                   ModuleBuilder& builder,
-                  std::optional<LastUses> lastUses = std::nullopt) noexcept;
+                  std::optional<LastUses> lastUses = std::nullopt,
+                  wasm::Sharing sharing = wasm::Sharing::Shared) noexcept;
 
     /// @return The tree being compiled.
     [[nodiscard]] typedtree::Tree const& tree() const noexcept { return _tree; }
@@ -362,6 +364,7 @@ class ModuleContext
     FunctionValues _functionValues;
     std::optional<typedtree::BindingId> _owner;  ///< See startOwner().
     std::optional<LastUses> _lastUses;           ///< See isCounted().
+    wasm::Sharing _sharing;                      ///< See the constructor.
     std::set<typedtree::ExprId> _leftBehind;     ///< See canBeLeftBehind().
     ValueMode _mode;                             ///< See mode().
     std::map<std::string, FunctionRef> _copiers; ///< See copiers().

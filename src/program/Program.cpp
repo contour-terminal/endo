@@ -178,9 +178,10 @@ namespace
         auto compiled = std::vector<codegen::CompiledModule> {};
         for (auto const& [file, table]: std::views::zip(files, known))
         {
-            auto module = library.memory() == codegen::ValueMemory::Counted
-                              ? codegen::compileCounted(*file.tree, table, end, interrupts)
-                              : codegen::compile(*file.tree, table, interrupts);
+            auto module =
+                library.memory() == codegen::ValueMemory::Counted
+                    ? codegen::compileCounted(*file.tree, table, { .end = end, .interrupts = interrupts })
+                    : codegen::compile(*file.tree, table, interrupts);
             if (!module)
                 return std::unexpected { rejectionOf(std::move(module).error(), file.file) };
             // The code generator only knows the name of the file, not the folders in front of it.

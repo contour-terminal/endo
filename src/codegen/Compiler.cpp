@@ -590,12 +590,15 @@ namespace
 
     /// Compiles a tree.
     /// @param addMore Adds to the module what goes beyond the tree.
+    /// @param lastUses Where all functions are done with their values, if those are counted.
+    /// @param sharing As CountedCode::sharing.
     std::expected<CompiledModule, CompileError> compileWith(
         typedtree::Tree const& tree,
         typedtree::ProofTable const& proofs,
         InterruptChecks interrupts,
         std::function<void(ModuleContext&)> const& addMore,
-        std::optional<LastUses> lastUses = std::nullopt)
+        std::optional<LastUses> lastUses = std::nullopt,
+        MemorySharing sharing = MemorySharing::Shared)
     try
     {
         if (auto valid = requireValid(tree); !valid)
@@ -605,7 +608,13 @@ namespace
             return defect(types.error());
         auto const name = tree.moduleName();
         auto builder = ModuleBuilder { name.empty() ? std::string_view { tree.fileName() } : name };
-        auto module = ModuleContext { tree, proofs, *types, builder, std::move(lastUses) };
+        auto module = ModuleContext { tree,
+                                      proofs,
+                                      *types,
+                                      builder,
+                                      std::move(lastUses),
+                                      sharing == MemorySharing::Shared ? wasm::Sharing::Shared
+                                                                       : wasm::Sharing::Unshared };
         if (interrupts == InterruptChecks::Everywhere)
             builder.checkEverywhere({ .isWanted = module.runtimeGlobal("ask_everywhere"),
                                       .ask = module.runtimeFunction("check") });
@@ -679,14 +688,14 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
 
 std::expected<CompiledModule, CompileError> compileCounted(typedtree::Tree const& tree,
                                                            typedtree::ProofTable const& proofs,
-                                                           ValueEnd end,
-                                                           InterruptChecks interrupts)
+                                                           CountedCode const& how)
 {
     // The search for last uses relies on a valid tree, too.
     return requireValid(tree)
-        .and_then([&] { return lastUsesOf(tree, end); })
+        .and_then([&] { return lastUsesOf(tree, how.end); })
         .and_then([&](LastUses lastUses) {
-            return compileWith(tree, proofs, interrupts, [](ModuleContext&) {}, std::move(lastUses));
+            return compileWith(
+                tree, proofs, how.interrupts, [](ModuleContext&) {}, std::move(lastUses), how.sharing);
         });
 }
 
@@ -735,9 +744,11 @@ std::expected<Question, CompileError> compileQuestion(typedtree::Tree const& tre
 
 std::expected<CompiledModule, CompileError> compileLibrary(typedtree::Tree const& tree,
                                                            typedtree::ProofTable const& proofs,
-                                                           ValueMemory memory)
+                                                           ValueMemory memory,
+                                                           MemorySharing sharing)
 {
-    auto compiled = memory == ValueMemory::Counted ? compileCounted(tree, proofs) : compile(tree, proofs);
+    auto compiled = memory == ValueMemory::Counted ? compileCounted(tree, proofs, { .sharing = sharing })
+                                                   : compile(tree, proofs);
     return std::move(compiled).transform([&](CompiledModule module) {
         module.name = libraryModuleOf(tree.fileName());
         return module;
