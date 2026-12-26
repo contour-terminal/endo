@@ -513,6 +513,13 @@ if(ENDO_TESTING)
                 --endo-path $<TARGET_FILE:endo-bin> --count 100
         )
         set_tests_properties(check-random-types PROPERTIES TIMEOUT 900)
+        # Random programs with values of all kinds print the same if those are counted instead of collected.
+        add_test(
+            NAME check-random-values
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-random-values.py
+                --runner $<TARGET_FILE:endo-test> --count 200
+        )
+        set_tests_properties(check-random-values PROPERTIES TIMEOUT 900)
         # The interactive shell exits when its terminal hangs up, SIGHUP ignored, rather than
         # reading the dead terminal again at full CPU. It needs a pty, so POSIX only.
         if(NOT WIN32)

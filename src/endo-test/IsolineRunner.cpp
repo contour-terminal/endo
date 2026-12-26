@@ -448,7 +448,8 @@ namespace
     /// @return What it did, or why it cannot be run.
     [[nodiscard]] std::expected<Execution, std::string> execute(TestFile const& test,
                                                                 Workspace const& workspace,
-                                                                program::Program program)
+                                                                program::Program program,
+                                                                codegen::ValueMemory memory)
     {
         auto const input = StreamFile { workspace.folder / "input", O_RDONLY };
         auto const output = StreamFile { workspace.folder / "output", O_WRONLY | O_APPEND | O_TRUNC };
@@ -512,7 +513,10 @@ namespace
         auto host = FileHost { output, errors };
         auto properties = KeptProperties {};
         return system.createSession(host, nullptr, &properties)
-            .and_then([&](runtime::Session session) {
+            .and_then([&](runtime::Session session) -> std::expected<runtime::Ending, std::string> {
+                if (memory == codegen::ValueMemory::Counted)
+                    if (auto const filled = session.fillFreedObjects(); !filled)
+                        return std::unexpected { filled.error() };
                 return program::run(session, std::move(program), [&system](runtime::Host& threadHost) {
                     return system.createThreadSession(threadHost);
                 });
@@ -543,7 +547,8 @@ namespace
                                         program::EmbeddedLibrary::instance());
         if (!program)
             return std::format("expect-expr `{}` has errors:{}", expr, linesOf(program.error().diagnostics));
-        auto const execution = execute(TestFile {}, Workspace {}, *std::move(program));
+        auto const execution =
+            execute(TestFile {}, Workspace {}, *std::move(program), codegen::ValueMemory::Collected);
         if (!execution)
             return std::format("expect-expr `{}` cannot be run: {}", expr, execution.error());
         auto const value = rtrimNewlines(execution->output);
@@ -556,10 +561,11 @@ namespace
     /// Runs the program of a test.
     [[nodiscard]] TestResult runProgram(TestFile const& test,
                                         Workspace const& workspace,
-                                        program::Program program)
+                                        program::Program program,
+                                        codegen::ValueMemory memory)
     {
         auto const warnings = warningsIn(program.warnings);
-        auto const execution = execute(test, workspace, std::move(program));
+        auto const execution = execute(test, workspace, std::move(program), memory);
         if (!execution)
             return failed("Not run: " + execution.error());
         if (auto stopped = stopOf(execution->ending))
@@ -660,7 +666,7 @@ namespace
     [[nodiscard]] program::LibraryModules& libraryFor(codegen::ValueMemory memory)
     {
         if (memory == codegen::ValueMemory::Counted)
-            return program::LibraryCompiler::counted();
+            return program::EmbeddedLibrary::counted();
         return program::EmbeddedLibrary::instance();
     }
 
@@ -713,7 +719,7 @@ namespace
             return resultOf(test, *std::move(source), std::move(program).error());
         if (expectsErrors(test))
             return failed(std::string { ErrorNotFound });
-        return runProgram(test, workspace, *std::move(program));
+        return runProgram(test, workspace, *std::move(program), memory);
     }
 
 } // namespace

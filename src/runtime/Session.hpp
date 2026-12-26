@@ -392,6 +392,10 @@ class Session
     /// @return How the session runs programs.
     [[nodiscard]] EngineKind engine() const noexcept;
 
+    /// Fills the memory of counted values from now on when they are freed, so that a program that uses one
+    /// after its end does something wrong at once. For tests.
+    [[nodiscard]] std::expected<void, std::string> fillFreedObjects();
+
     /// How many counted values its programs have left, see heap.wat. Those that wait to be freed are freed
     /// first. For tests: where nothing is counted, there are none.
     [[nodiscard]] std::expected<uint32_t, std::string> countedObjects();
