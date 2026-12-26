@@ -19,6 +19,8 @@ add_library(endo-codegen STATIC
     FunctionValues.cpp
     FunctionValues.hpp
     InstructionRole.hpp
+    LastUses.cpp
+    LastUses.hpp
     Linking.cpp
     Linking.hpp
     Loops.hpp
@@ -72,6 +74,7 @@ if(ENDO_TESTING)
         ../runtime/test_main.cpp
         Builder_test.cpp
         DebugTables_test.cpp
+        LastUses_test.cpp
         Library_test.cpp
         Trees_test.cpp
     )

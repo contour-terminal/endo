@@ -9,8 +9,8 @@ Endo is a language for systems and servers, too. Values can have one owner, numb
 threads can share them. What usually goes wrong with that is found before the program starts: something is used after its
 end, closed twice or never, or changed by one thread while another one looks at it.
 
-These programs are [proven](../safety.md) like all others. Those without files run on this page: press Run, change
-something, and see what Endo says.
+These programs are [proven](../safety.md) like all others. Those without files have a link that opens them in the
+[playground](../playground.md): press Run there, change something, and see what Endo says.
 
 | Program | What it shows |
 |---|---|
@@ -55,6 +55,8 @@ let evening (): unit =
 evening ()
 ```
 
+[Open it in the playground](../playground.md#example=ownership){ .md-button }
+
 `useOnce` is only lent the lamp. `give` has `own` at its parameter, so it takes the oven over, and there it ends. The lamp
 ends with `evening`, whose name for it goes away.
 
@@ -97,6 +99,8 @@ let run (): unit =
 run ()
 ```
 
+[Open it in the playground](../playground.md#example=buffers){ .md-button }
+
 `mut` stands at both ends: at the parameter, and at the call. So one can see at the call that `pixels` changes. No index
 can go wrong, since `Buffer.get` and `Buffer.set` say whether it exists.
 
@@ -123,6 +127,8 @@ let numbers: Buffer<u8> = Buffer.make 1000000 1
 println ([0; 1; 2; 3] |> Thread.map (fun quarter -> countIn numbers quarter))
 ```
 
+[Open it in the playground](../playground.md#example=threads){ .md-button }
+
 **What does not start.** Let a thread change or end the buffer that the others look at:
 
 ```text
@@ -147,6 +153,8 @@ println (sort (Lock.read basket (fun inside -> inside)))
 println (Lock.read basket (fun inside -> length inside))
 ```
 
+[Open it in the playground](../playground.md#example=locks){ .md-button }
+
 `shared 0` in the first line is the lowest level of the locks. Whoever holds one can only take another with a higher level,
 so threads never wait for each other in a circle. See [Levels](../language/threads.md#levels).
 
@@ -166,6 +174,8 @@ let count (): unit = ignore (Atomic.change hits (fun h -> if h < 100 then h + 1 
 [1..100] |> Thread.each (fun n -> if n % 3 == 0 then count ())
 println (Atomic.get hits)
 ```
+
+[Open it in the playground](../playground.md#example=atomics){ .md-button }
 
 The limit is there for a reason: without it, the number could get too large at some time, and the program does not start.
 
