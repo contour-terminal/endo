@@ -117,13 +117,22 @@ void callFunctionValue(Lowering& lowering,
                        std::span<SlotArgument const> arguments,
                        typedtree::CallPosition position);
 
+/// What the heap has to know about a new object.
+enum class ObjectKind : uint8_t
+{
+    Usual,
+    Cell, ///< Its one slot changes, and its value could lead back to it. The heap looks for such circles.
+};
+
 /// Pushes a new object.
 /// @param number Its number, such as that of a case.
 /// @param values How its slots look. A slot can be Nothing, and then holds anything.
 /// @param pushValue Pushes the value of a slot, which the object takes over.
+/// @param kind As it says.
 void pushObject(Lowering& lowering,
                 std::size_t number,
                 std::span<Representation const> values,
-                std::function<void(std::size_t)> const& pushValue);
+                std::function<void(std::size_t)> const& pushValue,
+                ObjectKind kind = ObjectKind::Usual);
 
 } // namespace endo::codegen

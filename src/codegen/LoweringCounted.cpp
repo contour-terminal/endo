@@ -86,12 +86,16 @@ namespace
     }
 
     /// Pushes an object whose slots are the children of a node.
-    Lowered pushWithChildren(Lowering& lowering, Expr const& expr, std::size_t number)
+    Lowered pushWithChildren(Lowering& lowering,
+                             Expr const& expr,
+                             std::size_t number,
+                             ObjectKind kind = ObjectKind::Usual)
     {
         return evaluate(lowering, expr.children).transform([&](Operands const& operands) {
-            pushObject(lowering, number, operands.representations, [&](std::size_t slot) {
+            auto const pushValue = [&](std::size_t slot) {
                 lowering.code().emit(LocalGet, *operands.values[slot]);
-            });
+            };
+            pushObject(lowering, number, operands.representations, pushValue, kind);
         });
     }
 
@@ -747,7 +751,10 @@ namespace
 
     Lowered lowerNewRef(Lowering& lowering, Expr const& expr, NewRefExpr const& /*kind*/)
     {
-        return pushWithChildren(lowering, expr, 0);
+        auto const& module = lowering.module();
+        auto const content = module.tree().expr(expr.children.front()).type;
+        return pushWithChildren(
+            lowering, expr, 0, canHoldCell(module, content) ? ObjectKind::Cell : ObjectKind::Usual);
     }
 
     Lowered lowerReadRef(Lowering& lowering, Expr const& expr, ReadRefExpr const& /*kind*/)

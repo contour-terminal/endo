@@ -261,6 +261,27 @@ namespace
         });
     }
 
+    bool canHoldCell(Tree const& tree, Bound const& type, std::set<std::string>& seen)
+    {
+        auto const bound = resolved(tree.types(), type);
+        auto const& what = tree.types()[bound.id];
+        if (bound.variable || std::holds_alternative<RefType>(what)
+            || std::holds_alternative<FunctionType>(what) || std::holds_alternative<LazyType>(what)
+            || std::holds_alternative<SeqType>(what))
+            return true;
+        if (std::holds_alternative<PrimitiveType>(what) || isBuffer(what))
+            return false;
+        // The same type with other arguments: those are looked at where they are written.
+        if (auto const* const named = std::get_if<NamedType>(&what);
+            named != nullptr && !seen.insert(std::format("{}.{}", named->module, named->name)).second)
+            return std::ranges::any_of(partsOf(tree.types(), bound),
+                                       [&](Bound const& part) { return canHoldCell(tree, part, seen); });
+        return std::ranges::any_of(fieldsOf(tree, bound), [&](std::vector<Bound> const& fields) {
+            return std::ranges::any_of(fields,
+                                       [&](Bound const& field) { return canHoldCell(tree, field, seen); });
+        });
+    }
+
     /// @return A name that only equal types have.
     std::string nameOf(TypeTable const& types, Bound const& type)
     {
@@ -1218,6 +1239,12 @@ void pushCopy(Lowering& lowering,
     auto const copied =
         module.countedFunction("copied", { .params = { wasm::I32, wasm::I64 }, .results = { wasm::I64 } });
     lowering.countdown().call([&] { code.emit(Call, copied); });
+}
+
+bool canHoldCell(ModuleContext const& module, TypeId type)
+{
+    auto seen = std::set<std::string> {};
+    return canHoldCell(module.tree(), { .id = type, .around = nullptr }, seen);
 }
 
 void requireClosed(Lowering& lowering, TypeId type)

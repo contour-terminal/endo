@@ -983,7 +983,7 @@
         ;; Small ones come from the heap of the thread, which needs no lock.
         (local.set $slots (i64.shr_u (i64.add (local.get $size) (i64.const 23)) (i64.const 3)))
         (local.set $text
-          (if (result i32) (i64.lt_u (local.get $slots) (i64.const 255))
+          (if (result i32) (i64.lt_u (local.get $slots) (i64.const 254))
             (then (call $make (i32.wrap_i64 (local.get $slots))))
             (else (call $make_bytes (i32.add (i32.wrap_i64 (local.get $size)) (i32.const 16))))))))
     (if (i32.eqz (local.get $text)) (then (unreachable)))

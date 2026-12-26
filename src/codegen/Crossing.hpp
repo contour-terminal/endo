@@ -54,6 +54,12 @@ void pushCopy(Lowering& lowering,
               Representation const& representation,
               std::optional<Local> value);
 
+/// Whether a value could hold a `ref`, directly or in what it is made of. If its type or a part of it is not
+/// known, or is code that keeps something, it could. So the values in a `ref` of any other type never lead
+/// back to it.
+/// @param type The type of the value.
+[[nodiscard]] bool canHoldCell(ModuleContext const& module, typedtree::TypeId type);
+
 /// Refuses a type with a type variable of the function under construction: a description belongs to one
 /// thread.
 void requireClosed(Lowering& lowering, typedtree::TypeId type);

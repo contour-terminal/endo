@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Texts of many sizes next to values that can reach themselves
+# expect: 3300 3300
+# expect: done
+# mode: check
+
+uses console, state, gc
+
+gc type Node = { text: str; next: ref<option<Node>> }
+
+let rec grow (text: str) (left: i64): str = if left <= 0 then text else grow (text + "abcdefgh") (left - 1)
+
+let around (n: i64): i64 =
+    let node = { text = grow "" n; next = ref None }
+    node.next <- Some node
+    let other = { text = grow "x" n; next = ref (Some node) }
+    byte_length node.text + byte_length other.text - 16 * n - 1
+
+let mut total = 0
+for i in 1 .. 300 do
+    total <- total + around i
+
+let mut last = { text = ""; next = ref None }
+for i in 240 .. 270 do
+    let text = grow "" i
+    let node = { text = text; next = ref (Some last) }
+    last <- node
+
+let mut count = 0
+let mut sum = 0
+for i in 1 .. 100 do
+    for j in 1 .. 33 do
+        count <- count + 1
+        sum <- sum + (if byte_length (grow "" 254) == 2032 then 1 else 0)
+
+println $"{count + total} {sum}"
+println "done"

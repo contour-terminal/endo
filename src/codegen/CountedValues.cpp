@@ -219,7 +219,8 @@ void callFunctionValue(Lowering& lowering,
 void pushObject(Lowering& lowering,
                 std::size_t number,
                 std::span<Representation const> values,
-                std::function<void(std::size_t)> const& pushValue)
+                std::function<void(std::size_t)> const& pushValue,
+                ObjectKind kind)
 {
     if (values.size() > MostSlots || number >= UnsetCounted)
         throw NotCountedYet { "not supported yet: a value with so many parts or cases" };
@@ -238,7 +239,7 @@ void pushObject(Lowering& lowering,
         code.emit(I32Shl);
         code.emit(I32Or);
     }
-    callHeap(lowering, "make", HeapResult::Object);
+    callHeap(lowering, kind == ObjectKind::Cell ? "make_cell" : "make", HeapResult::Object);
     code.emit(LocalTee, object);
     code.emit(I32Eqz);
     code.ifThen([&] { code.emit(Unreachable); });
