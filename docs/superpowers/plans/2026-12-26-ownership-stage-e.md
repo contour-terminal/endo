@@ -153,6 +153,10 @@ It goes in this order, once the nightly random programs have found nothing for a
   there:
   - a type with more than 255 cases: the number of a case without values has to be below the first address, 256;
   - a type that has itself inside with other arguments, such as `More of 'a * N<list<'a>>`. Its description has no end.
+
+  Proposed, and to be decided by the owner: `endo check` refuses both with a reason. For the first one, each object
+  would need more room for the number of its case. For the second one, descriptions would have to be made piece by piece
+  while the program runs, and all that reads them would have to know.
 - **The playground** compiles for collected values. The parts of the runtime for a browser are assembled without shared
   memory already (`--unshared`), so the code generator needs the same switch for the memory that it imports. Then
   `run.mjs` starts heap.wat, counted.wat and the two others, and does the work of threads on its only one. Chrome 159
