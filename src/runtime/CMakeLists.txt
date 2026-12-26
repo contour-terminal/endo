@@ -116,6 +116,7 @@ endo_embed_wat(endo-runtime-module module/threads.wat)
 endo_embed_wat(endo-runtime-module module/memory.wat)
 endo_embed_wat(endo-runtime-module module/buffers.wat)
 endo_embed_wat(endo-runtime-module module/heap.wat)
+endo_embed_wat(endo-runtime-module module/counted.wat)
 enable_sanitizers(endo-runtime-module)
 enable_clang_tidy(endo-runtime-module)
 
