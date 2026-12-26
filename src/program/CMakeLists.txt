@@ -57,6 +57,7 @@ endif()
 if(ENDO_TESTING)
     add_executable(test-endo-program
         ../runtime/test_main.cpp
+        LastUses_test.cpp
         Program_test.cpp
     )
     target_link_libraries(test-endo-program endo-program core::testing Catch2::Catch2)

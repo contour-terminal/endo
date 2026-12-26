@@ -115,6 +115,7 @@ endo_embed_wat(endo-runtime-module module/runtime.wat)
 endo_embed_wat(endo-runtime-module module/threads.wat)
 endo_embed_wat(endo-runtime-module module/memory.wat)
 endo_embed_wat(endo-runtime-module module/buffers.wat)
+endo_embed_wat(endo-runtime-module module/heap.wat)
 enable_sanitizers(endo-runtime-module)
 enable_clang_tidy(endo-runtime-module)
 
@@ -277,6 +278,7 @@ if(ENDO_TESTING)
         Bigint_test.cpp
         Interrupts_test.cpp
         Locks_test.cpp
+        HeapModule_test.cpp
         MemoryModule_test.cpp
         Isoline_test.cpp
         RuntimeModule_test.cpp
@@ -296,6 +298,8 @@ if(ENDO_TESTING)
         natives/RequestServer_test.cpp
         natives/Text_test.cpp
     )
+    target_compile_definitions(test-endo-runtime PRIVATE
+        ENDO_HEAP_FILE="${CMAKE_CURRENT_SOURCE_DIR}/module/heap.wat")
     target_link_libraries(test-endo-runtime endo-runtime isoline::text core::testing Catch2::Catch2)
     add_test(NAME test-endo-runtime COMMAND test-endo-runtime)
     enable_sanitizers(test-endo-runtime)

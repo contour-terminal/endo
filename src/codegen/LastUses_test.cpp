@@ -130,7 +130,6 @@ class Machine
         {
             if (exit.target)
                 throw Broken { "an exit without its handler" };
-            landed(exit.from);
             result = exit.value;
         }
         --_depth;
@@ -199,13 +198,6 @@ class Machine
         if (_uses != nullptr)
             releaseLocals(_uses->atStart, id, Mistake::NoStart);
         return run(id);
-    }
-
-    /// An exit has come to where it goes.
-    void landed(ExprId from)
-    {
-        if (_uses != nullptr)
-            releaseLocals(_uses->afterExit, from, Mistake::NoAfterExit);
     }
 
     void skipped(ExprId id)
@@ -317,15 +309,13 @@ class Machine
         {
             release(path(body));
         }
-        catch (Break const& exit)
+        catch (Break const&)
         {
-            landed(exit.from);
             _waiting.resize(waiting);
             return false;
         }
-        catch (Continue const& exit)
+        catch (Continue const&)
         {
-            landed(exit.from);
             _waiting.resize(waiting);
         }
         return true;
@@ -405,30 +395,33 @@ class Machine
 
     Any walk(ExprId id, Expr const& expr, TryFinallyExpr const&)
     {
-        auto const last = [&] {
+        // For an exit on its way out.
+        auto const passed = [&](ExprId exit) {
             release(run(expr.children[1]));
+            if (_uses != nullptr)
+                releaseLocals(_uses->afterExit.at(exit), id, Mistake::NoAfterExit);
         };
         auto result = Any {};
         try
         {
             result = run(expr.children[0]);
         }
-        catch (Break const&)
+        catch (Break const& exit)
         {
-            last();
+            passed(exit.from);
             throw;
         }
-        catch (Continue const&)
+        catch (Continue const& exit)
         {
-            last();
+            passed(exit.from);
             throw;
         }
-        catch (Exit const&)
+        catch (Exit const& exit)
         {
-            last();
+            passed(exit.from);
             throw;
         }
-        last();
+        release(run(expr.children[1]));
         if (_uses != nullptr)
             releaseLocals(_uses->afterFinally, id, Mistake::NoAfterFinally);
         return result;
@@ -489,7 +482,6 @@ class Machine
         {
             if (exit.target != handled.number)
                 throw;
-            landed(exit.from);
             _waiting.resize(waiting);
             return arms(handled.arms, id, exit.value);
         }
@@ -717,18 +709,16 @@ class Author
             TryWithExpr { .number = number, .catches = _test.i64, .arms = arms(depth) }, _test.i64, { body });
     }
 
-    /// The `finally` part changes nothing outside of it and is not left.
+    /// Nothing leaves the `finally` part.
     ExprId withFinally(int depth)
     {
         auto const body = expr(depth);
         auto const loops = std::exchange(_loops, 0);
         auto const handlers = std::exchange(_handlers, {});
-        auto const changing = std::exchange(_mutable, {});
         auto const isLast = std::exchange(_isLast, true);
         auto const last = expr(depth);
         _loops = loops;
         _handlers = handlers;
-        _mutable = changing;
         _isLast = isLast;
         return _test.add(TryFinallyExpr {}, _test.i64, { body, last });
     }
@@ -1039,11 +1029,27 @@ TEST_CASE("LastUses: small functions, whose answer one can read", "[codegen][cou
 
     SECTION("what is not supported is named")
     {
-        auto const assign = test.add(AssignExpr { .target = LocalRef { x } }, test.unit, { test.nothing() });
-        auto const body = test.add(TryFinallyExpr {}, test.unit, { test.nothing(), assign });
-        auto const uses = findLastUses(test.tree, test.block({ body }), { x });
+        auto const both = test.add(
+            LetRecExpr { .names = { { .local = x, .name = "f" }, { .local = LocalId { 2 }, .name = "g" } } },
+            test.unit,
+            { test.nothing(), test.nothing() });
+        auto const uses = findLastUses(test.tree, test.block({ both, test.nothing() }), {});
         REQUIRE_FALSE(uses.has_value());
-        CHECK(uses.error().expr == body);
+        CHECK(uses.error().expr == both);
+    }
+
+    SECTION("a value that is lent to be changed leaves its local until it comes back")
+    {
+        // As the call `f (mut x)` is lowered: only the finally part gives `x` a value again.
+        auto const given = test.local(1, test.str);
+        auto const back =
+            test.add(AssignExpr { .target = LocalRef { x } }, test.unit, { test.local(2, test.str) });
+        auto const call = test.add(TryFinallyExpr {}, test.unit, { test.nothing(), back });
+        auto const uses =
+            findLastUses(test.tree, test.block({ test.let(2, given), call, test.local(1, test.str) }), { x });
+        REQUIRE(uses.has_value());
+        CHECK(uses->uses.at(given) == LocalUse::Moves);
+        CHECK(uses->unused.empty());
     }
 
     SECTION("a sequence that nobody goes on with holds what it would use")

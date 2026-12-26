@@ -46,6 +46,11 @@ namespace endo::runtime
 /// @return The object, valid for as long as the process runs; empty if there is none.
 [[nodiscard]] std::span<std::byte const> precompiledBuffersModule() noexcept;
 
+/// Objects with a count of their users, for the engine without a garbage collector: module/heap.wat. It
+/// imports from memoryModule(). No program uses it yet.
+/// @return The module's bytes, valid for as long as the process runs.
+[[nodiscard]] std::span<std::byte const> heapModule() noexcept;
+
 /// What the build made of these modules as machine code.
 enum class Precompilation : uint8_t
 {
