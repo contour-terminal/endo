@@ -118,6 +118,8 @@ class Page {
 
     /// Shows the program that the address holds, or an example. It does not run by itself: somebody else wrote it.
     async #showFirst() {
+        // The address names a program and no place on the page, so the theme leaves the page where the last one was.
+        if (location.hash.startsWith(SharedPrefix) || location.hash.startsWith(ExamplePrefix)) window.scrollTo(0, 0);
         const example = location.hash.startsWith(ExamplePrefix) ? location.hash.slice(ExamplePrefix.length) : '';
         if (!location.hash.startsWith(SharedPrefix))
             return this.#show(Examples.includes(example) ? example : Examples[0]);
