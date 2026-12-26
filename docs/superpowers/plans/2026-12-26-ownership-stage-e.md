@@ -96,14 +96,26 @@ rules of its own. A value whose type is not known crosses by functions that its 
 into the runtime inside of one of today, and only where a table says that this is safe.
 
 `endo-test --counted` runs the test collection this way, the prompt included. On 26 December, 2,050 programs gave the
-right result and none a wrong one; 51 were skipped. What is missing: threads, locks and `Atomic` (e7), and
-function values that get only some of their arguments.
+right result and none a wrong one; 51 were skipped. What is missing: threads, locks and `Atomic` (e7).
 
 ### The prompt
 
 A line exports a function for each of its counted values that lets go of what the value holds. In one session, as many
 values are left after 10,000 lines as after 1,000. Two things are open: a function that the prompt keeps, such as
 `Prompt.indicator`, is only freed at the end when it is replaced, and values in a circle are not found yet.
+
+### Threads, in two steps
+
+All threads share the linear memory, but each has a heap of its own: lists of free objects that no other thread touches.
+
+1. **A value that crosses is copied once, in that memory.** The other thread gets the address and owns the copy. It can
+   free it into its own lists, since all pieces come from the same allocator. So no count has to be atomic, and one thread
+   is as fast as before. Today a value is copied twice: into bytes, and out of them. A buffer that is lent crosses as its
+   address, without a copy.
+2. **Then, sharing without a copy**, as the table above says, only if a measurement shows that the copy matters. It needs
+   atomic counts for what several threads use.
+
+What a lock guards stays in the memory as well. Who holds the lock owns it.
 
 ## What would stop it
 
