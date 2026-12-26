@@ -5,7 +5,7 @@
 //
 //     endo-precompile <output.cpp>
 //
-// The output defines precompiledRuntimeModule(), precompiledThreadsModule(), precompiledMemoryModule() and
+// The output defines precompiledRuntimeModule() and the same for each part of the runtime, and
 // precompilation() (RuntimeModule.hpp). The tool compiles for the kind of machine it runs on, so it is not
 // used when cross-compiling. The code fits only the Isoline that the tool is linked with, which is that of
 // endo. If this machine lacks CPU features that the code is to use, or Isoline cannot compile here, the
@@ -92,16 +92,23 @@ int main(int argc, char const* argv[])
             std::cerr << "usage: endo-precompile <output.cpp>\n";
             return EXIT_FAILURE;
         }
-        auto objects = std::array { Object { .name = "Runtime", .bytes = {} },
-                                    Object { .name = "Threads", .bytes = {} },
-                                    Object { .name = "Memory", .bytes = {} },
-                                    Object { .name = "Buffers", .bytes = {} } };
+        auto objects = std::array {
+            Object { .name = "Runtime", .bytes = {} },        Object { .name = "Threads", .bytes = {} },
+            Object { .name = "Memory", .bytes = {} },         Object { .name = "Buffers", .bytes = {} },
+            Object { .name = "Heap", .bytes = {} },           Object { .name = "Counted", .bytes = {} },
+            Object { .name = "CountedBuffers", .bytes = {} }, Object { .name = "CountedThreads", .bytes = {} }
+        };
         auto precompilation = Precompilation::Done;
-        for (auto const& [object, module]: std::views::zip(objects,
-                                                           std::array { endo::runtime::runtimeModule(),
-                                                                        endo::runtime::threadsModule(),
-                                                                        endo::runtime::memoryModule(),
-                                                                        endo::runtime::buffersModule() }))
+        for (auto const& [object, module]:
+             std::views::zip(objects,
+                             std::array { endo::runtime::runtimeModule(),
+                                          endo::runtime::threadsModule(),
+                                          endo::runtime::memoryModule(),
+                                          endo::runtime::buffersModule(),
+                                          endo::runtime::heapModule(),
+                                          endo::runtime::countedModule(),
+                                          endo::runtime::countedBuffersModule(),
+                                          endo::runtime::countedThreadsModule() }))
         {
             auto compiled = endo::runtime::precompile(module);
             if (compiled)

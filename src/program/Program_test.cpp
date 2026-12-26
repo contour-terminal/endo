@@ -7,6 +7,7 @@
 #include <core/platform/testing/TestWorkingDirectory.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -486,16 +487,20 @@ TEST_CASE("Program.the_code_generator_knows_every_function_of_the_library")
 
 TEST_CASE("Program.the_library_in_endo_is_that_of_its_source")
 {
-    auto const embedded = program::embeddedModules();
+    auto const memory = GENERATE(codegen::ValueMemory::Collected, codegen::ValueMemory::Counted);
+    auto const isCounted = memory == codegen::ValueMemory::Counted;
+    auto& library = isCounted ? program::EmbeddedLibrary::counted() : program::EmbeddedLibrary::instance();
+    auto& compiler = isCounted ? program::LibraryCompiler::counted() : program::LibraryCompiler::instance();
+    auto const embedded = program::embeddedModules(memory);
     if (runtime::precompilation() == runtime::Precompilation::CrossCompiled)
         SKIP("a cross-compiled build compiles the library when it needs it");
     REQUIRE(embedded.size() == frontend::builtInLibrary().files.size());
     for (auto const& each: embedded)
     {
         CAPTURE(each.name);
-        auto const fresh = program::LibraryCompiler::instance().find(each.name);
+        auto const fresh = compiler.find(each.name);
         REQUIRE(fresh.has_value());
-        auto const found = program::EmbeddedLibrary::instance().find(each.name);
+        auto const found = library.find(each.name);
         REQUIRE(found.has_value());
         CHECK(*found != *fresh);
         auto const& expected = (*fresh)->compiled();
@@ -511,7 +516,7 @@ TEST_CASE("Program.the_library_in_endo_is_that_of_its_source")
         CHECK(expected.tables.empty());
         CHECK_FALSE(expected.session.has_value());
     }
-    CHECK_FALSE(program::EmbeddedLibrary::instance().find("library/None").has_value());
+    CHECK_FALSE(library.find("library/None").has_value());
 }
 
 TEST_CASE("Program.the_machine_code_of_the_library_in_endo_is_used")
@@ -521,10 +526,13 @@ TEST_CASE("Program.the_machine_code_of_the_library_in_endo_is_used")
     auto const isThere = runtime::sharedRuntime(Compiled).code == runtime::CodeOrigin::Embedded;
     if (!isThere)
         SKIP("this build or this machine has no such code");
-    for (auto const& each: program::embeddedModules())
+    auto const memory = GENERATE(codegen::ValueMemory::Collected, codegen::ValueMemory::Counted);
+    auto& library = memory == codegen::ValueMemory::Counted ? program::EmbeddedLibrary::counted()
+                                                            : program::EmbeddedLibrary::instance();
+    for (auto const& each: program::embeddedModules(memory))
     {
         CAPTURE(each.name);
-        auto const module = program::EmbeddedLibrary::instance().find(each.name);
+        auto const module = library.find(each.name);
         REQUIRE(module.has_value());
         CHECK((*module)->origin(Compiled) == runtime::CodeOrigin::Embedded);
         CHECK((*module)->origin(Interpreter) == runtime::CodeOrigin::MadeNow);

@@ -44,10 +44,10 @@ enum class RuntimePart : uint8_t
 {
     Memory,         ///< memoryModule()
     Buffers,        ///< buffersModule()
-    Heap,           ///< heapModule(), which has no machine code of its own yet
-    Counted,        ///< countedModule(), which has none either
-    CountedBuffers, ///< countedBuffersModule(), without machine code, too
-    CountedThreads, ///< countedThreadsModule(), the same
+    Heap,           ///< heapModule()
+    Counted,        ///< countedModule()
+    CountedBuffers, ///< countedBuffersModule()
+    CountedThreads, ///< countedThreadsModule()
     Threads,        ///< threadsModule()
 };
 

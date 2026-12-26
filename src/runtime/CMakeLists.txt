@@ -239,6 +239,26 @@ std::span<std::byte const> endo::runtime::precompiledBuffersModule() noexcept
     return {};
 }
 
+std::span<std::byte const> endo::runtime::precompiledHeapModule() noexcept
+{
+    return {};
+}
+
+std::span<std::byte const> endo::runtime::precompiledCountedModule() noexcept
+{
+    return {};
+}
+
+std::span<std::byte const> endo::runtime::precompiledCountedBuffersModule() noexcept
+{
+    return {};
+}
+
+std::span<std::byte const> endo::runtime::precompiledCountedThreadsModule() noexcept
+{
+    return {};
+}
+
 endo::runtime::Precompilation endo::runtime::precompilation() noexcept
 {
     return Precompilation::CrossCompiled;
