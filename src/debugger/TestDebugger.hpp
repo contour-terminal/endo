@@ -152,12 +152,13 @@ inline constexpr auto File = std::string_view { "/work/program.endo" };
 inline constexpr auto OtherFile = std::string_view { "/work/other.endo" };
 #endif
 
-/// @return Where the programs of the tests keep their values: counted if the environment says so.
+/// @return Where the programs of the tests keep their values: as usual, unless the environment says
+/// collected.
 [[nodiscard]] inline codegen::ValueMemory memoryOfTests()
 {
     auto const variables = core::platform::nativeProcessEnvironment();
-    return variables->get("ENDO_TEST_MEMORY") == "counted" ? codegen::ValueMemory::Counted
-                                                           : codegen::ValueMemory::Collected;
+    return variables->get("ENDO_TEST_MEMORY") == "collected" ? codegen::ValueMemory::Collected
+                                                             : LaunchOptions {}.memory;
 }
 
 /// What programs run on, and who hears of them.

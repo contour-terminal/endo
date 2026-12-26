@@ -732,7 +732,7 @@ std::optional<std::string> Values::stringOf(RawValue const& value, std::size_t m
     if (!value)
         return std::nullopt;
     if (auto const* const reference = referenceIn(*value))
-        return runtime::readText(_guest->store(), *reference).transform([&](std::string text) {
+        return runtime::readText(_guest->store(), *reference).transform([&](std::string const& text) {
             return text.substr(0, most);
         });
     auto collected = Reader { *_guest, *_access };

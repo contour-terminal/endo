@@ -127,18 +127,18 @@ with today's memory; the prompt says so.
 
 ### The debugger
 
-It still runs programs with today's memory. A counted value ends with its last use, so a variable would be gone while
-its block still runs, and whoever has stopped there wants to see it. What the debugger needs, before e9:
+It runs programs with counted values, too, and those that cannot count them with today's memory. For that it has:
 
-1. **Done: a build in which each value lives until its name ends** (`ValueEnd::WithItsName`). Tail calls stay tail
-   calls, as they release everything right before the jump. With this mode for all code, the library included, the test
-   collection and 2,000 random programs gave the same results.
-2. **A reader for values in linear memory.** Where a type is known, it goes by the type, and needs the names of fields in
-   the debug tables. In generic code, only the description of the type is there: the program itself then makes a copy
-   that the reader of today understands, by the function that the description names.
-3. **Expressions** take over their arguments, so the debugger gives each of those another user first.
+1. **A build in which each value lives until its name ends** (`ValueEnd::WithItsName`), as whoever has stopped in a block
+   wants to see its variables. Tail calls stay tail calls: they release everything right before the jump. With this mode
+   for all code, the library included, the test collection and 2,000 random programs gave the same results.
+2. **A reader for values in linear memory** (`CountedReader`), which goes by the types in the debug tables. For a value
+   of a type variable, the program itself makes a copy that the reader of collected values understands, by the function
+   that the description of the type names.
+3. **Expressions** take over their arguments, so the debugger gives each of those another user first, and ends the result
+   when the program goes on. If the result has a type that only the program knows, it is never freed.
 
-The tests of the debugger then run with both kinds of memory and expect the same.
+The tests of the debugger run with both kinds of memory and expect the same.
 
 ### Values in a circle (f)
 

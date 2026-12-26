@@ -33,7 +33,7 @@ struct TypeOfValue
     typedtree::TypeId id {};                      ///< The type in there.
     /// If values are counted: for each type variable the address of the description of what it stands for.
     /// Empty if nobody knows.
-    std::vector<uint32_t> descriptions = {};
+    std::vector<uint32_t> descriptions;
 };
 
 /// A collected value that has parts to look at. It keeps the value alive, so it has to go before the program

@@ -46,7 +46,7 @@ struct LaunchOptions
     std::vector<std::filesystem::path> moduleFolders; ///< Where modules are looked for besides.
     StopAtStart stopAtStart = StopAtStart::No;        ///< Whether to stop before the first line.
     /// Where it keeps its values. One that cannot count them has them collected in any case.
-    codegen::ValueMemory memory = codegen::ValueMemory::Collected;
+    codegen::ValueMemory memory = codegen::ValueMemory::Counted;
 };
 
 /// Why a program is stopped.

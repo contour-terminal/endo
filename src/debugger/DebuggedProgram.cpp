@@ -590,7 +590,7 @@ std::expected<DebuggedProgram::Computed, std::string> DebuggedProgram::compute(d
         if (known.empty())
             known = values.descriptionsOf(frame, *variable);
         if (isAddress(*variable, **raw))
-            shared.push_back(
+            shared.emplace_back(
                 isoline::api::I32 { static_cast<uint32_t>(std::get<isoline::api::I64>(**raw).bits) });
     }
     auto descriptions = std::vector<uint32_t> {};
@@ -599,7 +599,7 @@ std::expected<DebuggedProgram::Computed, std::string> DebuggedProgram::compute(d
         if (index >= known.size() || known[index] == 0)
             return std::unexpected { std::string { "not all types in it are known" } };
         descriptions.push_back(known[index]);
-        arguments.push_back(isoline::api::I32 { known[index] });
+        arguments.emplace_back(isoline::api::I32 { known[index] });
     }
     if (!expression.instance)
     {
