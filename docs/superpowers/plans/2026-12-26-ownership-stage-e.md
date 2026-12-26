@@ -99,9 +99,9 @@ right for every expression that computes something from its operands. It is slow
 rules of its own. A value whose type is not known crosses by functions that its description names. A function value gets
 into the runtime inside of one of today, and only where a table says that this is safe.
 
-`endo-test --counted` runs the test collection this way, the prompt and threads included. On 26 December, all
-programs of the collection gave the right result. What is still refused is rare, such as a record with more than 16
-fields: a script that has one is compiled for today's memory, until e9.
+`endo-test` runs the test collection this way, the prompt and threads included, and `endo-test --collected` with today's
+memory. What is still refused is rare, such as a type with more than 254 cases: a script that has one is compiled for
+today's memory, until e9.
 
 The switch had two steps: **scripts first, then the prompt**, whose values all live in one kind of memory, so no single
 line can fall back. `--memory=collected` gives both today's memory. The debugger reads values out of today's memory and
@@ -143,6 +143,20 @@ It runs programs with counted values, too, and those that cannot count them with
    when the program goes on. If the result has a type that only the program knows, it is never freed.
 
 The tests of the debugger run with both kinds of memory and expect the same.
+
+### What the old engine is still for (e9)
+
+It goes in this order, once the nightly random programs have found nothing for a while:
+
+- **Programs that cannot count their values:** a type with more than 254 cases, and a function value with more than 12
+  arguments. Either both get possible, or `endo check` refuses them with a reason.
+- **The playground** compiles for collected values. The memory of counted ones is a shared one, which a browser only
+  allows on pages with two special headers, and GitHub Pages cannot send those. So it needs a `memory.wat` without
+  sharing, as it has only one thread.
+- **`--memory=collected` and the second copy of the library** go then, and with them the tests that run twice.
+- **The runtime itself stays on collected values for longer:** printing, commands, files and all else in runtime.wat and
+  in C++ get copies, see "Islands". Those cost time only at the border, and no program keeps them. Moving it is a
+  project of its own, and only worth it if a measurement shows that the copies matter.
 
 ### Values in a circle (f)
 

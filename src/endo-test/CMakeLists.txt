@@ -40,10 +40,9 @@ if(ENDO_TESTING)
         add_test(NAME endo-test-${_part}
             COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/tests" --shard ${_part}/${_strict_parts})
     endforeach()
-    # The same with counted values, see docs/superpowers/plans/2026-12-26-ownership-stage-e.md. In a debug build it would
-    # take minutes, and what is not supported yet is skipped.
+    # The same with collected values, for programs that cannot count them. In a debug build it would take minutes.
     if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
-        add_test(NAME endo-test-counted COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/tests" --counted)
+        add_test(NAME endo-test-collected COMMAND endo-test --dir "${CMAKE_SOURCE_DIR}/tests" --collected)
     endif()
     enable_sanitizers(endo-test)
 

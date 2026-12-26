@@ -25,7 +25,7 @@ namespace endo::test
 ///         counts.
 [[nodiscard]] TestResult runOnIsoline(TestFile const& testFile,
                                       frontend::EffectChecks effects = frontend::DefaultEffectChecks,
-                                      codegen::ValueMemory memory = codegen::ValueMemory::Collected);
+                                      codegen::ValueMemory memory = codegen::ValueMemory::Counted);
 
 /// @return Whether this build has an endo for tests with `# needs-endo`: not without its future runtime, and
 /// not on Windows, where nothing can stand in for it.

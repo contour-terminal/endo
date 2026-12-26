@@ -328,8 +328,8 @@ def examine(runner: str, seeds: range) -> tuple[int, list[str]]:
         folder = Path(name)
         for seed in seeds:
             (folder / f"{seed}.endo").write_text(program(seed), encoding="utf-8")
-        collected = outputs(runner, folder, [])
-        counted = outputs(runner, folder, ["--counted"])
+        collected = outputs(runner, folder, ["--collected"])
+        counted = outputs(runner, folder, [])
     wrong = []
     ran = 0
     for each in sorted(collected.keys() | counted.keys()):
