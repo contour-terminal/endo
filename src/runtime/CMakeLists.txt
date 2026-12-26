@@ -115,6 +115,7 @@ endo_embed_wat(endo-runtime-module module/runtime.wat)
 endo_embed_wat(endo-runtime-module module/threads.wat)
 endo_embed_wat(endo-runtime-module module/memory.wat)
 endo_embed_wat(endo-runtime-module module/buffers.wat)
+endo_embed_wat(endo-runtime-module module/heap.wat)
 enable_sanitizers(endo-runtime-module)
 enable_clang_tidy(endo-runtime-module)
 
@@ -277,6 +278,7 @@ if(ENDO_TESTING)
         Bigint_test.cpp
         Interrupts_test.cpp
         Locks_test.cpp
+        HeapModule_test.cpp
         MemoryModule_test.cpp
         Isoline_test.cpp
         RuntimeModule_test.cpp
