@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Records, tuples, functions and closures with many parts
+# expect: v15 v16 v32
+# expect: k v2 v31 v33
+# expect: false true
+# expect: { f1 = "v1"; f2 = "v2"; f3 = "v3"; f4 = "v4"; f5 = "v5"; f6 = "v6"; f7 = "v7"; f8 = "v8"; f9 = "v9"; f10 = "v10"; f11 = "v11"; f12 = "v12"; f13 = "v13"; f14 = "v14"; f15 = "v15"; f16 = "v16"; f17 = "v17"; f18 = "v18"; f19 = "v19"; f20 = "v20"; f21 = "v21"; f22 = "v22"; f23 = "v23"; f24 = "v24"; f25 = "v25"; f26 = "v26"; f27 = "v27"; f28 = "v28"; f29 = "v29"; f30 = "v30"; f31 = "v31"; f32 = "v32"; f33 = "z" }
+# expect: [(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, "x")]
+# expect: v16
+# expect: abcdefghijkl abcdefghijkl
+# expect: aabbccddeeffgghhiijj
+# mode: check
+
+uses console
+
+type Wide =
+    { f1: str
+      f2: str
+      f3: str
+      f4: str
+      f5: str
+      f6: str
+      f7: str
+      f8: str
+      f9: str
+      f10: str
+      f11: str
+      f12: str
+      f13: str
+      f14: str
+      f15: str
+      f16: str
+      f17: str
+      f18: str
+      f19: str
+      f20: str
+      f21: str
+      f22: str
+      f23: str
+      f24: str
+      f25: str
+      f26: str
+      f27: str
+      f28: str
+      f29: str
+      f30: str
+      f31: str
+      f32: str
+      f33: str }
+
+let wide (last: str): Wide =
+    { f1 = $"v{1}"
+      f2 = $"v{2}"
+      f3 = $"v{3}"
+      f4 = $"v{4}"
+      f5 = $"v{5}"
+      f6 = $"v{6}"
+      f7 = $"v{7}"
+      f8 = $"v{8}"
+      f9 = $"v{9}"
+      f10 = $"v{10}"
+      f11 = $"v{11}"
+      f12 = $"v{12}"
+      f13 = $"v{13}"
+      f14 = $"v{14}"
+      f15 = $"v{15}"
+      f16 = $"v{16}"
+      f17 = $"v{17}"
+      f18 = $"v{18}"
+      f19 = $"v{19}"
+      f20 = $"v{20}"
+      f21 = $"v{21}"
+      f22 = $"v{22}"
+      f23 = $"v{23}"
+      f24 = $"v{24}"
+      f25 = $"v{25}"
+      f26 = $"v{26}"
+      f27 = $"v{27}"
+      f28 = $"v{28}"
+      f29 = $"v{29}"
+      f30 = $"v{30}"
+      f31 = $"v{31}"
+      f32 = $"v{32}"
+      f33 = last }
+
+let w = wide "v33"
+println $"{w.f15} {w.f16} {w.f32}"
+let changed = { w with f1 = "k" }
+println $"{changed.f1} {changed.f2} {changed.f31} {changed.f33}"
+println $"{w == changed} {w == { changed with f1 = "v1" }}"
+println { w with f33 = "z" }
+
+let same (x: 'a): 'a = x
+println (map same [(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, "x")])
+
+let sixteenth (w: Wide): str =
+    match w with
+    | { f16 = found; _ } -> found
+println (sixteenth w)
+
+let join12 a b c d e f g h i j k l = $"{a}{b}{c}{d}{e}{f}{g}{h}{i}{j}{k}{l}"
+let call (f: (str -> str -> str -> str -> str -> str -> str -> str -> str -> str -> str -> str -> str)): str =
+    f "a" "b" "c" "d" "e" "f" "g" "h" "i" "j" "k" "l"
+let part = join12 "a" "b" "c"
+println $"{call join12} {part "d" "e" "f" "g" "h" "i" "j" "k" "l"}"
+
+let keepMany (n: str): str =
+    let a = $"a{n}"
+    let b = $"b{n}"
+    let c = $"c{n}"
+    let d = $"d{n}"
+    let e = $"e{n}"
+    let f = $"f{n}"
+    let g = $"g{n}"
+    let h = $"h{n}"
+    let i = $"i{n}"
+    let j = $"j{n}"
+    let k = $"a{n}"
+    let l = $"b{n}"
+    let m = $"c{n}"
+    let o = $"d{n}"
+    let p = $"e{n}"
+    let q = $"f{n}"
+    let r = $"g{n}"
+    let s = $"h{n}"
+    let t = $"i{n}"
+    let u = $"j{n}"
+    let all = fun (x: str) -> $"{a}{k}{b}{l}{c}{m}{d}{o}{e}{p}{f}{q}{g}{r}{h}{s}{i}{t}{j}{u}{x}"
+    all ""
+println (keepMany "")

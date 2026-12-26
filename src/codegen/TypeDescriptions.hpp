@@ -18,7 +18,7 @@ namespace endo::codegen
 {
 
 /// How many bytes are in front of a description, see counted.wat, and where in front of it something is.
-inline constexpr auto DescriptionPrefix = uint32_t { 48 };
+inline constexpr auto DescriptionPrefix = uint32_t { 80 };
 inline constexpr auto ElementsInFront = uint32_t { 12 };
 inline constexpr auto CollectCodeInFront = uint32_t { 8 };
 inline constexpr auto CountCodeInFront = uint32_t { 4 };

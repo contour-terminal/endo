@@ -18,8 +18,9 @@ namespace endo::codegen
 
 /// Where the first slot of an object is, see heap.wat.
 inline constexpr auto FirstSlot = uint32_t { 8 };
-/// How many slots an object can have that say whether they hold values.
-inline constexpr auto MostSlots = std::size_t { 16 };
+/// How many slots of a value are in its object. If it has more, the next slot has an object with the others,
+/// and so on. The heap knows of 16 slots whether they hold values.
+inline constexpr auto DirectSlots = std::size_t { 15 };
 /// Smaller values are constants without an object.
 inline constexpr auto FirstAddress = uint32_t { 256 };
 /// The parts of a cell of a list.
@@ -96,7 +97,7 @@ void pushNumberOf(Lowering& lowering, FunctionRef function);
 void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot);
 
 /// How many arguments a function value can take, see "Calls of function values" in counted.wat.
-inline constexpr auto MostArguments = std::size_t { 8 };
+inline constexpr auto MostArguments = std::size_t { 12 };
 
 /// An argument of a function value.
 struct SlotArgument

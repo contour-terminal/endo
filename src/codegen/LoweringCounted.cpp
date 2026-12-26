@@ -1051,17 +1051,20 @@ namespace
         });
     }
 
-    /// How the fields of a record look whose declaration has no type parameters.
+    /// How the fields of a record look.
     std::vector<Representation> fieldsOf(Lowering& lowering, TypeId type)
     {
         auto const& tree = lowering.module().tree();
         auto const& named = std::get<NamedType>(tree.types()[type]);
-        if (!named.arguments.empty())
-            throw NotCountedYet { "not supported yet: a changed copy of a record with type parameters" };
         auto const& declaration = *tree.findTypeDecl(named.module, named.name);
         return std::get<RecordDecl>(declaration.definition).fields
-               | std::views::transform(
-                   [&](Field const& field) { return representationFor(lowering, field.type); })
+               | std::views::transform([&](Field const& field) {
+                     // Only a field that is a type parameter looks as its argument does. Any other type looks
+                     // the same with all arguments.
+                     auto const* const parameter = std::get_if<TypeVariable>(&tree.types()[field.type]);
+                     return representationFor(
+                         lowering, parameter == nullptr ? field.type : named.arguments.at(parameter->index));
+                 })
                | std::ranges::to<std::vector>();
     }
 
@@ -1783,10 +1786,12 @@ namespace
         });
     }
 
-    /// Writes a loop over a range with a `yield`, from the parts that every loop over a range has.
-    Lowered rangePausing(Lowering& lowering, Expr const& expr)
+    /// Writes a loop over a range of its parts, for a sequence that pauses in it, or if a `break` must go
+    /// past what the end of the loop releases.
+    Lowered rangeOfParts(Lowering& lowering, Expr const& expr)
     {
         auto const id = lowering.current();
+        auto const* const skipped = find(usesOf(lowering).whenSkipped, id);
         auto& code = lowering.code();
         auto const& rule = *loopRuleOf(expr);
         auto const representations = rule.state(lowering, expr);
@@ -1797,26 +1802,32 @@ namespace
         for (auto const& representation: *representations)
             state.emplace_back(kept.add(representation), representation);
         auto const loop = LoopParts { .lowering = lowering, .expr = expr, .state = state };
+        auto const begin = [&](Label finished) {
+            return unlessGoingOn(lowering, id, [&] {
+                rule.begin(loop, finished);
+                return Lowered {};
+            });
+        };
+        auto const writeRound = [&](Label start, Label finished, Label end) {
+            return unlessGoingOn(lowering, id, [&] { return rule.enter(loop, finished); })
+                .and_then([&] {
+                    return code.block({}, [&](Label next) {
+                        return lowering.lowerLoopBody({ .end = end, .next = next }, expr.children.back());
+                    });
+                })
+                .transform([&] { rule.advance(loop, start); });
+        };
+        auto const writeRounds = [&](Label finished, Label end) {
+            return begin(finished).and_then([&] {
+                return lowering.countdown().duringLoop([&] {
+                    return code.loop({}, [&](Label start) { return writeRound(start, finished, end); });
+                });
+            });
+        };
         return unlessGoingOn(lowering, id, [&] { return rule.evaluate(loop); }).and_then([&] {
             return code.block({}, [&](Label end) {
-                return unlessGoingOn(lowering,
-                                     id,
-                                     [&] {
-                                         rule.begin(loop, end);
-                                         return Lowered {};
-                                     })
-                    .and_then([&] {
-                        return code.loop({}, [&](Label start) {
-                            return unlessGoingOn(lowering, id, [&] { return rule.enter(loop, end); })
-                                .and_then([&] {
-                                    return code.block({}, [&](Label next) {
-                                        return lowering.lowerLoopBody({ .end = end, .next = next },
-                                                                      expr.children.back());
-                                    });
-                                })
-                                .transform([&] { rule.advance(loop, start); });
-                        });
-                    });
+                return code.block({}, [&](Label finished) { return writeRounds(finished, end); })
+                    .transform([&] { releaseLocals(lowering, skipped); });
             });
         });
     }
@@ -1960,12 +1971,13 @@ namespace
         auto const* const skipped = find(usesOf(lowering).whenSkipped, lowering.current());
         if (representationOfExpr(lowering, expr.children.front()).layout == Layout::Counted)
             throw NotCountedYet { "not supported yet: a loop over a range of bigints" };
-        // Both ways end at the same place, where nobody can tell which one it was.
-        if (skipped != nullptr && canBreak(lowering.module().tree(), expr.children.back()))
-            throw NotCountedYet { "not supported yet: a loop with 'break' and a value that ends with it" };
-        auto const isPausing = pausingIn(lowering, lowering.current()) != nullptr;
-        return (isPausing ? rangePausing(lowering, expr) : collectedRule<ForRangeExpr>(lowering, expr))
-            .transform([&] { releaseLocals(lowering, skipped); });
+        auto const mustTellWaysApart =
+            skipped != nullptr && canBreak(lowering.module().tree(), expr.children.back());
+        if (mustTellWaysApart || pausingIn(lowering, lowering.current()) != nullptr)
+            return rangeOfParts(lowering, expr);
+        return collectedRule<ForRangeExpr>(lowering, expr).transform([&] {
+            releaseLocals(lowering, skipped);
+        });
     }
 
     /// @return The number of the target of a way out.
