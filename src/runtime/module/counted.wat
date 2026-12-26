@@ -14,7 +14,7 @@
 ;;                2  unsigned integers and `bool`
 ;;                3  f32
 ;;                4  f64
-;;                5  texts: an object of `make_bytes`, the number of bytes in slot 0, and the bytes behind it
+;;                5  texts: an object without values, the number of bytes in slot 0, and the bytes behind it
 ;;                6  lists: 0, or an object with the first element in slot 0 and the rest of the list in slot 1
 ;;                7  tuples, records and unions, `option` and `result` among them. An object, whose highest 8 bits of
 ;;                   the second word are the number of the case; or for a case without fields only that number
@@ -24,8 +24,10 @@
 ;;
 ;; Descriptions can go round in a circle, as those of a tree do.
 (module
+  ;; include: types.wat
   (import "memory" "memory" (memory 1 65536 shared))
   (import "heap" "make" (func $make (param i32) (result i32)))
+  (import "heap" "make_bytes" (func $make_bytes (param i32) (result i32)))
   (import "heap" "release" (func $release (param i32)))
   (import "runtime" "countdown" (global $countdown (mut i32)))
   (import "runtime" "check" (func $check))
@@ -54,6 +56,97 @@
         (br $next)))
     ;; One is the start of the other: the shorter one is less.
     (local.get $shorter))
+
+  ;; Whether the texts $left and $right have the same bytes: 1 or 0.
+  (func (export "equal_texts") (param $left i32) (param $right i32) (result i32)
+    (if (i64.ne (i64.load offset=8 (local.get $left)) (i64.load offset=8 (local.get $right)))
+      (then (return (i32.const 0))))
+    (i32.eqz (call $compare_texts (local.get $left) (local.get $right))))
+
+  ;; A text with room for $size bytes, which hold anything, and for 8 more, which `append` can write to.
+  (func $new_text (export "new_text") (param $size i64) (result i32)
+    (local $slots i64) (local $text i32)
+    (if (i64.le_u (local.get $size) (i64.const 0x7fffff00))
+      (then
+        ;; Small ones come from the heap of the thread, which needs no lock.
+        (local.set $slots (i64.shr_u (i64.add (local.get $size) (i64.const 23)) (i64.const 3)))
+        (local.set $text
+          (if (result i32) (i64.lt_u (local.get $slots) (i64.const 255))
+            (then (call $make (i32.wrap_i64 (local.get $slots))))
+            (else (call $make_bytes (i32.add (i32.wrap_i64 (local.get $size)) (i32.const 16))))))))
+    (if (i32.eqz (local.get $text)) (then (unreachable)))
+    (i64.store offset=8 (local.get $text) (local.get $size))
+    (local.get $text))
+
+  ;; Copies the bytes of $text to $to, 8 at a time, and up to 7 more. The result is the address behind them.
+  (func (export "append") (param $to i32) (param $text i32) (result i32)
+    (local $end i32)
+    (local.set $end (i32.add (local.get $to) (i32.load offset=8 (local.get $text))))
+    (block $done
+      (loop $next
+        (br_if $done (i32.ge_u (local.get $to) (local.get $end)))
+        (i64.store align=1 (local.get $to) (i64.load offset=16 align=1 (local.get $text)))
+        (local.set $to (i32.add (local.get $to) (i32.const 8)))
+        (local.set $text (i32.add (local.get $text) (i32.const 8)))
+        (br $next)))
+    (local.get $end))
+
+  ;; An integer in decimal digits. $value has its sign in all higher bits if $signed is 1.
+  (func (export "text_of_integer") (param $value i64) (param $signed i32) (result i32)
+    (local $rest i64) (local $size i64) (local $text i32) (local $at i32) (local $negative i32)
+    (if (local.get $signed)
+      (then
+        (local.set $negative (i64.lt_s (local.get $value) (i64.const 0)))
+        ;; As an unsigned number, this is right for the smallest one, too.
+        (if (local.get $negative) (then (local.set $value (i64.sub (i64.const 0) (local.get $value)))))))
+    (local.set $size (i64.extend_i32_u (local.get $negative)))
+    (local.set $rest (local.get $value))
+    (loop $next
+      (local.set $size (i64.add (local.get $size) (i64.const 1)))
+      (local.set $rest (i64.div_u (local.get $rest) (i64.const 10)))
+      (br_if $next (i64.ne (local.get $rest) (i64.const 0))))
+    (local.set $text (call $new_text (local.get $size)))
+    (local.set $at (i32.add (local.get $text) (i32.wrap_i64 (local.get $size))))
+    (loop $next
+      (local.set $rest (i64.div_u (local.get $value) (i64.const 10)))
+      (i32.store8 offset=15 (local.get $at)
+        (i32.add
+          (i32.const 48)
+          (i32.wrap_i64 (i64.sub (local.get $value) (i64.mul (local.get $rest) (i64.const 10))))))
+      (local.set $at (i32.sub (local.get $at) (i32.const 1)))
+      (local.set $value (local.get $rest))
+      (br_if $next (i64.ne (local.get $value) (i64.const 0))))
+    (if (local.get $negative) (then (i32.store8 offset=16 (local.get $text) (i32.const 45))))
+    (local.get $text))
+
+  ;; A counted text with the bytes of a collected one.
+  (func (export "from_string") (param $string (ref $string)) (result i32)
+    (local $text i32) (local $index i32) (local $size i32)
+    (local.set $size (array.len (local.get $string)))
+    (local.set $text (call $new_text (i64.extend_i32_u (local.get $size))))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eq (local.get $index) (local.get $size)))
+        (i32.store8 offset=16 (i32.add (local.get $text) (local.get $index))
+          (array.get_u $string (local.get $string) (local.get $index)))
+        (local.set $index (i32.add (local.get $index) (i32.const 1)))
+        (br $next)))
+    (local.get $text))
+
+  ;; A collected text with the bytes of a counted one, which it takes over.
+  (func (export "to_string") (param $text i32) (result (ref $string))
+    (local $string (ref $string)) (local $index i32) (local $size i32)
+    (local.set $size (i32.load offset=8 (local.get $text)))
+    (local.set $string (array.new_default $string (local.get $size)))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eq (local.get $index) (local.get $size)))
+        (array.set $string (local.get $string) (local.get $index)
+          (i32.load8_u offset=16 (i32.add (local.get $text) (local.get $index))))
+        (local.set $index (i32.add (local.get $index) (i32.const 1)))
+        (br $next)))
+    (call $release (local.get $text))
+    (local.get $string))
 
   ;; The number of the case of a value of kind 7.
   (func $case_of (param $value i32) (result i32)

@@ -51,6 +51,18 @@ compiled ahead of time. Keeping the objects for numbers gives up most of what th
 **A value takes 8 bytes wherever its type is not known**, and has its own size elsewhere: a number as it is, an object as
 its address.
 
+How the descriptions get there:
+
+- **A type without variables** has one description for each module. It is made at the first use and kept in a global, as
+  the literals of texts are.
+- **A type with variables in it**, such as `list<'a>` inside of a generic function, is known only while the program runs.
+  `counted.wat` makes its description from those of its parts, and keeps it, so that the same parts give the same
+  description again. There are few of them, as the source has few types.
+- **One word more in each description** says whether its values have users to count. `keep` and `release` of a value of
+  type `'a` ask it, and so does the mask of an object that has such a value in a slot.
+- **A function value of a generic type**, such as `'a -> 'b`, takes and gives 8 bytes for each value of type `'a` or `'b`.
+  Where a function with other sizes goes to such a place, a small function in between converts.
+
 | Step | What | Done when |
 |---|---|---|
 | e3.1 | Descriptions of types, and what `==`, `compare` and texts do with them | the same results as today's engine for random values of random types |

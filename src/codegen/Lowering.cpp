@@ -160,6 +160,14 @@ wasm::FuncType signatureOf(std::span<Representation const> parameters, Represent
 std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
                                                     typedtree::UsedFunction const& used)
 {
+    // The runtime takes and gives collected texts, also if those of the program are counted.
+    auto const asCollected = [&](Representation const& representation) {
+        if (representation.runtimeType != CountedText)
+            return representation;
+        return Representation { .layout = Layout::Object,
+                                .value = refTo(module.runtimeType("string")),
+                                .runtimeType = "string" };
+    };
     auto target = CallTarget {};
     auto type = used.type;
     for ([[maybe_unused]] auto const index: std::views::iota(uint32_t { 0 }, used.arity))
@@ -168,11 +176,11 @@ std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
         auto parameter = representationOf(module, curried.parameter);
         if (!parameter)
             return std::unexpected { std::move(parameter).error() };
-        target.parameters.push_back(*parameter);
+        target.parameters.push_back(asCollected(*parameter));
         type = curried.result;
     }
     return representationOf(module, type).transform([&](Representation const& result) {
-        target.result = result;
+        target.result = asCollected(result);
         return std::move(target);
     });
 }
@@ -219,6 +227,19 @@ void ModuleContext::useHeap()
 {
     _builder.importMemory(
         "memory", "memory", { .limits = { .min = 1, .max = 65536 }, .sharing = wasm::Sharing::Shared });
+}
+
+FunctionRef ModuleContext::countedFunction(std::string_view name, wasm::FuncType const& type)
+{
+    return _builder.importFunction("counted", name, _builder.internType(type));
+}
+
+GlobalRef ModuleContext::countedLiteral(std::string const& text)
+{
+    return remembered(_literalGlobals, std::format("{} {}", CountedText, text), [&] {
+        return _builder.addGlobal(wasm::GlobalType { .type = wasm::I32, .mutability = wasm::Mutability::Var },
+                                  [](ExpressionBuilder& initial) { initial.constI32(0); });
+    });
 }
 
 bool ModuleContext::isProven(typedtree::MarkId mark) const

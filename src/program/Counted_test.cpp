@@ -100,6 +100,12 @@ Ran run(std::string source, Compile compile)
              .milliseconds = time.count() };
 }
 
+/// @return At most how many literals of texts a source has.
+uint32_t literalsIn(std::string_view source)
+{
+    return static_cast<uint32_t>(std::ranges::count(source, '"'));
+}
+
 constexpr auto Lists = std::string_view { R"(
 let rec turnOnto (behind: list<i64>) (xs: list<i64>): list<i64> =
     match xs with
@@ -132,6 +138,15 @@ let rec total (tree: Tree): i64 =
     match tree with
     | Leaf -> 0
     | Node (left, value, right) -> total left + value + total right
+)" };
+
+constexpr auto Texts = std::string_view { R"(
+let rec names (behind: list<str>) (count: i64): list<str> =
+    if count == 0 then behind else names ($"name {count}" :: behind) (count - 1)
+let rec lengthOf (sum: i64) (texts: list<str>): i64 =
+    match texts with
+    | [] -> sum
+    | first :: rest -> lengthOf (sum + byte_length first) rest
 )" };
 
 /// A program with its functions in front.
@@ -189,6 +204,66 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "let f (xs: list<list<i64>>): i64 =\n    match xs with\n    | inner :: _ -> sumOnto 0 inner\n   "
              " | [] -> 0\n"
              "println (f [numbers 3; numbers 4])\n"),
+        with("", "println \"hello\"\nprintln \"\"\n"),
+        with("",
+             "let greet (name: str) (n: i64): str = $\"hello {name}, {n} times\"\nprintln (greet \"Ada\" 3)\n"
+             "println (byte_length (greet \"Grace\" 40))\n"),
+        with("",
+             "let twice (s: str): str = $\"{s}{s}\"\nlet quiet (s: str): i64 = 1\nprintln (twice (twice "
+             "(twice \"abcdefg\")))\n"
+             "println (quiet (twice \"a\"))\n"),
+        with("",
+             "let which (s: str): i64 =\n    match s with\n    | \"one\" -> 1\n    | \"\" -> 0\n    | other "
+             "-> byte_length other\n"
+             "println (which \"one\")\nprintln (which \"\")\nprintln (which \"three\")\n"),
+        with("",
+             "let show (b: bool): i64 = if b then 1 else 0\nlet f (a: str) (b: str): i64 =\n"
+             "    show (a == b) + 2 * show (a != b) + 4 * show (a < b) + 8 * show (a <= b) + 16 * show (a > "
+             "b)\n"
+             "println (f \"a\" \"ab\")\nprintln (f \"b\" \"ab\")\nprintln (f \"ab\" \"ab\")\n"),
+        with("", "let shout (s: str): str = toUpper s\nprintln (shout $\"abc{1}\")\n"),
+        with("",
+             "let f (n: i64): str = $\"<{n}>\"\nprintln (f 0)\nprintln (f 7)\nprintln (f (0 - 10))\nprintln "
+             "(f 9223372036854775807)\n"
+             "println (f (0 - 9223372036854775807 - 1))\nlet g (a: i8) (b: u8) (c: u64): str = $\"{a} {b} "
+             "{c}\"\n"
+             "println (g (i8 (0 - 128)) (u8 255) (u64 9223372036854775807 + u64 5))\n"),
+        // One that is larger than what the heap of a thread has.
+        with("",
+             "let rec grow (s: str) (n: i64): str = if n == 0 then s else grow $\"{s}{s}\" (n - 1)\nprintln "
+             "(byte_length (grow \"0123456789\" 12))\n"
+             "println (byte_length (grow \"0123456789\" 8))\n"),
+        with(Texts,
+             "println (lengthOf 0 (names [] 50))\nlet f (xs: list<str>): str =\n    match xs with\n    | a "
+             ":: \"name 2\" :: _ -> a\n    | _ -> \"none\"\n"
+             "println (f (names [] 3))\nprintln (f [])\n"),
+        // Records, options and results.
+        with("",
+             "type Point = { name: str; x: i64; tags: list<str> }\n"
+             "let make (n: i64): Point = { x = n; tags = [$\"t{n}\"; \"end\"]; name = $\"p{n}\" }\n"
+             "let rename (p: Point): Point = { p with name = $\"{p.name}!\" }\n"
+             "let first (p: Point): str =\n    match p.tags with\n    | tag :: _ -> tag\n    | [] -> p.name\n"
+             "let a (n: i64): str =\n    let p = make n\n    let q = rename p\n    $\"{p.name} {q.name} "
+             "{q.x} {first q}\"\n"
+             "let which (p: Point): i64 =\n    match p with\n    | { x = 1; name = _; tags = _ } -> 10\n    "
+             "| { tags = _ :: rest; x = x; name = _ } -> x\n    | _ -> 0\n"
+             "println (a 4)\nprintln (which (make 1))\nprintln (which (make 2))\n"),
+        with(
+            "",
+            "type Point = { x: i64; y: f64; z: bool }\nlet p (n: i64): Point = { x = n; y = 1.5; z = n > 2 "
+            "}\n"
+            "let f (n: i64): i64 = if (p n).z then (p n).x else 0 - (p n).x\nprintln (f 1)\nprintln (f 3)\n"),
+        with("",
+             "let find (n: i64): option<str> = if n > 2 then Some $\"n{n}\" else None\n"
+             "let show (found: option<str>): str =\n    match found with\n    | Some text -> text\n    | "
+             "None -> \"none\"\n"
+             "println (show (find 1))\nprintln (show (find 3))\n"),
+        with(
+            "",
+            "let half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else Error $\"{n} is odd\"\n"
+            "let show (found: result<i64, str>): str =\n    match found with\n    | Ok number -> "
+            "$\"{number}\"\n    | Error text -> text\n"
+            "println (show (half 4))\nprintln (show (half 5))\n"),
         with(Trees, "println (total (build 6))\n"),
         with(Trees,
              "let rec grow (tree: Tree): Tree =\n    match tree with\n    | Leaf -> Node (Leaf, 1, Leaf)\n"
@@ -198,15 +273,15 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
     auto const expected = run(source, collected);
     auto const found = run(source, counted);
     CHECK_THAT(found.output, Catch::Matchers::Equals(expected.output));
-    // A top-level value lives as long as the program.
-    CHECK((found.left == 0 || source.contains("\nlet t = ")));
+    // A top-level value and a literal live as long as the program, and here there are only a few.
+    CHECK(found.left <= (source.contains("\nlet t = ") ? 15U : 0U) + literalsIn(source));
 }
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
     CHECK_THAT(run("println (length [1; 2])\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
-    CHECK_THAT(run("let f (s: str): list<str> = [s]\nprintln 1\n", counted).output,
+    CHECK_THAT(run("let f (n: i64): i64 -> i64 = fun (x: i64) -> x + n\nprintln (f 1 2)\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
 }
 
@@ -231,6 +306,10 @@ TEST_CASE("Counted.speed", "[.speed]")
                "    for i in 1 .. times do\n        let ys = filterOnto [] (fun (x: i64) -> x % 2 == 0) xs\n"
                "        match ys with\n        | first :: _ -> sum <- sum + first\n        | [] -> ()\n    "
                "sum + sumOnto 0 xs\n") },
+        { "texts",
+          with(Texts,
+               "let go (times: i64): i64 =\n    let mut sum = 0\n"
+               "    for i in 1 .. times do sum <- sum + lengthOf 0 (names [] 300000)\n    sum\n") },
         { "tree",
           with(Trees,
                "let go (times: i64): i64 =\n    let mut sum = 0\n"
