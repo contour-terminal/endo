@@ -22,6 +22,8 @@
 ;;                   it keeps; a `ref` with its content in slot 0; and a `lazy`, see `force`
 ;;                9  bigints: as a text, whose bytes are 1 or 0 as an `i32`, for whether it is negative, and then its digits
 ;;                   as `$bigint` in types.wat has them
+;;                10  buffers and `Atomic`: an object that holds only numbers. They cannot be compared either. A copy of
+;;                   one for another thread has the same block
 ;;   4          of a list the description of its elements; of kind 7 how many cases it has
 ;;   8 + 4 * c  of kind 7 the address of what describes case c: the number of its fields, and then the description of
 ;;              each field
@@ -38,6 +40,7 @@
 (module
   ;; include: types.wat
   (import "memory" "memory" (memory 1 65536 shared))
+  (import "memory" "room" (func $room (param i32) (result i32)))
   (import "heap" "make" (func $make (param i32) (result i32)))
   (import "heap" "make_bytes" (func $make_bytes (param i32) (result i32)))
   (import "heap" "keep" (func $keep (param i32)))
@@ -158,6 +161,92 @@
     (local.set $number (table.grow $functions (local.get $code) (i32.const 1)))
     (if (i32.eq (local.get $number) (i32.const -1)) (then (unreachable)))
     (local.get $number))
+
+  ;; ---- Copies for other threads
+
+  ;; A copy of $value for another thread, which owns it: nothing in it is used here as well. $value is lent. It needs no
+  ;; stack, however deep the value is.
+  ;;
+  ;; What is left to do is in an object for bytes: first the copy itself, then a description and the address of a slot
+  ;; for each value that still is the one of this thread.
+  (func (export "copied") (param $type i32) (param $value i64) (result i64)
+    (local $todo i32) (local $top i32) (local $larger i32) (local $place i32) (local $kind i32) (local $object i32)
+    (local $info i32) (local $new i32) (local $size i32) (local $fields i32) (local $index i32) (local $field i32)
+    (if (i32.lt_u (i32.load (local.get $type)) (i32.const 5)) (then (return (local.get $value))))
+    (local.set $todo (call $make_bytes (i32.const 248)))
+    (if (i32.eqz (local.get $todo)) (then (unreachable)))
+    (i64.store offset=8 (local.get $todo) (local.get $value))
+    (local.set $place (i32.add (local.get $todo) (i32.const 8)))
+    (local.set $top (i32.const 16))
+    (block $done
+      (loop $next
+        (call $count)
+        (block $copied
+          (local.set $object (i32.load (local.get $place)))
+          (br_if $copied (i32.lt_u (local.get $object) (i32.const 256)))
+          (local.set $kind (i32.load (local.get $type)))
+          ;; The checker lets no function value, `ref` or `lazy` come here.
+          (if (i32.eq (local.get $kind) (i32.const 8)) (then (unreachable)))
+          (local.set $info (i32.load offset=4 (local.get $object)))
+          (local.set $size (i32.shl (i32.and (local.get $info) (i32.const 255)) (i32.const 3)))
+          (if (i32.eq (local.get $size) (i32.const 2040))
+            (then
+              (local.set $size (i32.sub (call $room (local.get $object)) (i32.const 8)))
+              (local.set $new (call $make_bytes (local.get $size))))
+            (else (local.set $new (call $make (local.get $info)))))
+          (if (i32.eqz (local.get $new)) (then (unreachable)))
+          (memory.copy
+            (i32.add (local.get $new) (i32.const 8)) (i32.add (local.get $object) (i32.const 8)) (local.get $size))
+          (i32.store (local.get $place) (local.get $new))
+          ;; Room for 16 more, as an object has no more values.
+          (if (i32.gt_u (i32.add (local.get $top) (i32.const 136)) (call $room (local.get $todo)))
+            (then
+              (local.set $larger (call $make_bytes (i32.shl (call $room (local.get $todo)) (i32.const 1))))
+              (if (i32.eqz (local.get $larger)) (then (unreachable)))
+              (memory.copy
+                (i32.add (local.get $larger) (i32.const 8))
+                (i32.add (local.get $todo) (i32.const 8))
+                (i32.sub (local.get $top) (i32.const 8)))
+              (call $release (local.get $todo))
+              (local.set $todo (local.get $larger))))
+          (if (i32.eq (local.get $kind) (i32.const 6))
+            (then
+              (local.set $field (i32.load offset=4 (local.get $type)))
+              (if (i32.ge_u (i32.load (local.get $field)) (i32.const 5))
+                (then
+                  (i32.store (i32.add (local.get $todo) (local.get $top)) (local.get $field))
+                  (i32.store offset=4
+                    (i32.add (local.get $todo) (local.get $top)) (i32.add (local.get $new) (i32.const 8)))
+                  (local.set $top (i32.add (local.get $top) (i32.const 8)))))
+              ;; The rest is of the same type.
+              (local.set $place (i32.add (local.get $new) (i32.const 16)))
+              (br $next)))
+          (br_if $copied (i32.ne (local.get $kind) (i32.const 7)))
+          (local.set $fields
+            (i32.load offset=8
+              (i32.add
+                (local.get $type) (i32.shl (i32.shr_u (local.get $info) (i32.const 24)) (i32.const 2)))))
+          (local.set $index (i32.load (local.get $fields)))
+          (loop $another
+            (br_if $copied (i32.eqz (local.get $index)))
+            (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+            (local.set $field
+              (i32.load offset=4 (i32.add (local.get $fields) (i32.shl (local.get $index) (i32.const 2)))))
+            (br_if $another (i32.lt_u (i32.load (local.get $field)) (i32.const 5)))
+            (i32.store (i32.add (local.get $todo) (local.get $top)) (local.get $field))
+            (i32.store offset=4
+              (i32.add (local.get $todo) (local.get $top))
+              (i32.add (i32.add (local.get $new) (i32.const 8)) (i32.shl (local.get $index) (i32.const 3))))
+            (local.set $top (i32.add (local.get $top) (i32.const 8)))
+            (br $another)))
+        (br_if $done (i32.eq (local.get $top) (i32.const 16)))
+        (local.set $top (i32.sub (local.get $top) (i32.const 8)))
+        (local.set $type (i32.load (i32.add (local.get $todo) (local.get $top))))
+        (local.set $place (i32.load offset=4 (i32.add (local.get $todo) (local.get $top))))
+        (br $next)))
+    (local.set $value (i64.load offset=8 (local.get $todo)))
+    (call $release (local.get $todo))
+    (local.get $value))
 
   ;; ---- Calls of function values
   ;;
