@@ -228,6 +228,10 @@ namespace
             auto const isFunction = [&](typedtree::TypeId part) {
                 return std::holds_alternative<typedtree::FunctionType>(types[part]);
             };
+            // The other types without visible parts have more than a number, or go to other threads.
+            constexpr auto Numbers = std::array { "FileHandle", "Server", "Connection" };
+            if (named->module == BuiltinModule && std::ranges::contains(Numbers, named->name))
+                return Representation { .layout = Unboxed, .value = wasm::I64, .runtimeType = HostNumber };
             if (declaration == nullptr
                 || std::holds_alternative<typedtree::OpaqueDecl>(declaration->definition)
                 || std::ranges::any_of(named->arguments, isFunction))

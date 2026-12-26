@@ -75,6 +75,12 @@ inline constexpr auto CountedBigint = std::string_view { "counted bigint" };
     return representation.runtimeType == CountedText || representation.runtimeType == CountedBigint;
 }
 
+/// The runtimeType of a value that is only a number of the host, such as an open file, if values are counted.
+inline constexpr auto HostNumber = std::string_view { "number of the host" };
+
+/// What a global for one holds before it gets its value. The host counts from 0.
+inline constexpr auto UnsetHostNumber = int64_t { -1 };
+
 /// What a global with the layout Counted holds before it gets its value. The heap ignores it like every
 /// constant, and no case has this number.
 inline constexpr auto UnsetCounted = uint32_t { 255 };

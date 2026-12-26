@@ -132,6 +132,8 @@ namespace
                     return std::vector<std::vector<Bound>> { { parts.at(0) }, { parts.at(1) } };
                 },
                 [&](NamedType const& it) {
+                    if (std::holds_alternative<OpaqueDecl>(tree.findTypeDecl(it.module, it.name)->definition))
+                        return std::vector<std::vector<Bound>> {};
                     auto const inside = std::make_shared<std::vector<Bound> const>(std::move(parts));
                     auto fields = std::vector<std::vector<Bound>> {};
                     auto const add = [&](std::vector<Field> const& declared) {
@@ -249,6 +251,15 @@ namespace
                 changeRepresentation(_module, _code, counted, GenericRepresentation);
                 return;
             }
+            if (counted.runtimeType == HostNumber)
+            {
+                auto const form =
+                    opaqueForm(_module, std::get<NamedType>(_module.tree().types()[_type.id]).name);
+                pushGlobal(_module.objects().descriptor(form));
+                push();
+                _code.emit(StructNew, form.layout.type);
+                return;
+            }
             push();
             if (counted.layout == Layout::Counted)
                 _code.emit(Call, function(Direction::Collect));
@@ -268,6 +279,14 @@ namespace
                 return;
             }
             push();
+            if (counted.runtimeType == HostNumber)
+            {
+                auto const form =
+                    opaqueForm(_module, std::get<NamedType>(_module.tree().types()[_type.id]).name);
+                _code.emit(RefCast, refTo(form.layout.type));
+                readField(_module, _code, form.layout, 0, form.layout.fields.front());
+                return;
+            }
             if (counted.layout == Layout::Counted && !isBytes(counted))
                 _code.emit(Call, function(Direction::Count));
             else
@@ -328,6 +347,13 @@ namespace
             else
                 copier.countParts(code.parameter(0));
             return code.ref();
+        }
+
+        void pushGlobal(std::expected<GlobalRef, CompileError> const& global)
+        {
+            if (!global)
+                throw NotCountedYet { global.error().message };
+            _code.emit(GlobalGet, *global);
         }
 
         [[nodiscard]] bool isOpen() const { return hasOpenParts(_module.tree().types(), _type); }
@@ -512,9 +538,7 @@ namespace
             auto const& layout = which.form.layout;
             auto const head = layout.fields.empty() ? _module.objects().constant(which.form)
                                                     : _module.objects().descriptor(which.form);
-            if (!head)
-                throw NotCountedYet { head.error().message };
-            _code.emit(GlobalGet, *head);
+            pushGlobal(head);
             if (layout.fields.empty())
                 return;
             for (auto const slot: std::views::iota(std::size_t { 0 }, which.fields.size()))
@@ -525,7 +549,7 @@ namespace
                     _code.emit(LocalGet, value);
                     loadSlot(_lowering, representation, slot);
                 };
-                if (layout.fields[slot] == representation)
+                if (layout.fields[slot] == representation && representation.runtimeType != HostNumber)
                 {
                     push();
                     continue;
@@ -649,8 +673,8 @@ namespace
         auto& code = lowering.code();
         auto& module = lowering.module();
         auto const counted = representationFor(lowering, type);
-        if (counted.layout == Layout::Nothing || counted.layout == Layout::Unboxed
-            || counted.layout == Layout::Object)
+        if (counted.layout != Layout::Counted && counted.layout != Layout::Slot
+            && counted.runtimeType != HostNumber)
             return;
         auto const collected = [&] {
             auto const scope = ModeScope { module, ValueMode::Island };
@@ -731,7 +755,7 @@ Lowered lowerAsIsland(Lowering& lowering, Expr const& expr, LowerFunction rule)
             return lowered;
     }
     auto const counted = representationFor(lowering, expr.type);
-    if (!canHaveUsers(counted) || isBytes(counted))
+    if ((!canHaveUsers(counted) && counted.runtimeType != HostNumber) || isBytes(counted))
     {
         changeRepresentation(module, lowering.code(), collected, counted);
         return {};

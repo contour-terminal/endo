@@ -139,6 +139,9 @@ namespace
                                   .cases = { std::move(fields) } };
                 },
                 [&](NamedType const& named) {
+                    if (auto const known = representationOf(module, id);
+                        known && known->runtimeType == HostNumber)
+                        return Form { .name = named.name, .kind = Kind::Signed, .parts = {}, .cases = {} };
                     auto form = Form { .name = std::format("type {}.{}", named.module, named.name),
                                        .kind = Kind::WithCases,
                                        .parts = named.arguments,

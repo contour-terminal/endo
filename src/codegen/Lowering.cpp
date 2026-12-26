@@ -345,6 +345,8 @@ void ModuleContext::declareValue(typedtree::BindingId binding, Representation co
                                    [&](ExpressionBuilder& initial) {
                                        if (representation.layout == Layout::Counted)
                                            initial.constI32(static_cast<int32_t>(UnsetCounted));
+                                       else if (representation.runtimeType == HostNumber)
+                                           initial.constI64(UnsetHostNumber);
                                        else
                                            pushDefault(initial, LocalStorage::slotType(representation));
                                    });
@@ -450,6 +452,13 @@ void LocalStorage::readIsSet(FunctionBuilder& code) const
         code.emit(wasm::Opcode::GlobalGet, *global);
         code.constI32(static_cast<int32_t>(UnsetCounted));
         code.emit(wasm::Opcode::I32Ne);
+        return;
+    }
+    if (global != nullptr && _representation.runtimeType == HostNumber)
+    {
+        code.emit(wasm::Opcode::GlobalGet, *global);
+        code.constI64(UnsetHostNumber);
+        code.emit(wasm::Opcode::I64Ne);
         return;
     }
     if (global == nullptr || _representation.value.kind != wasm::ValueKind::Ref)
