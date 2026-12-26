@@ -46,7 +46,7 @@ namespace
     };
 
     /// `find` and `remember` in counted.wat take so many parts.
-    constexpr auto MostParts = std::size_t { 16 };
+    constexpr auto PartsAtOnce = std::size_t { 16 };
 
     /// What describes a field: a part of the type, or a type of the declaration.
     using FieldType = std::variant<std::size_t, TypeId>;
@@ -241,21 +241,28 @@ namespace
         void write()
         {
             _module.useHeap();
-            auto const noted =
-                _module.builder().addGlobal({ .type = wasm::I32, .mutability = wasm::Mutability::Var },
-                                            [](ExpressionBuilder& initial) { initial.constI32(0); });
+            joinParts();
+            auto const noted = addList();
             auto const type = _code.temporary(wasm::I32);
             _code.emit(GlobalGet, noted);
             pushParts();
-            _code.emit(Call, helper(_module, "find", 1 + MostParts));
+            _code.emit(Call, helper(_module, "find", 1 + PartsAtOnce));
             _code.emit(LocalTee, type);
             _code.emit(I32Eqz);
             _code.ifThen([&] {
                 // What is in front of it, see counted.wat.
                 auto const start = _code.temporary(wasm::I32);
-                allocate(DescriptionPrefix + 8 + (4 * _form.cases.size()), start);
-                for (auto const index: std::views::iota(std::size_t { 0 }, _form.parts.size()))
-                    store(start, 4 * index, [&] { _code.emit(LocalGet, _lowering.descriptions()[index]); });
+                auto const count = _form.parts.size();
+                // An even number of them, so that the description stands at a multiple of 8.
+                auto const further = count > PartsInPrefix ? 4 * ((count - PartsInPrefix + 1) / 2 * 2) : 0;
+                allocate(further + DescriptionPrefix + 8 + (4 * _form.cases.size()), start);
+                if (further > 0)
+                {
+                    _code.emit(LocalGet, start);
+                    _code.constI32(static_cast<int32_t>(further));
+                    _code.emit(I32Add);
+                    _code.emit(LocalSet, start);
+                }
                 auto const copies = copyFunctionsOf(_module, _form.example, _form.parts.size());
                 store(start, DescriptionPrefix - CollectCodeInFront, [&] {
                     pushNumberOf(_lowering, copies.collect);
@@ -270,11 +277,19 @@ namespace
                 _code.constI32(static_cast<int32_t>(DescriptionPrefix));
                 _code.emit(I32Add);
                 _code.emit(LocalSet, type);
+                for (auto const index: std::views::iota(std::size_t { 0 }, count))
+                {
+                    _code.emit(LocalGet, type);
+                    _code.constI32(static_cast<int32_t>(partInFront(index)));
+                    _code.emit(I32Sub);
+                    _code.emit(LocalGet, _lowering.descriptions()[index]);
+                    _code.emitAccess(I32Store, 0);
+                }
                 // Noted before its fields, as those can have the same type.
                 _code.emit(GlobalGet, noted);
                 _code.emit(LocalGet, type);
                 pushParts();
-                _code.emit(Call, helper(_module, "remember", 2 + MostParts));
+                _code.emit(Call, helper(_module, "remember", 2 + PartsAtOnce));
                 _code.emit(GlobalSet, noted);
                 store(type, 0, [&] { _code.constI32(std::to_underlying(_form.kind)); });
                 store(type, 4, [&] {
@@ -290,13 +305,50 @@ namespace
         }
 
       private:
+        /// @return A new list for `find` and `remember`.
+        GlobalRef addList()
+        {
+            return _module.builder().addGlobal({ .type = wasm::I32, .mutability = wasm::Mutability::Var },
+                                               [](ExpressionBuilder& initial) { initial.constI32(0); });
+        }
+
+        /// Sets the parts by which a description is found. If they are too many, the first ones are noted
+        /// with a key of their own, which then stands for them.
+        void joinParts()
+        {
+            _known.assign_range(_lowering.descriptions());
+            if (_known.size() <= PartsAtOnce)
+                return;
+            auto const groups = addList();
+            while (_known.size() > PartsAtOnce)
+            {
+                auto key = _code.temporary(wasm::I32);
+                _code.emit(GlobalGet, groups);
+                pushParts();
+                _code.emit(Call, helper(_module, "find", 1 + PartsAtOnce));
+                _code.emit(LocalTee, key);
+                _code.emit(I32Eqz);
+                _code.ifThen([&] {
+                    allocate(8, key);
+                    _code.emit(GlobalGet, groups);
+                    _code.emit(LocalGet, key);
+                    pushParts();
+                    _code.emit(Call, helper(_module, "remember", 2 + PartsAtOnce));
+                    _code.emit(GlobalSet, groups);
+                });
+                _known.erase(_known.begin() + 1, _known.begin() + static_cast<std::ptrdiff_t>(PartsAtOnce));
+                _known.front() = key.local();
+                _keys.push_back(std::move(key));
+            }
+        }
+
+        /// Pushes the first of the parts, as many as `find` takes.
         void pushParts()
         {
-            auto const parts = _lowering.descriptions();
-            for (auto const index: std::views::iota(std::size_t { 0 }, MostParts))
+            for (auto const index: std::views::iota(std::size_t { 0 }, PartsAtOnce))
             {
-                if (index < parts.size())
-                    _code.emit(LocalGet, parts[index]);
+                if (index < _known.size())
+                    _code.emit(LocalGet, _known[index]);
                 else
                     _code.constI32(0);
             }
@@ -358,6 +410,8 @@ namespace
         FunctionBuilder& _code;
         Form const& _form;
         Lowering _lowering;
+        std::vector<Local> _known;    ///< See joinParts().
+        std::vector<Temporary> _keys; ///< Those that it made.
     };
 
     /// Finds the function that makes the descriptions of a form.
@@ -428,8 +482,6 @@ void pushDescription(Lowering& lowering, TypeId type)
         return;
     }
     auto const form = formWithExample(module, type);
-    if (form.parts.size() > MostParts)
-        throw NotCountedYet { "not supported yet: generic code for a type with so many parts" };
     auto const make = [&] {
         for (auto const part: form.parts)
             pushDescription(lowering, part);

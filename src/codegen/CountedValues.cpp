@@ -185,10 +185,18 @@ void callFunctionValue(Lowering& lowering,
                        std::span<SlotArgument const> arguments,
                        typedtree::CallPosition position)
 {
-    if (arguments.size() > MostArguments)
-        throw NotCountedYet { "not supported yet: a function value with so many arguments" };
     auto& code = lowering.code();
     auto& module = lowering.module();
+    if (arguments.size() > MostArguments)
+    {
+        // The first ones give a function value that takes the others.
+        callFunctionValue(lowering, function, arguments.first(MostArguments), typedtree::CallPosition::Inner);
+        changeRepresentation(module, code, SlotRepresentation, CountedRepresentation);
+        auto const next = code.temporary(wasm::I32);
+        code.emit(LocalSet, next);
+        callFunctionValue(lowering, next, arguments.subspan(MostArguments), position);
+        return;
+    }
     auto const isTail = position == typedtree::CallPosition::Tail;
     auto const pushAll = [&] {
         code.emit(LocalGet, function);

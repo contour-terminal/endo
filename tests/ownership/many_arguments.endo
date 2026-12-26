@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: function values that take more arguments than one call can give
+# expect: 0s14s58s912s1316s17 true
+# expect: 0s14s58s912s1316s17 true
+# expect: 0s14s58s912s1316s17 true
+# expect: 0s14s58s912s1316s17 true
+# expect: 0s14s58s912s1316s17 true, k7
+# expect: [x0; x12] [n1; y]
+# expect: 105 210
+# expect: 78
+# expect: failed: no
+# mode: check
+
+uses console
+
+let glue (a0: i64) (a1: str) (a2: bool) (a3: unit) (a4: i64) (a5: str) (a6: bool) (a7: unit) (a8: i64) (a9: str) (a10: bool) (a11: unit) (a12: i64) (a13: str) (a14: bool) (a15: unit) (a16: i64) (a17: str): str = $"{a0}{a1}{a4}{a5}{a8}{a9}{a12}{a13}{a16}{a17} {a2 && a6 && a10 && a14}"
+
+let whole = glue
+println (whole 0 $"s{1}" true () 4 $"s{5}" true () 8 $"s{9}" true () 12 $"s{13}" true () 16 $"s{17}")
+let few = whole 0 $"s{1}" true () 4
+println (few $"s{5}" true () 8 $"s{9}" true () 12 $"s{13}" true () 16 $"s{17}")
+let most = few $"s{5}" true () 8 $"s{9}" true () 12 $"s{13}"
+println (most true () 16 $"s{17}")
+# Used again, so nobody may have ended what it keeps.
+println (most true () 16 $"s{17}")
+
+let suffix = $"k{7}"
+let lambda = fun (a0: i64) (a1: str) (a2: bool) (a3: unit) (a4: i64) (a5: str) (a6: bool) (a7: unit) (a8: i64) (a9: str) (a10: bool) (a11: unit) (a12: i64) (a13: str) (a14: bool) (a15: unit) (a16: i64) (a17: str) -> $"{glue a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 }, {suffix}"
+println (lambda 0 $"s{1}" true () 4 $"s{5}" true () 8 $"s{9}" true () 12 $"s{13}" true () 16 $"s{17}")
+
+let ends (g0: 'a) (g1: 'b) (g2: 'a) (g3: 'b) (g4: 'a) (g5: 'b) (g6: 'a) (g7: 'b) (g8: 'a) (g9: 'b) (g10: 'a) (g11: 'b) (g12: 'a) (g13: 'b): (list<'a>, list<'b>) = (
+    [g0; g12],
+    [g1; g13]
+)
+
+let pick = ends $"x{0}" $"n{1}"
+let (firsts, seconds) = pick "-" "-" "-" "-" "-" "-" "-" "-" "-" "-" "x12" "y"
+let show (xs: list<str>): str = $"[{join "; " xs}]"
+println $"{show firsts} {show seconds}"
+
+let sum (n: i64): i64 =
+    let rec down (left: i64) (b0: i64) (b1: i64) (b2: i64) (b3: i64) (b4: i64) (b5: i64) (b6: i64) (b7: i64) (b8: i64) (b9: i64) (b10: i64) (b11: i64) (b12: i64) (b13: i64): i64 =
+        if left == 0 then b0 + b1 + b2 + b3 + b4 + b5 + b6 + b7 + b8 + b9 + b10 + b11 + b12 + b13
+        else up (left - 1) b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13
+    and up (left: i64) (b0: i64) (b1: i64) (b2: i64) (b3: i64) (b4: i64) (b5: i64) (b6: i64) (b7: i64) (b8: i64) (b9: i64) (b10: i64) (b11: i64) (b12: i64) (b13: i64): i64 =
+        down left (b0 * 1) (b1 * 1) (b2 * 1) (b3 * 1) (b4 * 1) (b5 * 1) (b6 * 1) (b7 * 1) (b8 * 1) (b9 * 1) (b10 * 1) (b11 * 1) (b12 * 1) (b13 * 1)
+    let value =
+        if n > 0 then down
+        else up
+    value n 1 2 3 4 5 6 7 8 9 10 11 12 13 14
+
+println $"{sum 1000} {sum 0 * 2}"
+
+let twelve (c0: i64) (c1: i64) (c2: i64) (c3: i64) (c4: i64) (c5: i64) (c6: i64) (c7: i64) (c8: i64) (c9: i64) (c10: i64) (c11: i64): i64 -> i64 = fun last ->
+    c0 + c1 + c2 + c3 + c4 + c5 + c6 + c7 + c8 + c9 + c10 + c11 + last
+
+let more = twelve
+println (more 0 1 2 3 4 5 6 7 8 9 10 11 12)
+
+let fail (d0: str) (d1: str) (d2: str) (d3: str) (d4: str) (d5: str) (d6: str) (d7: str) (d8: str) (d9: str) (d10: str) (d11: str) (d12: str): result<str, str> =
+    Error d12
+
+let risky = fail
+match risky $"a{1}" $"a{1}" $"a{1}" $"a{1}" $"a{1}" $"a{1}" $"a{1}" $"a{1}" $"a{1}" $"a{1}" $"a{1}" $"a{1}" "no" with
+| Ok text -> println text
+| Error why -> println $"failed: {why}"

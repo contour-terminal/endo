@@ -882,7 +882,7 @@ namespace
         {
             known.push_back(code.temporary(wasm::I32));
             code.emit(LocalGet, description);
-            code.constI32(static_cast<int32_t>(DescriptionPrefix - (4 * index)));
+            code.constI32(static_cast<int32_t>(partInFront(index)));
             code.emit(I32Sub);
             module.useHeap();
             code.emitAccess(I32Load, 0);

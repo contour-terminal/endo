@@ -559,6 +559,35 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "$\"n{n}\"\n    if n > 0 then yield! count (n - 1)\n}\nprintln (join (Seq.toList (twiceAll "
              "(count 3))))\nprintln (join (Seq.take 5 (twiceAll (count 3))))\nprintln (byte_length (join "
              "(Seq.toList (count 20000))))\nprintln (Seq.toList (twiceAll (seq { yield 1; yield 2 })))\n"),
+        // More arguments than one call can give a function value, and a type with many parts.
+        with("",
+             "let f (a0: str) (a1: str) (a2: str) (a3: str) (a4: str) (a5: str) (a6: str) (a7: str) (a8: "
+             "str) (a9: str) (a10: str) (a11: str) (a12: str) (a13: str): str = $\"{a0}{a11}{a12}{a13}\"\n"
+             "let last (g0: 'a) (g1: 'a) (g2: 'a) (g3: 'a) (g4: 'a) (g5: 'a) (g6: 'a) (g7: 'a) (g8: 'a) (g9: "
+             "'a) (g10: 'a) (g11: 'a) (g12: 'a) (g13: 'a) (g14: 'a) (g15: 'a) (g16: 'a) (g17: 'a) (g18: 'a) "
+             "(g19: 'a) (g20: 'a) (g21: 'a) (g22: 'a) (g23: 'a) (g24: 'a) (g25: 'a): 'a = g25\n"
+             "let run (n: i64): unit =\n"
+             "    let whole = f\n"
+             "    let some = whole $\"x{n}\" \"b\" \"c\"\n"
+             "    println (some \"d\" \"e\" \"f\" \"g\" \"h\" \"i\" \"j\" \"k\" $\"y{n}\" $\"z{n}\" "
+             "$\"w{n}\")\n"
+             "    let most = some \"d\" \"e\" \"f\" \"g\" \"h\" \"i\" \"j\" \"k\" $\"l{n}\" \"m\"\n"
+             "    println (most $\"n{n}\")\n"
+             "    println (most $\"o{n}\")\n"
+             "    let never = whole $\"q{n}\" $\"r{n}\"\n"
+             "    let pick = last\n"
+             "    println (pick $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" "
+             "$\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" "
+             "$\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" $\"p{n}\" "
+             "$\"p{n}\")\n"
+             "    let count = last\n"
+             "    println (count 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 + n)\n"
+             "run 1\n"
+             "run 22\n"),
+        with("",
+             "let same (a: 'a) (b: 'a): bool = a == b\n"
+             "let t = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, $\"x{1}\")\n"
+             "println (byte_length (if same t t then \"yes\" else \"no\"))\n"),
         // Buffers.
         with("",
              "let f (n: i64): i64 =\n    let text = $\"a{n}\"\n    let same = Buffer.make 1000 text\n    let "

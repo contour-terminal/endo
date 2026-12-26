@@ -22,6 +22,17 @@ inline constexpr auto DescriptionPrefix = uint32_t { 80 };
 inline constexpr auto ElementsInFront = uint32_t { 12 };
 inline constexpr auto CollectCodeInFront = uint32_t { 8 };
 inline constexpr auto CountCodeInFront = uint32_t { 4 };
+/// How many parts are inside of the prefix. The others are in front of it.
+inline constexpr auto PartsInPrefix = std::size_t { 16 };
+
+/// @param index The number of a part of a type.
+/// @return How far in front of the description of the type that of the part stands.
+[[nodiscard]] constexpr uint32_t partInFront(std::size_t index) noexcept
+{
+    auto const offset = static_cast<uint32_t>(4 * index);
+    return index < PartsInPrefix ? DescriptionPrefix - offset
+                                 : DescriptionPrefix + 4 + offset - static_cast<uint32_t>(4 * PartsInPrefix);
+}
 
 /// Pushes the address of the description of a type, an `i32`.
 /// @param lowering The function under construction.
