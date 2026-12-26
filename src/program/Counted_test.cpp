@@ -576,8 +576,16 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "ref [$\"a{n}\"]\n    println cell\n    let late = lazy $\"b{n}\"\n    println late\n    "
              "println (force late)\n    println (fun (x: i64) -> x)\n    let last = { name = $\"c{n}\"; next "
              "= ref None }\n    let first = { name = $\"d{n}\"; next = ref (Some last) }\n    "
-             "last.next.value <- Some first\n    println first\n    last.next.value <- None\nprintln (toText "
+             "last.next.value <- Some first\n    println first\nprintln (toText "
              "(1, \"a\", 2.5, true, [1], ()))\nf 1\n"),
+        // Local functions that call each other.
+        with(Generic,
+             "let f (n: i64): unit =\n    let text = $\"a{n}\"\n    let other = [$\"b{n}\"]\n    let rec "
+             "even (k: i64): str = if k == 0 then $\"even {text}\" else odd (k - 1)\n    and odd (k: i64): "
+             "str = if k == 0 then $\"odd {other}\" else even (k - 1)\n    and unused (k: i64): str = "
+             "$\"{text}{even k}\"\n    println (even 5)\n    println (odd 5)\n    println (map even [1; "
+             "2])\n    let rec one (k: i64): str = if k == 0 then text else two (k - 1)\n    and two (k: "
+             "i64): str = one k\n    ()\nf 1\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
@@ -660,7 +668,10 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
-    CHECK_THAT(run("let f = print _\nf 1\n", counted).output,
+    auto cases = std::string {};
+    for (auto const index: std::views::iota(0, 300))
+        cases += std::format(" | C{}", index);
+    CHECK_THAT(run(std::format("type Many ={}\nprintln C299\n", cases), counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
 }
 

@@ -43,10 +43,7 @@ void Lowerer::collect(syntax::Let const& let)
                 info.exportedAs = std::get<syntax::NamePattern>(name.node).name;
             if (_file.resolved.bindings.at(number).kind != BindingKind::Function)
                 return;
-            auto const* const whole = wholeLambda(binding);
-            auto const& parameters =
-                whole == nullptr ? binding.parameters : std::get<syntax::Lambda>(whole->node).parameters;
-            info.arity = static_cast<uint32_t>(parameters.size());
+            info.arity = _file.resolved.bindings.at(number).arity;
             info.fixedArguments = fixedArgumentsOf(binding.parameters);
         });
 }
@@ -171,8 +168,11 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
     auto outside = std::exchange(_body, {});
     _body.frames.emplace_back();
     auto const* const whole = wholeLambda(binding);
-    auto const parts =
+    auto const* const placeholder = wholePlaceholderLambda(binding);
+    auto parts =
         whole == nullptr ? partsOf(binding) : partsOf(std::get<syntax::Lambda>(whole->node), &binding);
+    if (placeholder != nullptr)
+        parts.body = std::get<syntax::PlaceholderLambda>(placeholder->node).body.get();
     leaveOut(clausesOf(parts));
     auto parameters = bindParameters(parts.parameters);
     auto const& own = _file.resolved.bindings.at(std::to_underlying(target.binding));
@@ -181,9 +181,21 @@ void Lowerer::topFunction(syntax::Let const& let, syntax::Binding const& binding
             if (auto const needs = conditionFunction(
                     {}, typedtree::conditionOfParameter(own.name, static_cast<std::size_t>(index))))
                 _body.functionNeeds.emplace(parameter.local, *needs);
+    if (placeholder != nullptr)
+    {
+        auto const* const function = typeAs<typedtree::FunctionType>(typeOf(*binding.target));
+        auto const type = function == nullptr ? _unit : function->parameter;
+        parameters.params.push_back({ .local = newLocal(type), .name = {}, .type = type });
+        _placeholders.push_back(parameters.params.back().local);
+    }
     auto const result = resultOf(typeOf(*binding.target), parameters.params.size());
-    auto const body =
-        within({ .target = {}, .type = result }, [&] { return functionBody(parameters, parts, result); });
+    auto const body = within({ .target = {}, .type = result }, [&] {
+        if (placeholder != nullptr)
+            return lower(*parts.body, Position::Tail);
+        return functionBody(parameters, parts, result);
+    });
+    if (placeholder != nullptr)
+        _placeholders.pop_back();
 
     auto lowered = typedtree::Function { .params = std::move(parameters.params),
                                          .body = body,

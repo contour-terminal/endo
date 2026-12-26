@@ -64,12 +64,33 @@ struct Rejection
     bool isWaivable = false;
 };
 
+/// The library, compiled for the memory that a program is to use.
+struct Libraries
+{
+    /// @param one The only one that a program can use.
+    Libraries(LibraryModules& one) noexcept: preferred { &one } {}
+
+    /// @param first The one to use if possible.
+    /// @param second The one for programs that need something that the first memory does not have yet, or
+    /// whose values can
+    ///               reach themselves.
+    Libraries(LibraryModules& first, LibraryModules& second) noexcept:
+        preferred { &first }, otherwise { &second }
+    {
+    }
+
+    LibraryModules* preferred;
+    LibraryModules* otherwise = nullptr;
+};
+
 /// Checks and compiles a source file and the modules that it imports.
 /// @param path Its path as the user gave it. It decides what kind of file it is, see
 ///             frontend::fileKindOf(), and where modules are looked for.
 /// @param source Its text.
 /// @param modules Finds the modules.
-/// @param library Has the modules of the library. It is only asked for those that the program uses.
+/// @param libraries Has the modules of the library, and says where the values are kept. It is only asked for
+/// the
+///                  modules that the program uses.
 /// @param effects Whether effects and endings are checked.
 /// @param interrupts Where the program looks for Ctrl-C.
 /// @param proofs What has to be proven. What is not is a mistake, and then there is no program.
@@ -79,7 +100,7 @@ struct Rejection
     std::filesystem::path const& path,
     std::string source,
     frontend::ModuleSource& modules,
-    LibraryModules& library,
+    Libraries libraries,
     frontend::EffectChecks effects = frontend::DefaultEffectChecks,
     codegen::InterruptChecks interrupts = codegen::InterruptChecks::InLongRuns,
     ProofRequest const& proofs = {});

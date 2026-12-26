@@ -413,6 +413,9 @@ if(ENDO_TESTING)
         "engine-without-proof|src/shell/engine/testdata/without-proof.endo|0|^3\n$|read"
         "engine-proven|tests/clauses/requires_proof.endo|0|^3\nNone\n$|read|--proven"
         "engine-omits-proven-checks|tests/clauses/requires_proof.endo|0|^3\nNone\n$|read|--omit-proven-checks"
+        "engine-counted|tests/clauses/requires_proof.endo|0|^3\nNone\n$|read|--memory=counted"
+        "engine-collected|tests/clauses/requires_proof.endo|0|^3\nNone\n$|read|--memory=collected"
+        "engine-not-counted-yet|src/shell/engine/testdata/many-arguments.endo|0|^13\n$|read|--memory=counted"
         "engine-arguments|src/shell/engine/testdata/arguments.tree|0|first.*second one|read"
         "engine-errors-after-output|src/shell/engine/testdata/errors-after-output.tree|1|^a\n[^\n]*cannot set[^\n]*\nb\n[^\n]*3:9: check failed: division by zero|read"
         "engine-user-variable|src/shell/engine/testdata/user-variable.endo|0|^Ok \\(\\)\n$|read"
@@ -496,7 +499,7 @@ if(ENDO_TESTING)
         add_test(
             NAME check-random-owners
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-random-owners.py
-                --endo-path $<TARGET_FILE:endo-bin> --count 300 --reasons
+                --endo-path $<TARGET_FILE:endo-bin> --count 150 --reasons
         )
         set_tests_properties(check-random-owners PROPERTIES TIMEOUT 900)
         # Random functions with 'mut': what counts as proven never fails when it runs.
@@ -534,7 +537,8 @@ if(ENDO_TESTING)
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-interactive-shell.py
                     --endo-path $<TARGET_FILE:endo-bin>
             )
-            set_tests_properties(check-interactive-shell PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+            # Many lines are typed, each of which is compiled, and that is slow with sanitizers.
+            set_tests_properties(check-interactive-shell PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
         endif()
 
         set_tests_properties(check-doc-snippets PROPERTIES

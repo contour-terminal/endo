@@ -35,6 +35,11 @@ struct FunctionParts
 ///         clauses of such a definition belong to that `fun`.
 [[nodiscard]] syntax::Expr const* wholeLambda(syntax::Binding const& definition);
 
+/// @param definition A definition.
+/// @return The function with `_` that is the whole right side of one without parameters and clauses, as in
+///         `let show = print _`, or null. Its node is a PlaceholderLambda.
+[[nodiscard]] syntax::Expr const* wholePlaceholderLambda(syntax::Binding const& definition);
+
 /// @return The parts of a `fun`.
 /// @param definition The definition that it is all of; null if none.
 [[nodiscard]] FunctionParts partsOf(syntax::Lambda const& function, syntax::Binding const* definition);

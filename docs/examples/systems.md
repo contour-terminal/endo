@@ -229,7 +229,8 @@ even if the answer fails. [Serving](../language/threads.md#serving) explains suc
 
 - Texts in a buffer cannot be shared by threads, only numbers and `bool`.
 - Types of your own that have parameters cannot be `closed by` a function.
-- Other values, such as lists and texts, still have a garbage collector.
+- Other values, such as lists and texts, are not yours to place: Endo counts who uses them, and gives them back as soon
+  as nobody does.
 - Functions of C and C++ libraries cannot be called yet, nor hardware be used directly. Both are
   [planned](https://github.com/contour-terminal/endo/issues/303).
 - There is no compiler to a native program of its own yet ([#206](https://github.com/contour-terminal/endo/issues/206)).
