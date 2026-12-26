@@ -10,6 +10,9 @@ const decoder = new TextDecoder();
 const Done = 0;
 const OutOfMemory = 1;
 
+// The other modules of the runtime, by the names that modules import them as. Each stands behind those that it needs.
+const Parts = ['memory', 'buffers', 'heap', 'counted', 'counted_buffers', 'threads', 'counted_threads'];
+
 const NoMemoryToCompile = 'there is not enough memory to compile the program';
 
 /// Values of the running program for the compiler module, which knows them only by numbers.
@@ -128,7 +131,7 @@ export class Playground {
         const runtime = playground.#bytesAt(host.runtime).slice();
         playground.#runtimeModule = await WebAssembly.compile(runtime);
         playground.#parts = {};
-        for (const name of ['memory', 'buffers', 'threads'])
+        for (const name of Parts)
             playground.#parts[name] = await WebAssembly.compile(playground.#bytesAt(host[name]).slice());
         playground.#forms = host.forms;
         playground.#functions = playground.#makeFunctions(host);
@@ -200,16 +203,13 @@ export class Playground {
         // A runtime module of its own for each run, so nothing is left of an earlier program.
         const runtime = await this.#startRuntime();
         const instances = { runtime, host: this.#functions };
-        const importsFrom = (name) => compiled.some((module) =>
-            WebAssembly.Module.imports(module).some((each) => each.module === name));
-        if (importsFrom('buffers')) {
+        for (const name of this.#partsFor(compiled)) {
             // There is one thread, so nothing is shared.
-            const memory = new WebAssembly.Memory({ initial: 1, maximum: 65536 });
-            instances.memory = (await WebAssembly.instantiate(this.#parts.memory, { host: { memory } })).exports;
-            instances.buffers = (await WebAssembly.instantiate(this.#parts.buffers, instances)).exports;
+            const imports = name === 'memory'
+                ? { host: { memory: new WebAssembly.Memory({ initial: 1, maximum: 65536 }) } }
+                : instances;
+            instances[name] = (await WebAssembly.instantiate(this.#parts[name], imports)).exports;
         }
-        if (importsFrom('threads'))
-            instances.threads = (await WebAssembly.instantiate(this.#parts.threads, instances)).exports;
         this.#threads = { copies: instances.threads, modules: [], works: [], locks: [], held: [] };
         let ending = [0, 0, 0];
         try {
@@ -228,6 +228,20 @@ export class Playground {
         if (words !== null) write(1, this.#values.textOf(words));
         const { UTF8ToString, _endo_ending } = this.#compiler;
         return { ...JSON.parse(UTF8ToString(_endo_ending(...ending))), unavailable: [] };
+    }
+
+    /// @return The names of the parts of the runtime that modules need, in the order in which they can start.
+    #partsFor(modules) {
+        const needed = new Set();
+        const add = (module) => {
+            for (const { module: name } of WebAssembly.Module.imports(module)) {
+                if (!(name in this.#parts) || needed.has(name)) continue;
+                needed.add(name);
+                add(this.#parts[name]);
+            }
+        };
+        modules.forEach(add);
+        return Parts.filter((name) => needed.has(name));
     }
 
     async #startRuntime() {

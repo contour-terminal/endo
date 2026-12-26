@@ -43,18 +43,33 @@ enum class ValueMemory : uint8_t
     typedtree::ProofTable const& proofs,
     InterruptChecks interrupts = InterruptChecks::InLongRuns);
 
+/// Whether the threads of a program share the memory of its counted values.
+enum class MemorySharing : uint8_t
+{
+    Unshared, ///< They do not, as there is only one thread.
+    Shared,   ///< They do.
+};
+
+/// How code with counted values is made.
+struct CountedCode
+{
+    ValueEnd end = ValueEnd::WithLastUse;                     ///< When the locals let go of their values.
+    InterruptChecks interrupts = InterruptChecks::InLongRuns; ///< Where the program asks for Ctrl-C.
+    /// Whether threads share the memory of the values. All modules of a program have to agree, and those of
+    /// the runtime, see endo_assemble_wat() in src/runtime/CMakeLists.txt. Not every browser has shared
+    /// memory for every page.
+    MemorySharing sharing = MemorySharing::Shared;
+};
+
 /// The same for a program whose values are counted, and not collected; see Counted.hpp. What it cannot do
 /// gives an error of the kind CompileErrorKind::NotSupported.
 /// @param tree The tree.
 /// @param proofs Which of its marks are proven.
-/// @param end When the locals let go of their values.
-/// @param interrupts Where the program asks for Ctrl-C.
+/// @param how How its code is made.
 /// @return The module; or why the tree cannot be compiled.
-[[nodiscard]] std::expected<CompiledModule, CompileError> compileCounted(
-    typedtree::Tree const& tree,
-    typedtree::ProofTable const& proofs,
-    ValueEnd end = ValueEnd::WithLastUse,
-    InterruptChecks interrupts = InterruptChecks::InLongRuns);
+[[nodiscard]] std::expected<CompiledModule, CompileError> compileCounted(typedtree::Tree const& tree,
+                                                                         typedtree::ProofTable const& proofs,
+                                                                         CountedCode const& how = {});
 
 /// The name that compileQuestion() exports the function as. No name in the source has a `#`.
 inline constexpr auto QuestionName = std::string_view { "#question" };
@@ -86,10 +101,12 @@ struct Question
 /// @param tree The tree of the file.
 /// @param proofs Which of its marks are proven.
 /// @param memory Where the programs that use it keep their values.
+/// @param sharing As CountedCode::sharing.
 /// @return The module, with the name that libraryModuleOf() gives; or why the tree cannot be compiled.
 [[nodiscard]] std::expected<CompiledModule, CompileError> compileLibrary(
     typedtree::Tree const& tree,
     typedtree::ProofTable const& proofs,
-    ValueMemory memory = ValueMemory::Collected);
+    ValueMemory memory = ValueMemory::Collected,
+    MemorySharing sharing = MemorySharing::Shared);
 
 } // namespace endo::codegen

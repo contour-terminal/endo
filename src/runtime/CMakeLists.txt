@@ -88,7 +88,7 @@ if(ENDO_USE_ISOLINE AND NOT CMAKE_CROSSCOMPILING)
             set_tests_properties(endo-assemble-wat-${name}-fails PROPERTIES WILL_FAIL ON)
         endforeach()
         # As for the playground, see endo_assemble_wat().
-        foreach(name memory buffers)
+        foreach(name memory buffers heap counted countedBuffers countedThreads)
             add_test(NAME endo-assemble-wat-unshared-${name}
                 COMMAND endo-assemble-wat "${CMAKE_CURRENT_SOURCE_DIR}/module/${name}.wat"
                     "${CMAKE_CURRENT_BINARY_DIR}/${name}.unshared.wasm" --unshared)

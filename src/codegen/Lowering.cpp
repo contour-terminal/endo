@@ -212,7 +212,8 @@ ModuleContext::ModuleContext(typedtree::Tree const& tree,
                              typedtree::ProofTable const& proofs,
                              RuntimeTypes const& runtime,
                              ModuleBuilder& builder,
-                             std::optional<LastUses> lastUses) noexcept:
+                             std::optional<LastUses> lastUses,
+                             wasm::Sharing sharing) noexcept:
     _tree { tree },
     _proofs { proofs },
     _runtime { runtime },
@@ -220,6 +221,7 @@ ModuleContext::ModuleContext(typedtree::Tree const& tree,
     _objects { *this },
     _functionValues { *this },
     _lastUses { std::move(lastUses) },
+    _sharing { sharing },
     _mode { _lastUses ? ValueMode::Counted : ValueMode::Collected }
 {
     if (_lastUses)
@@ -229,8 +231,7 @@ ModuleContext::ModuleContext(typedtree::Tree const& tree,
 
 void ModuleContext::useHeap()
 {
-    _builder.importMemory(
-        "memory", "memory", { .limits = { .min = 1, .max = 65536 }, .sharing = wasm::Sharing::Shared });
+    _builder.importMemory("memory", "memory", { .limits = { .min = 1, .max = 65536 }, .sharing = _sharing });
 }
 
 FunctionRef ModuleContext::countedFunction(std::string_view name, wasm::FuncType const& type)

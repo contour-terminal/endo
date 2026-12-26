@@ -229,6 +229,30 @@ std::string with(std::string_view functions, std::string_view statements)
 
 } // namespace
 
+TEST_CASE("Counted.a_browser_can_get_code_whose_memory_is_not_shared")
+{
+    using codegen::MemorySharing;
+    auto const files = core::platform::testing::InMemoryFileSystem {};
+    auto modules = frontend::FileModuleSource { files, {} };
+    auto checker =
+        frontend::Checker { frontend::Catalogue::builtIn(), modules, frontend::DefaultEffectChecks };
+    auto const checked = checker.check("uses console\nprintln (length [1; 2])\n", "/w/t.endo");
+    REQUIRE(checked.front().tree != nullptr);
+    // The import as WebAssembly writes it: both names, a memory, and its limits, of which bit 1 is for
+    // sharing.
+    auto const importsMemory = [&](MemorySharing sharing, char limits) {
+        auto const module = codegen::compileCounted(*checked.front().tree, {}, { .sharing = sharing });
+        REQUIRE(module.has_value());
+        auto const import = std::string { "\x06memory\x06memory\x02" } + limits;
+        return !std::ranges::search(std::as_bytes(std::span { module->bytes }),
+                                    std::as_bytes(std::span { import }))
+                    .empty();
+    };
+    CHECK(importsMemory(MemorySharing::Shared, '\x03'));
+    CHECK(importsMemory(MemorySharing::Unshared, '\x01'));
+    CHECK_FALSE(importsMemory(MemorySharing::Unshared, '\x03'));
+}
+
 TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_nothing")
 {
     auto const source = GENERATE(
