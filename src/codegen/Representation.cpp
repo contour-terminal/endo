@@ -216,15 +216,17 @@ namespace
     {
         auto const& types = module.tree().types();
         auto const& type = types[id];
-        // The host and the runtime make those, as collected values.
-        if (auto const* const named = std::get_if<typedtree::NamedType>(&type);
-            named != nullptr
-            && (named->module == BuiltinModule
-                || std::ranges::any_of(named->arguments, [&](typedtree::TypeId part) {
-                       return std::holds_alternative<typedtree::FunctionType>(types[part]);
-                   })))
-            return notSupported(describeValues(type));
-        // All others are records and unions, as only the language declares types with a number of the host.
+        if (auto const* const named = std::get_if<typedtree::NamedType>(&type))
+        {
+            auto const* const declaration = module.tree().findTypeDecl(named->module, named->name);
+            auto const isFunction = [&](typedtree::TypeId part) {
+                return std::holds_alternative<typedtree::FunctionType>(types[part]);
+            };
+            if (declaration == nullptr
+                || std::holds_alternative<typedtree::OpaqueDecl>(declaration->definition)
+                || std::ranges::any_of(named->arguments, isFunction))
+                return notSupported(describeValues(type));
+        }
         if (std::holds_alternative<typedtree::NamedType>(type)
             || std::holds_alternative<typedtree::ListType>(type)
             || std::holds_alternative<typedtree::TupleType>(type) || hasCases(module, type))

@@ -10,20 +10,25 @@
 #include <chrono>
 #include <expected>
 #include <format>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include <codegen/Builtins.hpp>
 #include <codegen/CompiledModule.hpp>
 #include <codegen/Compiler.hpp>
 #include <frontend/catalogue/Catalogue.hpp>
+#include <frontend/check/Library.hpp>
 #include <frontend/check/Lowering.hpp>
 #include <frontend/check/Modules.hpp>
 #include <frontend/check/TestFixes.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Session.hpp>
+#include <typedtree/Tree.hpp>
 
 using namespace endo;
 
@@ -67,7 +72,45 @@ std::expected<codegen::CompiledModule, codegen::CompileError> counted(typedtree:
     return codegen::compileCounted(tree, {});
 }
 
-/// Runs a program of one file, which uses no module of the library.
+/// @return A module of the library.
+std::expected<codegen::CompiledModule, std::string> libraryModule(std::string const& name, Compile compile)
+{
+    static auto const trees = frontend::lowerLibrary(frontend::builtInLibrary()).value();
+    auto const tree = std::ranges::find(
+        trees, name, [](typedtree::Tree const& each) { return codegen::libraryModuleOf(each.fileName()); });
+    if (tree == trees.end())
+        return std::unexpected { "no module " + name };
+    return compile(*tree)
+        .transform([&](codegen::CompiledModule module) {
+            module.name = name;
+            return module;
+        })
+        .transform_error(
+            [&](codegen::CompileError const& error) { return std::format("{} in {}", error.message, name); });
+}
+
+/// Runs the modules of the library that a module needs.
+std::expected<void, std::string> runLibrary(runtime::Session& session,
+                                            std::span<std::string const> names,
+                                            Compile compile,
+                                            std::set<std::string>& done)
+{
+    for (auto const& name: names)
+    {
+        if (!done.insert(name).second)
+            continue;
+        auto module = libraryModule(name, compile);
+        if (!module)
+            return std::unexpected { std::move(module).error() };
+        if (auto ran = runLibrary(session, module->imports, compile, done); !ran)
+            return ran;
+        if (auto const ending = session.run(*std::move(module)); !ending)
+            return std::unexpected { ending.error() };
+    }
+    return {};
+}
+
+/// Runs a program of one file.
 Ran run(std::string source, Compile compile)
 {
     auto const files = core::platform::testing::InMemoryFileSystem {};
@@ -88,11 +131,14 @@ Ran run(std::string source, Compile compile)
     auto host = TestHost {};
     auto session = runtime::Session::create({}, host);
     REQUIRE(session.has_value());
+    auto done = std::set<std::string> {};
+    if (auto const ran = runLibrary(*session, module->imports, compile, done); !ran)
+        FAIL("the library: " << ran.error());
     auto const start = std::chrono::steady_clock::now();
     auto const ending = session->run(*std::move(module));
     auto const time = std::chrono::duration<double, std::milli> { std::chrono::steady_clock::now() - start };
     if (!ending)
-        return { .output = "defect: " + ending.error() };
+        FAIL("defect: " << ending.error());
     auto const left = session->countedObjects();
     REQUIRE(left.has_value());
     return { .output = host.output + (std::holds_alternative<runtime::Completed>(*ending) ? "" : "it failed"),
@@ -302,6 +348,42 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "println (join (walk [] (sorted [\"c\"; \"a\"; $\"b{1}\"])))\n"
              "println (show (sorted [\"a\"] == sorted [$\"{\"a\"}\"]))\nprintln (show (sorted [\"a\"; \"b\"] "
              "== sorted [\"b\"; \"a\"]))\n"),
+        // The library, which is compiled in the same way.
+        with("let join (xs: list<str>): str = fold \"\" (fun (s: str) (x: str) -> $\"{s},{x}\") xs\nlet add "
+             "(xs: list<i64>): i64 = fold 0 (fun (s: i64) (x: i64) -> s * 10 + x) xs\n",
+             "println (length [1; 2; 3])\nprintln (add (map (fun x -> x + 1) [1; 2; 3]))\nprintln (add "
+             "(filter (fun x -> x != 2) [1; 2; 3]))\nprintln (add (reverse [1; 2; 3]))\n"),
+        with("let join (xs: list<str>): str = fold \"\" (fun (s: str) (x: str) -> $\"{s},{x}\") xs\nlet add "
+             "(xs: list<i64>): i64 = fold 0 (fun (s: i64) (x: i64) -> s * 10 + x) xs\n",
+             "println (join (sort [\"c\"; $\"b{1}\"; \"a\"]))\nprintln (add (sortBy (fun x -> 0 - x) [2; 3; "
+             "1; 3]))\nprintln (add (distinct [1; 2; 1; 3; 2]))\n"),
+        with("let join (xs: list<str>): str = fold \"\" (fun (s: str) (x: str) -> $\"{s},{x}\") xs\nlet add "
+             "(xs: list<i64>): i64 = fold 0 (fun (s: i64) (x: i64) -> s * 10 + x) xs\n",
+             "let show (group: (i64, list<str>)): str =\n    match group with\n    | (key, texts) -> "
+             "$\"{key}:{join texts}\"\nprintln (join (map show (groupBy (fun (s: str) -> byte_length s) "
+             "[\"a\"; \"bb\"; $\"{1}\"; \"cc\"])))\n"),
+        with("let join (xs: list<str>): str = fold \"\" (fun (s: str) (x: str) -> $\"{s},{x}\") xs\nlet add "
+             "(xs: list<i64>): i64 = fold 0 (fun (s: i64) (x: i64) -> s * 10 + x) xs\n",
+             "println (add (map (fun (p: (i64, i64)) -> fst p * snd p) (zip [1; 2; 3] [3; 2])))\nprintln "
+             "(add (flatten [[1; 2]; []; [3]]))\nprintln (add (take 2 [1; 2; 3]))\nprintln (add (drop 2 [1; "
+             "2; 3]))\nprintln (join (replicate 3 $\"r{1}\"))\n"),
+        with("let join (xs: list<str>): str = fold \"\" (fun (s: str) (x: str) -> $\"{s},{x}\") xs\nlet add "
+             "(xs: list<i64>): i64 = fold 0 (fun (s: i64) (x: i64) -> s * 10 + x) xs\n",
+             "let orNone (x: option<str>): str = Option.defaultValue \"none\" x\nprintln (orNone (head "
+             "[$\"h{1}\"; \"b\"]))\nprintln (orNone (nth 5 [\"a\"]))\nprintln (orNone (last [\"a\"; "
+             "$\"l{2}\"]))\nprintln (orNone (find (fun s -> s == \"b\") [\"a\"; \"b\"]))\nprintln (orNone "
+             "(Option.map (fun (s: str) -> $\"{s}!\") (Some \"x\")))\nprintln (orNone (reduce (fun a b -> "
+             "$\"{a}{b}\") [\"a\"; \"b\"; \"c\"]))\n"),
+        with("let join (xs: list<str>): str = fold \"\" (fun (s: str) (x: str) -> $\"{s},{x}\") xs\nlet add "
+             "(xs: list<i64>): i64 = fold 0 (fun (s: i64) (x: i64) -> s * 10 + x) xs\n",
+             "let t = map (fun x -> $\"n{x}\") [1; 2]\neach (fun s -> println s) t\nlet show (b: bool): i64 "
+             "= if b then 1 else 0\nprintln (show (exists (fun s -> s == \"n2\") t) + show (forall (fun s -> "
+             "s == \"n2\") t))\n"),
+        // Of a list that is turned around, another name can still have some or all cells.
+        with(Generic,
+             "let both (xs: list<str>): str =\n    let ys = \"0\" :: xs\n    let a = reverse ys\n    let b = "
+             "map (fun s -> s) ys\n"
+             "    $\"{join a} {join b} {join xs} {join (reverse a)}\"\nprintln (both [$\"a{1}\"; \"b\"])\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
@@ -376,13 +458,14 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
     auto const expected = run(source, collected);
     auto const found = run(source, counted);
     CHECK_THAT(found.output, Catch::Matchers::Equals(expected.output));
+    CHECK_THAT(found.output, !Catch::Matchers::StartsWith("not supported yet"));
     // Only the program itself keeps something: its top-level values.
     CHECK((found.left == 0 || source.contains("\nlet t = ")));
 }
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
-    CHECK_THAT(run("println (length [1; 2])\n", counted).output,
+    CHECK_THAT(run("let f (xs: list<i64>): i64 = xs[0]\nprintln (f [1])\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
     CHECK_THAT(run("let f (s: seq<i64>): i64 = 1\nprintln 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
@@ -429,6 +512,27 @@ TEST_CASE("Counted.speed", "[.speed]")
                "    for i in 1 .. count do xs <- (count - i + 1) :: xs\n    xs\n"
                "let go (times: i64): i64 =\n    let mut xs = numbers 1000000\n"
                "    for i in 1 .. times do xs <- mapAll [] (fun (x: i64) -> x + times) xs\n    sum xs\n") },
+        { "List.map",
+          with("let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n    for i in 1 .. "
+               "count do xs <- (count - i + 1) :: xs\n    xs\n",
+               "let go (times: i64): i64 =\n    let mut xs = numbers 1000000\n    for i in 1 .. times do xs "
+               "<- map (fun x -> x + 1) xs\n    length xs\n") },
+        { "List.filter",
+          with("let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n    for i in 1 .. "
+               "count do xs <- (count - i + 1) :: xs\n    xs\n",
+               "let go (times: i64): i64 =\n    let xs = numbers 1000000\n    let mut sum = 0\n    for i in "
+               "1 .. times do sum <- sum + length (filter (fun x -> x % 2 == 0) xs)\n    sum\n") },
+        { "List.sort",
+          with("let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n    for i in 1 .. "
+               "count do xs <- (count - i + 1) :: xs\n    xs\n",
+               "let go (times: i64): i64 =\n    let xs = map (fun x -> x * 7919 % 100003) (numbers 100000)\n "
+               "   let mut sum = 0\n    for i in 1 .. times do sum <- sum + length (sort xs)\n    sum\n") },
+        { "List.groupBy",
+          with("let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n    for i in 1 .. "
+               "count do xs <- (count - i + 1) :: xs\n    xs\n",
+               "let go (times: i64): i64 =\n    let xs = map (fun x -> $\"k{x % 20}\") (numbers 20000)\n    "
+               "let mut sum = 0\n    for i in 1 .. times do sum <- sum + length (groupBy (fun x -> x) xs)\n  "
+               "  sum\n") },
         { "texts",
           with(Texts,
                "let go (times: i64): i64 =\n    let mut sum = 0\n"

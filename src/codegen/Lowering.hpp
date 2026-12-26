@@ -108,6 +108,10 @@ struct CallTarget
 [[nodiscard]] wasm::FuncType signatureOf(std::span<Representation const> parameters,
                                          Representation const& result);
 
+/// The same for a function whose types are known, with the descriptions that it takes.
+/// @param target The function.
+[[nodiscard]] wasm::FuncType signatureOf(CallTarget const& target);
+
 /// How a function that another module or the runtime module implements is called.
 /// @param module The module under construction.
 /// @param used The function, as the tree lists it.

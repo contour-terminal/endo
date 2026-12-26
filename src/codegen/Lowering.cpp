@@ -157,6 +157,13 @@ wasm::FuncType signatureOf(std::span<Representation const> parameters, Represent
     return signature;
 }
 
+wasm::FuncType signatureOf(CallTarget const& target)
+{
+    auto signature = signatureOf(target.parameters, target.result);
+    signature.params.insert(signature.params.end(), target.descriptions, wasm::I32);
+    return signature;
+}
+
 std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
                                                     typedtree::UsedFunction const& used)
 {

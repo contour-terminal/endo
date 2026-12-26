@@ -17,6 +17,7 @@
 #include <codegen/Builtins.hpp>
 #include <codegen/Counted.hpp>
 #include <codegen/LastUses.hpp>
+#include <codegen/Linking.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/Numbers.hpp>
 #include <codegen/Objects.hpp>
@@ -351,6 +352,31 @@ namespace
         lowering.call(target.function, position);
     }
 
+    /// Finds a function that is written in Endo.
+    /// @return The function; nothing for one of the host or of the runtime.
+    std::optional<CallTarget> functionOf(ModuleContext& module, Target const& target)
+    {
+        if (auto const* const own = std::get_if<TopLevelRef>(&target))
+            return module.function(own->binding);
+        auto imported = std::expected<CallTarget, CompileError> {};
+        if (auto const* const import = std::get_if<ImportRef>(&target))
+        {
+            imported = importFunction(module, *import, CallPosition::Inner);
+        }
+        else
+        {
+            auto const& reference = std::get<BuiltinRef>(target);
+            auto const* const builtin = findBuiltin(reference.name);
+            auto const* const used = module.tree().findUsedFunction(reference);
+            if (builtin == nullptr || used == nullptr || builtin->home != BuiltinHome::Library)
+                return std::nullopt;
+            imported = importFunction(module, *builtin, *used, CallPosition::Inner);
+        }
+        if (!imported)
+            throw NotCountedYet { imported.error().message };
+        return *std::move(imported);
+    }
+
     // ---- Function values
 
     /// Where the number of its code is in a function value. What it keeps comes behind that, and then the
@@ -490,11 +516,11 @@ namespace
                         std::span<TypeId const> typeArguments,
                         Expr const& expr)
     {
-        auto const* const own = std::get_if<TopLevelRef>(&target);
-        if (own == nullptr)
-            throw NotCountedYet { "not supported yet: a function of the library as a value" };
         auto& module = lowering.module();
-        auto const function = module.function(own->binding);
+        auto const found = functionOf(module, target);
+        if (!found)
+            throw NotCountedYet { "not supported yet: a function of the runtime as a value" };
+        auto const& function = *found;
         auto const given = expr.children.size();
         auto const arity = function.parameters.size() - given;
         if (arityOf(module.tree().types(), expr.type) != arity)
@@ -1483,18 +1509,39 @@ namespace
         });
     }
 
+    /// A built-in for a list that counted.wat has under the same name.
+    struct ListFunction
+    {
+        std::string_view name;  ///< Its name.
+        wasm::ValueType result; ///< What it returns.
+    };
+
+    constexpr auto ListFunctions = std::array {
+        ListFunction { .name = "length", .result = wasm::I64 },
+        ListFunction { .name = "turned", .result = wasm::I32 },
+    };
+
     Lowered lowerCallDirect(Lowering& lowering, Expr const& expr)
     {
         auto const& call = std::get<CallDirectExpr>(expr.kind);
         auto const& target = call.target;
-        if (auto const* const own = std::get_if<TopLevelRef>(&target))
-            return lowerOwnCall(lowering, expr, call, lowering.module().function(own->binding));
+        if (auto const function = functionOf(lowering.module(), target))
+            return lowerOwnCall(lowering, expr, call, *function);
         if (auto const* const reference = std::get_if<BuiltinRef>(&target))
         {
             if (reference->name == "concat")
                 return lowerConcat(lowering, expr);
             if (reference->name == "byte_length")
                 return lowerByteLength(lowering, expr);
+            auto const rows = std::span { ListFunctions };
+            if (auto const row = std::ranges::find(rows, reference->name, &ListFunction::name);
+                row != rows.end())
+                return lowering.lowerAll(expr.children).transform([&] {
+                    lowering.code().emit(
+                        Call,
+                        lowering.module().countedFunction(
+                            row->name, { .params = { wasm::I32 }, .results = { row->result } }));
+                });
             if (reference->name == IntegerText
                 && isInteger(lowering, lowering.expr(expr.children.front()).type))
                 return lowerIntegerText(lowering, expr);
@@ -1505,10 +1552,6 @@ namespace
                 expr,
                 builtin != nullptr
                     && (builtin->home == BuiltinHome::Host || builtin->home == BuiltinHome::RuntimeModule));
-        }
-        else if (std::holds_alternative<ImportRef>(target))
-        {
-            requireKnownValues(lowering, expr, false);
         }
         return collectedRule<CallDirectExpr>(lowering, expr);
     }

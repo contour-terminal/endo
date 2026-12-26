@@ -80,16 +80,14 @@ namespace
         return representationOf(module, body.type).transform_error(at).transform([&](auto const& ofBody) {
             auto const result = generic.contains(id) ? GenericRepresentation : ofBody;
             auto& builder = module.builder();
-            auto signature = signatureOf(parameters, result);
-            auto const descriptions = module.isCounted() ? tree.binding(id).generics.size() : 0;
-            signature.params.insert(signature.params.end(), descriptions, wasm::I32);
-            auto& code = builder.addFunction(builder.internType(signature), name);
             auto target = CallTarget {
-                .function = code.ref(),
+                .function = {},
                 .parameters = std::move(parameters),
                 .result = result,
-                .descriptions = descriptions,
+                .descriptions = module.isCounted() ? tree.binding(id).generics.size() : 0,
             };
+            auto& code = builder.addFunction(builder.internType(signatureOf(target)), name);
+            target.function = code.ref();
             module.declare(id, target);
             return PendingFunction {
                 .id = id, .source = &function, .target = std::move(target), .code = &code

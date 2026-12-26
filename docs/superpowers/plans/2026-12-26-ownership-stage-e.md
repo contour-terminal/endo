@@ -70,6 +70,23 @@ How the descriptions get there:
 | e3.3 | Texts, options, results, records and unions; the library | the test corpus for these, on both engines |
 | e3.4 | The table of the trial again, with these compiled programs | the limits still hold, or it stops here |
 
+### Measured with compiled programs, 26 December
+
+The same program and the same library (`Prelude.endo`), compiled for both kinds of memory. One free core, the middle of three
+runs, in ms. "Own" are programs that bring their functions with them.
+
+| | Today | Counted | |
+|---|---|---|---|
+| `map`, 1,000,000 numbers | 51.9 | 25.7 | 0.50 |
+| `filter` | 46.2 | 23.6 | 0.51 |
+| `sort`, 100,000 numbers | 172.9 | 122.0 | 0.70 |
+| `groupBy`, 20,000 texts in 20 groups | 33.7 | 34.3 | 1.01 |
+| own: 300,000 texts | 53.8 | 27.8 | 0.52 |
+| own: a tree of 131,071 nodes | 4.8 | 3.4 | 0.71 |
+
+No program is slower than 1.2 times what it is today. Not measured yet, as it does not compile yet: sequences, threads, and
+programs that change top-level values. A cell of a list is not used again in place yet, except by `turned`.
+
 ## What would stop it
 
 Checked after e3, with real compiled programs in place of those written by hand:
