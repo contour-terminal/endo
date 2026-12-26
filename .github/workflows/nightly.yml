@@ -1,0 +1,97 @@
+# Runs many random programs, other ones each night. The tests of a pull request always run the same few.
+name: Nightly random programs
+
+on:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+    inputs:
+      first:
+        description: "The first seed, to repeat a night. Its log says which one it was."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+
+env:
+  LLVM_VERSION: "22"
+  ENDO: build/clang-release/src/shell/endo
+
+jobs:
+  random:
+    # Forks have no use for it.
+    if: github.repository == 'contour-terminal/endo'
+    runs-on: ubuntu-latest
+    name: Random programs
+    timeout-minutes: 120
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0  # full history + tags so the version is derived correctly
+
+    - name: Install clang
+      run: |
+        wget https://apt.llvm.org/llvm.sh
+        chmod +x llvm.sh
+        sudo ./llvm.sh ${{ env.LLVM_VERSION }}
+
+    - name: ccache
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ccache-ubuntu-latest
+        save: false  # the build of master keeps it
+        max-size: 1G
+
+    - name: Install CMake
+      uses: ssrobins/install-cmake@v1
+
+    - name: Install Ninja
+      uses: seanmiddleditch/gha-setup-ninja@master
+
+    - name: Configure
+      run: >
+        cmake --preset clang-release
+        -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
+        -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
+
+    - name: Build
+      run: cmake --build build/clang-release --target endo-bin endo-test test-endo-codegen
+
+    - name: Choose the seeds
+      env:
+        GIVEN: ${{ inputs.first }}
+      run: |
+        if [ -n "$GIVEN" ]; then first="$GIVEN"; else first=$(( $(date +%s) / 86400 * 20000 )); fi
+        case "$first" in *[!0-9]*) echo "not a number"; exit 1;; esac
+        echo "FIRST=$first" >> "$GITHUB_ENV"
+        echo "The first seed is $first." | tee -a "$GITHUB_STEP_SUMMARY"
+
+    # Each of them runs, also if another one has found something.
+
+    - name: Values with one owner are closed once
+      if: ${{ !cancelled() && env.FIRST }}
+      run: python3 scripts/check-random-owners.py --endo-path "$ENDO" --first "$FIRST" --count 10000
+
+    - name: Counted and collected values give the same
+      if: ${{ !cancelled() && env.FIRST }}
+      run: |
+        runner=$(find build/clang-release -name endo-test -type f | head -n 1)
+        python3 scripts/check-random-values.py --runner "$runner" --first "$FIRST" --count 10000
+
+    - name: What is proven does not fail
+      if: ${{ !cancelled() && env.FIRST }}
+      run: python3 scripts/check-random-proofs.py --endo-path "$ENDO" --first "$FIRST" --count 2000
+
+    - name: Types that depend on values
+      if: ${{ !cancelled() && env.FIRST }}
+      run: python3 scripts/check-random-types.py --endo-path "$ENDO" --first "$FIRST" --count 2000
+
+    - name: A million random functions count right
+      if: ${{ !cancelled() && env.FIRST }}
+      run: |
+        build/clang-release/src/codegen/test-endo-codegen "LastUses: a million random programs count right"
