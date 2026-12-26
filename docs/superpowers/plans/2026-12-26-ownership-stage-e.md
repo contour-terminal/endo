@@ -87,6 +87,10 @@ runs, in ms. "Own" are programs that bring their functions with them.
 No program is slower than 1.2 times what it is today. Not measured yet, as it does not compile yet: sequences, threads, and
 programs that change top-level values. A cell of a list is not used again in place yet, except by `turned`.
 
+**Buffers and threads**, measured on a busy machine: adding up 2,000,000 numbers takes 0.24 s and 49 MB with a `Buffer`,
+and 0.37 s and 156 MB with a list. 100,000,000 rounds of a loop, spread with `Thread.map`, take 0.92 s on one thread,
+0.50 s on two, 0.29 s on four and 0.21 s on eight.
+
 ### Islands
 
 What the host and the runtime do is not written again. Such an expression is an **island**: its operands are computed with

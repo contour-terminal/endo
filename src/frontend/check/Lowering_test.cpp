@@ -182,6 +182,11 @@ TEST_CASE("Lowering: conditions and loops")
         { .source = "for (a, b) in [(1, 2)] do println (a + b)",
           .parts = { R"((forList 0 "")", R"((match (local 0) (arm (tuple (bind 1 "a") (bind 2 "b")))" } },
         { .source = "for _ in 3..1 do println 1", .parts = { R"((forRange 0 "" (int 3) (int 1) (int 1))" } },
+        { .source = "for _ in ([3..1]) do println 1",
+          .parts = { R"((forRange 0 "" (int 3) (int 1) (int 1))" } },
+        { .source = "for i in [1..2..9] do println i",
+          .parts = { R"((forRange 0 "i" (int 1) (int 2) (int 9))" } },
+        { .source = "for i in [1; 2] do println i", .parts = { "(forList 0 " } },
         { .source = "for c in 'a'..'c' do println c",
           .parts = { R"((forList 0 "c" (callDirect (builtin "charRange"))" } },
         { .source = "let f (n: i64) =\n    let mut i = n\n    while i > 0 do\n        i <- i - 1\n"
