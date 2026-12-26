@@ -1,0 +1,14 @@
+# description: Locks
+# expect: ["apple"; "pear"]
+# expect: 2
+uses console, shared 0, threads
+
+let basket: Lock<list<str>> = Lock.make []
+
+["pear"; "apple"]
+    |> Thread.each (fun fruit ->
+        Lock.change basket (fun (inside: mut list<str>) -> inside <- fruit :: inside))
+println (sort (Lock.read basket (fun inside -> inside)))
+println (Lock.read basket (fun inside -> length inside))
+
+// Lock.change is the only way to the list, so nobody can forget to take the lock, or to give it back.

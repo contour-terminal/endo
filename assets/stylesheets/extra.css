@@ -1,0 +1,269 @@
+/* -- Code blocks: Tokyo Night inspired dark theme -- */
+
+:root {
+  --code-bg: #1a1b26;
+  --code-bg-inline: #24283b;
+}
+
+/* Dark code blocks regardless of site theme */
+.md-typeset pre > code {
+  background: var(--code-bg);
+  color: #a9b1d6;
+}
+
+.md-typeset pre {
+  background: var(--code-bg);
+  border-radius: 8px;
+}
+
+/* Programs of Endo, by what each name means: see colours.mjs. The background is dark in both themes. */
+.language-endo code,
+.playground-colours { color: #a9b1d6; }
+
+:is(.language-endo, .playground-colours) .k { color: #bb9af7; }  /* a word of the language */
+:is(.language-endo, .playground-colours) .o { color: #89ddff; }  /* a sign of the language */
+:is(.language-endo, .playground-colours) .c1 { color: #7f8bb8; font-style: italic; }
+:is(.language-endo, .playground-colours) .s { color: #9ece6a; }
+:is(.language-endo, .playground-colours) .m { color: #ff9e64; }
+:is(.language-endo, .playground-colours) .n { color: #c0caf5; }  /* a value */
+:is(.language-endo, .playground-colours) .nf { color: #7aa2f7; } /* a function */
+:is(.language-endo, .playground-colours) .na { color: #73daca; } /* a field or a property */
+:is(.language-endo, .playground-colours) .kt { color: #2ac3de; } /* a type */
+:is(.language-endo, .playground-colours) .no { color: #e0af68; } /* a case of a union */
+:is(.language-endo, .playground-colours) .nn { color: #7dcfff; } /* a module */
+:is(.language-endo, .playground-colours) .endo-definition { font-weight: 600; }
+
+/* Inline code */
+.md-typeset code {
+  background: var(--code-bg-inline);
+  color: #c0caf5;
+  padding: 0.1em 0.4em;
+  border-radius: 4px;
+  font-size: 0.85em;
+}
+
+/* Light theme overrides for inline code readability */
+[data-md-color-scheme="default"] .md-typeset code {
+  background: #f0f0f4;
+  color: #383a42;
+}
+
+/* Copy button styling */
+.md-typeset .md-code__button {
+  color: #565f89;
+}
+
+/* -- Hero section -- */
+
+.hero {
+  text-align: center;
+  padding: 3rem 1rem;
+}
+
+.hero .hero-logo {
+  width: 160px;
+  height: 160px;
+}
+
+.hero h1 {
+  font-size: 2.8rem;
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+}
+
+.hero p {
+  font-size: 1.25rem;
+  opacity: 0.85;
+  max-width: 600px;
+  margin: 0 auto 1.5rem;
+}
+
+/* -- Feature grid -- */
+
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 1.25rem;
+  margin: 2rem 0;
+}
+
+.feature-grid .card {
+  background: var(--md-code-bg-color, #1e1e2e);
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 8px;
+  padding: 1.5rem;
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.feature-grid .card:hover {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  transform: translateY(-2px);
+}
+
+.feature-grid .card h3 {
+  margin-top: 0;
+  font-size: 1.1rem;
+}
+
+.feature-grid .card p {
+  margin-bottom: 0;
+  opacity: 0.85;
+  font-size: 0.95rem;
+}
+
+/* -- Misc polish -- */
+
+/* Smooth scroll */
+html {
+  scroll-behavior: smooth;
+}
+
+/* Tighter line numbers in code blocks */
+.md-typeset .linenodiv pre {
+  color: #565f89;
+  background: transparent;
+}
+
+/* -- Playground -- */
+
+.playground-source,
+.playground-colours,
+.playground-output {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0.75rem;
+  background: var(--code-bg);
+  color: #c0caf5;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 8px;
+  font-family: var(--md-code-font-family, monospace);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+/* The letters of the text field are invisible: the same ones stand behind it, in colours. */
+.playground-editor {
+  position: relative;
+}
+
+.md-typeset .playground-source,
+.md-typeset .playground-colours {
+  font-feature-settings: "kern";
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  line-height: 1.5;
+  tab-size: 4;
+  white-space: pre;
+}
+
+.playground-source {
+  display: block;
+  position: relative;
+  overflow: auto;
+  resize: vertical;
+  background: transparent;
+  color: transparent;
+  caret-color: #c0caf5;
+}
+
+.playground-source::selection {
+  background: #7aa2f766;
+  color: transparent;
+}
+
+/* The theme has rules of its own for `pre`. */
+.md-typeset .playground-colours {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  overflow: hidden;
+  /* A scroll bar of the text field covers no line for good. */
+  padding-bottom: 2.5rem;
+}
+
+/* With the colours that somebody has chosen for all pages, the field shows its own letters. */
+@media (forced-colors: active) {
+  .playground-source { color: FieldText; }
+  .playground-colours { display: none; }
+}
+
+.playground-output {
+  min-height: 6rem;
+  max-height: 24rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.playground-error { color: #f7768e; }
+.playground-warning { color: #e0af68; }
+.playground-note { color: #7aa2f7; }
+
+.playground-mistake {
+  display: block;
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  white-space: pre;
+  cursor: pointer;
+}
+
+.playground-mistake:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.playground-status {
+  font-size: 0.8rem;
+}
+
+.playground-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin: 0.75rem 0;
+}
+
+.playground-toolbar-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--md-default-fg-color--light);
+  margin-right: 0.25rem;
+}
+
+.playground-example-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.8rem;
+  font-family: inherit;
+  border: 1px solid var(--md-primary-fg-color);
+  border-radius: 1rem;
+  background: transparent;
+  color: var(--md-primary-fg-color);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.playground-example-btn:hover:not(:disabled) {
+  background: var(--md-primary-fg-color);
+  color: var(--md-primary-bg-color);
+}
+
+.playground-example-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* On a phone, the button and the output stay in sight, and browsers do not zoom in on the editor. */
+@media (max-width: 768px) {
+  .playground-source,
+  .playground-colours {
+    font-size: 16px;
+  }
+
+  .playground-source {
+    height: 14rem;
+  }
+}

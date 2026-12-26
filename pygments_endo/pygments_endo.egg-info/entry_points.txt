@@ -1,0 +1,3 @@
+[pygments.lexers]
+endo = pygments_endo.lexer:EndoLexer
+endo-prompt = pygments_endo.lexer:EndoPromptLexer

@@ -1,0 +1,13 @@
+# description: Contracts
+# expect: 22
+uses console
+
+/// What each person pays, and never more than there is to pay.
+let share (total: i64) (people: i64): i64
+    requires total >= 0 && people > 0
+    ensures result >= 0 && result <= total
+  = total / people
+
+// Try share 90 0. An installed endo proves the contract first, and then does not start this program at all. The
+// playground has no prover: it checks the contract while the program runs.
+println (share 90 4)
