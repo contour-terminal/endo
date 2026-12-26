@@ -1,24 +1,52 @@
-name: Caches of closed pull requests
+name: Caches that nobody uses
 
-# Nobody can use them any more, but they take the room of those that others need: a repository has 10 GB.
+# They take the room of those that others need: a repository has 10 GB. If there is none left, GitHub drops what was not
+# used for the longest time, and a job without a cache can take two hours.
 on:
+  # Nobody can use those of a closed pull request.
   pull_request:
     types: [closed]
+  # Each run leaves new ones, and a job only ever gets the newest of a branch.
+  workflow_run:
+    workflows: [Build, Deploy Documentation]
+    types: [completed]
 
 permissions:
   actions: write
 
 jobs:
-  delete:
+  closed:
     # The token for a pull request from a fork must not delete anything.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Delete them
+      - name: Delete those of the pull request
         env:
           GH_TOKEN: ${{ github.token }}
           REF: refs/pull/${{ github.event.pull_request.number }}/merge
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=$REF&per_page=100" --jq '.actions_caches[].id' |
             while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"; done
+
+  replaced:
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: replaced-caches
+    steps:
+      # Those of compilers end with a time, or with a commit and the number of the attempt. All others stay.
+      - name: Delete all but the newest of each branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" --jq '.actions_caches[]' |
+            jq -r -s '
+              map(select(.key | startswith("ccache-"))
+                  | .name = (.key | sub("-([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z|[0-9a-f]{40}(-[0-9]+)?)$"; "")))
+              | group_by([.ref, .name])[] | sort_by(.created_at)[:-1][] | "\(.id) \(.key)"' |
+            while read -r id key; do
+              echo "$key"
+              # Another run can have deleted it by now.
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || true
+            done
