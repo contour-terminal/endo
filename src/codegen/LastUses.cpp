@@ -504,11 +504,13 @@ namespace
         {
             // It runs on every way out, on each of which something else is live. So it keeps a value in each
             // local from outside that it reads or changes, and behind it, each way releases what it does not
-            // need.
+            // need. What the endings around it use is kept, too: a check in the part can fail, and then only
+            // they still run. Otherwise the way on would end it, as something that only the failure needs.
             auto const last = expr.children[1];
             auto names = Names {};
             namesIn(last, names);
-            auto const keeps = without(without(either(names.used, names.assigned), names.bound), _lent);
+            auto const own = without(without(either(names.used, names.assigned), names.bound), _lent);
+            auto const keeps = either(own, liveInFailure());
             auto part = Walk { _tree, _result, _lent };
             part._endings = _endings;
             auto const uses = part.before(last, keeps);

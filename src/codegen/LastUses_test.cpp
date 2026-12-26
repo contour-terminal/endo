@@ -350,6 +350,9 @@ class Machine
         throw Broken { "a kind that this test does not know" };
     }
 
+    /// A check that has failed.
+    Any walk(ExprId, Expr const&, UnreachableExpr const&) { throw Stop::Failed; }
+
     Any walk(ExprId, Expr const&, IntExpr const& value) { return { .number = std::stoll(value.value) }; }
 
     Any walk(ExprId, Expr const&, UnitExpr const&) { return {}; }
@@ -643,7 +646,7 @@ class Author
         if (depth <= 0)
             return small();
         auto const next = depth - 1;
-        switch (upTo(19))
+        switch (upTo(20))
         {
             case 0:
             case 1:
@@ -667,6 +670,10 @@ class Author
                                         : _test.add(ContinueExpr {}, _test.unit);
                 return small();
             case 13: return small();
+            case 18:
+                return _test.add(IfExpr {},
+                                 _test.i64,
+                                 { expr(next), expr(next), _test.add(UnreachableExpr {}, _test.i64) });
             default: return block(next);
         }
     }
@@ -1078,6 +1085,21 @@ TEST_CASE("LastUses: small functions, whose answer one can read", "[codegen][cou
         REQUIRE(uses.has_value());
         CHECK(uses->uses.at(given) == LocalUse::Moves);
         CHECK(uses->unused.empty());
+    }
+
+    SECTION("a check in a finally part does not end what the block around it closes")
+    {
+        // let x = …; try … finally (if … then () else fail); and then the block closes x
+        auto const fine = test.nothing();
+        auto const check =
+            test.add(IfExpr {}, test.unit, { test.flag(), fine, test.add(UnreachableExpr {}, test.unit) });
+        auto const guarded = test.add(TryFinallyExpr {}, test.unit, { test.nothing(), check });
+        auto const body = test.block({ test.let(1, test.text()), guarded },
+                                     { { .local = x, .close = BuiltinRef { "close" }, .when = {} } });
+        auto const uses = findLastUses(test.tree, body, {});
+        REQUIRE(uses.has_value());
+        CHECK(uses->atStart.empty());
+        CHECK(uses->afterFinally.empty());
     }
 
     SECTION("a sequence that nobody goes on with holds what it would use")
