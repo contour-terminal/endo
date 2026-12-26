@@ -23,6 +23,41 @@ same tests. Each task can be merged alone. Whoever stops halfway has lost nothin
 | e8 | **The switch:** counted is the default. Both engines run the whole corpus and the random programs, and give the same | all of CI green; the table of the trial, measured with real programs, still meets its limits |
 | e9 | **Today's engine goes**, after a while in which nothing was found | one engine, less code than with two |
 
+## State (26 December 2026)
+
+- **e1 is done**, but for functions inside of a function that use each other. 10^6 random programs count right, and all
+  functions of the library and of the test corpus are supported.
+- **e2 is done:** `heap.wat`. A program can be aborted at each of its calls inside of the heap, which stays whole.
+
+## How e3 is built
+
+**Generic code is told what its values are.** Today, a number in a list is an object of its own that says so, which is why
+a list takes 66 bytes for each element. The trial did without, since its code was written for one type. So a function
+with type parameters gets one more argument for each of them: a description of the type. With it, the function knows
+whether a value has users to count, and how to compare it and make a text of it. A function value keeps the
+descriptions that it needs, as it keeps its captures.
+
+| 1,000,000 elements, one core, ms | Type known | Description passed | |
+|---|---|---|---|
+| `map`, nobody else has the list | 7.1 | 7.4 | 1.05 |
+| `filter` | 12.8 | 13.0 | 1.01 |
+
+Measured while other work ran on the machine, so only the ratio counts. For a list that somebody else has, too, the
+times varied too much to say anything.
+
+Two other ways, and why not: a copy of each function for each type makes programs larger, and the library could not be
+compiled ahead of time. Keeping the objects for numbers gives up most of what the trial has shown.
+
+**A value takes 8 bytes wherever its type is not known**, and has its own size elsewhere: a number as it is, an object as
+its address.
+
+| Step | What | Done when |
+|---|---|---|
+| e3.1 | Descriptions of types, and what `==`, `compare` and texts do with them | the same results as today's engine for random values of random types |
+| e3.2 | Functions, numbers, `if`, loops, tuples and lists, for programs that need nothing else. Others are refused with the reason | `map`, `filter` and `tree` of the trial, written in Endo, run on both engines |
+| e3.3 | Texts, options, results, records and unions; the library | the test corpus for these, on both engines |
+| e3.4 | The table of the trial again, with these compiled programs | the limits still hold, or it stops here |
+
 ## What would stop it
 
 Checked after e3, with real compiled programs in place of those written by hand:
