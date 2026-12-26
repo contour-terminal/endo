@@ -33,13 +33,16 @@ namespace
 enum class Mistake : uint8_t
 {
     None,
-    MovesTwice,   ///< Each use moves.
-    NoStart,      ///< Paths release nothing at their start.
-    NoSkip,       ///< Nothing is released where something is passed by.
-    NoRefusal,    ///< Nothing is released when a guard is false.
-    NoUnused,     ///< A value that nobody uses is kept.
-    NoLeftBehind, ///< Exits forget the operands that wait.
-    CapturesMove, ///< A function value takes what is still used.
+    MovesTwice,     ///< Each use moves.
+    NoStart,        ///< Paths release nothing at their start.
+    NoSkip,         ///< Nothing is released where something is passed by.
+    NoRefusal,      ///< Nothing is released when a guard is false.
+    NoUnused,       ///< A value that nobody uses is kept.
+    NoLeftBehind,   ///< Exits forget the operands that wait.
+    NoAfterExit,    ///< Nothing is released after the `finally` parts that an exit passes.
+    NoAfterFinally, ///< Nothing is released after a `finally` part.
+    KeepsItself,    ///< A recursive function counts itself.
+    CapturesMove,   ///< A function value takes what is still used.
 };
 
 /// How a program ends, besides with a value.
@@ -66,10 +69,11 @@ struct Any
 
 struct Object
 {
-    std::vector<Any> parts;  ///< Of a tuple its elements, of a function what it keeps.
-    ExprId lambda {};        ///< Of a function: its code.
-    bool isFunction = false; ///< What it is.
-    int64_t users = 1;       ///< By the pass.
+    std::vector<Any> parts;        ///< Of a tuple its elements, of a function what it keeps.
+    ExprId lambda {};              ///< Of a function: its code.
+    bool isFunction = false;       ///< What it is.
+    std::optional<LocalId> itself; ///< Of a recursive function: its name.
+    int64_t users = 1;             ///< By the pass.
 };
 
 /// @return The value as a text, which is the same for both ways to run.
@@ -87,14 +91,17 @@ std::string describe(Any const& value)
 
 struct Break
 {
+    ExprId from {};
 };
 
 struct Continue
 {
+    ExprId from {};
 };
 
 struct Exit
 {
+    ExprId from {};
     std::optional<TryId> target;
     Any value;
 };
@@ -111,6 +118,8 @@ class Machine
     Any function(ExprId body, std::map<LocalId, Any> locals)
     {
         auto const around = std::exchange(_waiting, {});
+        if (++_depth > 100)
+            throw Stop::TooLong;
         auto frame = std::exchange(_locals, std::move(locals));
         auto result = Any {};
         try
@@ -121,8 +130,10 @@ class Machine
         {
             if (exit.target)
                 throw Broken { "an exit without its handler" };
+            landed(exit.from);
             result = exit.value;
         }
+        --_depth;
         _locals = std::move(frame);
         _waiting = around;
         return result;
@@ -188,6 +199,13 @@ class Machine
         if (_uses != nullptr)
             releaseLocals(_uses->atStart, id, Mistake::NoStart);
         return run(id);
+    }
+
+    /// An exit has come to where it goes.
+    void landed(ExprId from)
+    {
+        if (_uses != nullptr)
+            releaseLocals(_uses->afterExit, from, Mistake::NoAfterExit);
     }
 
     void skipped(ExprId id)
@@ -299,13 +317,15 @@ class Machine
         {
             release(path(body));
         }
-        catch (Break const&)
+        catch (Break const& exit)
         {
+            landed(exit.from);
             _waiting.resize(waiting);
             return false;
         }
-        catch (Continue const&)
+        catch (Continue const& exit)
         {
+            landed(exit.from);
             _waiting.resize(waiting);
         }
         return true;
@@ -343,15 +363,86 @@ class Machine
 
     Any walk(ExprId, Expr const& expr, TupleExpr const&) { return make(operands(expr.children)); }
 
-    Any walk(ExprId, Expr const& expr, BlockExpr const&)
+    Any walk(ExprId, Expr const& expr, BlockExpr const& block)
     {
-        auto last = Any {};
-        for (auto const child: expr.children)
+        auto closing = std::vector<LocalId> {}; // what has its value by now
+        auto const close = [&] {
+            for (auto const local: closing | std::views::reverse)
+                if (_uses != nullptr)
+                    release(taken(local));
+        };
+        try
         {
-            release(last);
-            last = run(child);
+            auto last = Any {};
+            for (auto const child: expr.children)
+            {
+                release(last);
+                last = run(child);
+                if (auto const* const let = std::get_if<LetExpr>(&_tree.expr(child).kind))
+                    if (std::ranges::find(block.cleanup, let->local, &LocalCleanup::local)
+                        != block.cleanup.end())
+                        closing.push_back(let->local);
+            }
+            close();
+            return last;
         }
-        return last;
+        catch (Break const&)
+        {
+            close();
+            throw;
+        }
+        catch (Continue const&)
+        {
+            close();
+            throw;
+        }
+        catch (Exit const&)
+        {
+            close();
+            throw;
+        }
+    }
+
+    Any walk(ExprId id, Expr const& expr, TryFinallyExpr const&)
+    {
+        auto const last = [&] {
+            release(run(expr.children[1]));
+        };
+        auto result = Any {};
+        try
+        {
+            result = run(expr.children[0]);
+        }
+        catch (Break const&)
+        {
+            last();
+            throw;
+        }
+        catch (Continue const&)
+        {
+            last();
+            throw;
+        }
+        catch (Exit const&)
+        {
+            last();
+            throw;
+        }
+        last();
+        if (_uses != nullptr)
+            releaseLocals(_uses->afterFinally, id, Mistake::NoAfterFinally);
+        return result;
+    }
+
+    Any walk(ExprId id, Expr const& expr, LetRecExpr const& functions)
+    {
+        auto const name = functions.names.front().local;
+        _itself = name;
+        auto value = run(expr.children.front());
+        if (_uses == nullptr)
+            _locals.erase(name);
+        bind(id, name, std::move(value));
+        return {};
     }
 
     Any walk(ExprId id, Expr const& expr, LetExpr const& let)
@@ -398,6 +489,7 @@ class Machine
         {
             if (exit.target != handled.number)
                 throw;
+            landed(exit.from);
             _waiting.resize(waiting);
             return arms(handled.arms, id, exit.value);
         }
@@ -407,19 +499,19 @@ class Machine
     {
         auto value = run(expr.children.front());
         leave(id);
-        throw Exit { .target = exit.target, .value = std::move(value) };
+        throw Exit { .from = id, .target = exit.target, .value = std::move(value) };
     }
 
     Any walk(ExprId id, Expr const&, BreakExpr const&)
     {
         leave(id);
-        throw Break {};
+        throw Break { id };
     }
 
     Any walk(ExprId id, Expr const&, ContinueExpr const&)
     {
         leave(id);
-        throw Continue {};
+        throw Continue { id };
     }
 
     Any walk(ExprId id, Expr const& expr, WhileExpr const&)
@@ -470,9 +562,17 @@ class Machine
     Any walk(ExprId id, Expr const&, LambdaExpr const& lambda)
     {
         auto kept = std::vector<Any> {};
+        auto const itself = std::exchange(_itself, std::nullopt);
         for (auto const index: std::views::iota(std::size_t { 0 }, lambda.captures.size()))
         {
             auto const local = lambda.captures[index];
+            if (local == itself)
+            {
+                if (_uses != nullptr && _uses->captures.at(id)[index] != LocalUse::Itself)
+                    throw Broken { "a function keeps itself" };
+                kept.emplace_back();
+                continue;
+            }
             auto const moves =
                 _uses != nullptr
                 && (_uses->captures.at(id)[index] == LocalUse::Moves || _mistake == Mistake::CapturesMove);
@@ -484,6 +584,9 @@ class Machine
         auto made = make(std::move(kept));
         made.object->isFunction = true;
         made.object->lambda = id;
+        made.object->itself = itself;
+        if (_mistake == Mistake::KeepsItself && itself)
+            ++made.object->users;
         return made;
     }
 
@@ -498,7 +601,9 @@ class Machine
         auto const& lambda = std::get<LambdaExpr>(code.kind);
         auto locals = std::map<LocalId, Any> { { lambda.params.front().local, values.back() } };
         for (auto const index: std::views::iota(std::size_t { 0 }, lambda.captures.size()))
-            locals.insert_or_assign(lambda.captures[index], function.object->parts[index]);
+            locals.insert_or_assign(
+                lambda.captures[index],
+                lambda.captures[index] == function.object->itself ? function : function.object->parts[index]);
         auto result = this->function(code.children.front(), std::move(locals));
         release(function);
         return result;
@@ -511,6 +616,8 @@ class Machine
     std::vector<std::pair<ExprId, Any>> _waiting;
     int64_t _objects = 0;
     int64_t _steps = 0;
+    int _depth = 0;
+    std::optional<LocalId> _itself; ///< The name of the recursive function that comes next.
 };
 
 /// Writes random functions. They need not have right types: what makes no sense ends the program.
@@ -524,7 +631,7 @@ class Author
         if (depth <= 0)
             return small();
         auto const next = depth - 1;
-        switch (upTo(17))
+        switch (upTo(19))
         {
             case 0:
             case 1:
@@ -534,7 +641,11 @@ class Author
             case 5: return _test.matchOf(expr(next), arms(next), _test.i64);
             case 6: return _test.add(AndExpr {}, _test.i64, { expr(next), expr(next) });
             case 7: return handled(next);
-            case 8: return _test.add(ExitWithExpr { .target = handler() }, _test.i64, { expr(next) });
+            case 17: return withFinally(next);
+            case 8:
+                if (_isLast)
+                    return small();
+                return _test.add(ExitWithExpr { .target = handler() }, _test.i64, { expr(next) });
             case 9: return lambda(next);
             case 10:
             case 11: return _test.add(CallIndirectExpr {}, _test.i64, { called(next), expr(next) });
@@ -604,8 +715,35 @@ class Author
             TryWithExpr { .number = number, .catches = _test.i64, .arms = arms(depth) }, _test.i64, { body });
     }
 
+    /// The `finally` part changes nothing outside of it and is not left.
+    ExprId withFinally(int depth)
+    {
+        auto const body = expr(depth);
+        auto const loops = std::exchange(_loops, 0);
+        auto const handlers = std::exchange(_handlers, {});
+        auto const changing = std::exchange(_mutable, {});
+        auto const isLast = std::exchange(_isLast, true);
+        auto const last = expr(depth);
+        _loops = loops;
+        _handlers = handlers;
+        _mutable = changing;
+        _isLast = isLast;
+        return _test.add(TryFinallyExpr {}, _test.i64, { body, last });
+    }
+
+    ExprId recursive(int depth)
+    {
+        auto const name = _next++;
+        _names.push_back(name);
+        _fixed.push_back(name);
+        return _test.add(LetRecExpr { .names = { { .local = LocalId { name }, .name = "f" } } },
+                         _test.unit,
+                         { lambda(depth) });
+    }
+
     ExprId lambda(int depth)
     {
+        auto const isLast = std::exchange(_isLast, false);
         auto const names = std::exchange(_names, _fixed);
         auto const fixed = _fixed;
         auto const loops = std::exchange(_loops, 0);
@@ -618,6 +756,7 @@ class Author
         _fixed = fixed;
         _loops = loops;
         _handlers = handlers;
+        _isLast = isLast;
         auto captures = std::vector<LocalId> {};
         for (auto const name: used(body))
             if (std::ranges::find(fixed, static_cast<uint32_t>(name)) != fixed.end())
@@ -653,7 +792,7 @@ class Author
 
     ExprId statement(int depth)
     {
-        switch (upTo(7))
+        switch (upTo(8))
         {
             case 0:
             case 1:
@@ -675,6 +814,7 @@ class Author
                                      { expr(depth) });
                 return expr(depth);
             case 4: return loop(depth);
+            case 5: return recursive(depth);
             default: return expr(depth);
         }
     }
@@ -722,12 +862,18 @@ class Author
         auto const names = _names;
         auto const fixed = _fixed;
         auto children = std::vector<ExprId> {};
+        auto cleanup = std::vector<LocalCleanup> {};
         for ([[maybe_unused]] auto const each: std::views::iota(uint32_t { 0 }, 1 + upTo(3)))
+        {
             children.push_back(statement(depth));
+            if (auto const* const let = std::get_if<LetExpr>(&_test.tree.expr(children.back()).kind);
+                let != nullptr && !let->isMutable && upTo(3) == 0)
+                cleanup.push_back({ .local = let->local, .close = BuiltinRef { "close" }, .when = {} });
+        }
         children.push_back(expr(depth));
         _names = names;
         _fixed = fixed;
-        return _test.block(std::move(children));
+        return _test.block(std::move(children), std::move(cleanup));
     }
 
     TestTree& _test;
@@ -739,6 +885,7 @@ class Author
     std::vector<uint32_t> _fixed;   ///< Those that a function value can keep.
     std::vector<uint32_t> _mutable; ///< All that can change.
     std::vector<TryId> _handlers;
+    bool _isLast = false; ///< Whether this is in a `finally` part, which nothing leaves.
 };
 
 /// What came out of one random program.
@@ -814,6 +961,9 @@ TEST_CASE("LastUses: the random programs find mistakes", "[codegen][counting]")
                                   Mistake::NoRefusal,
                                   Mistake::NoUnused,
                                   Mistake::NoLeftBehind,
+                                  Mistake::NoAfterExit,
+                                  Mistake::NoAfterFinally,
+                                  Mistake::KeepsItself,
                                   Mistake::CapturesMove);
     CAPTURE(static_cast<int>(mistake));
     CHECK(std::ranges::any_of(std::views::iota(uint32_t { 0 }, uint32_t { 20'000 }),
@@ -865,9 +1015,21 @@ TEST_CASE("LastUses: small functions, whose answer one can read", "[codegen][cou
 
     SECTION("what is not supported is named")
     {
-        auto const body = test.add(TryFinallyExpr {}, test.unit, { test.nothing(), test.nothing() });
-        auto const uses = findLastUses(test.tree, test.block({ body }), {});
+        auto const assign = test.add(AssignExpr { .target = LocalRef { x } }, test.unit, { test.nothing() });
+        auto const body = test.add(TryFinallyExpr {}, test.unit, { test.nothing(), assign });
+        auto const uses = findLastUses(test.tree, test.block({ body }), { x });
         REQUIRE_FALSE(uses.has_value());
         CHECK(uses.error().expr == body);
+    }
+
+    SECTION("a sequence that nobody goes on with holds what it would use")
+    {
+        auto const yield = test.add(YieldExpr {}, test.unit, { test.nothing() });
+        auto const body = test.block({ test.let(2, test.text()), yield, test.local(2, test.str) });
+        auto const seq = test.add(SeqExpr { .captures = {} }, test.seq(test.unit), { body });
+        auto const uses = findLastUses(test.tree, seq, {});
+        REQUIRE(uses.has_value());
+        CHECK(uses->whenAbandoned.at(yield).locals == Locals { LocalId { 2 } });
+        CHECK(uses->whenAbandoned.at(yield).operands.empty());
     }
 }
