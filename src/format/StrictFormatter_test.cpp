@@ -527,6 +527,19 @@ TEST_CASE("StrictFormatter: no keyword goes behind a command on its line", "[for
     });
 }
 
+TEST_CASE("StrictFormatter: a comment in front of the braces of a record stays there", "[format]")
+{
+    constexpr auto Above =
+        "type W =\n    # above\n    {\n        f1: str;\n        # between\n        f2: str\n    }\n";
+    constexpr auto Behind = "type W = # behind\n    {\n        f1: str\n    }\n";
+    check({
+        { "above", "type W =\n    # above\n    { f1: str\n      # between\n      f2: str }\n", Above },
+        { "above, formatted", Above, Above },
+        { "behind", "type W = # behind\n    { f1: str }\n", Behind },
+        { "behind, formatted", Behind, Behind },
+    });
+}
+
 TEST_CASE("StrictFormatter: a brace stays behind the word in front of it", "[format]")
 {
     check({

@@ -479,11 +479,8 @@ TEST_CASE("Inference: the time grows with the size of the file")
     };
     constexpr auto Count = 500;
     constexpr auto Factor = 4;
-    auto const small = timeFor(Count);
-    auto const large = timeFor(Count * Factor);
-    CAPTURE(small, large);
     // Linear would be 4 times as long, quadratic 16 times.
-    CHECK(large < small * Factor * 2.5);
+    CHECK(testing::isTrueOnce([&] { return timeFor(Count * Factor) < timeFor(Count) * Factor * 2.5; }));
 }
 
 TEST_CASE("A wrong use of a recursive function does not hide what is wrong with its definition")

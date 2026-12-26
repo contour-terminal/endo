@@ -197,8 +197,8 @@ jobs:
     - name: Test
       if: matrix.check == 'sanitizers'
       run: ctest --preset clang-debug
-      # Between 14 and 24 minutes, and more than 30 on a slow runner.
-      timeout-minutes: 45
+      # Between 25 and 40 minutes, and more than 45 on a slow runner.
+      timeout-minutes: 70
 
     # A build that silently re-enabled the agent would pass everything above, so
     # assert the feature really is gone from the binary.

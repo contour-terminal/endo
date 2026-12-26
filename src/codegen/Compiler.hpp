@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include <codegen/CompiledModule.hpp>
+#include <codegen/LastUses.hpp>
 #include <typedtree/Tree.hpp>
 
 namespace endo::codegen
@@ -42,13 +43,18 @@ enum class ValueMemory : uint8_t
     typedtree::ProofTable const& proofs,
     InterruptChecks interrupts = InterruptChecks::InLongRuns);
 
-/// The same for a program whose values are counted, and not collected; see Counted.hpp. No program uses it
-/// yet, and it refuses most of them, with an error of the kind CompileErrorKind::NotSupported.
+/// The same for a program whose values are counted, and not collected; see Counted.hpp. What it cannot do
+/// gives an error of the kind CompileErrorKind::NotSupported.
 /// @param tree The tree.
 /// @param proofs Which of its marks are proven.
+/// @param end When the locals let go of their values.
+/// @param interrupts Where the program asks for Ctrl-C.
 /// @return The module; or why the tree cannot be compiled.
-[[nodiscard]] std::expected<CompiledModule, CompileError> compileCounted(typedtree::Tree const& tree,
-                                                                         typedtree::ProofTable const& proofs);
+[[nodiscard]] std::expected<CompiledModule, CompileError> compileCounted(
+    typedtree::Tree const& tree,
+    typedtree::ProofTable const& proofs,
+    ValueEnd end = ValueEnd::WithLastUse,
+    InterruptChecks interrupts = InterruptChecks::InLongRuns);
 
 /// The name that compileQuestion() exports the function as. No name in the source has a `#`.
 inline constexpr auto QuestionName = std::string_view { "#question" };
@@ -68,10 +74,13 @@ struct Question
 /// Compiles a tree so that a debugger can call a function of it, and set the top-level values that the
 /// function uses. The function takes its parameters that are no `unit` one after the other.
 /// @param tree The tree.
-/// @param function A top-level function.
+/// @param function A top-level function. If values are counted, it takes over its arguments, and the caller
+/// owns
+///                 the result.
+/// @param memory Where the program keeps its values.
 /// @return The module; or why the tree cannot be compiled.
-[[nodiscard]] std::expected<Question, CompileError> compileQuestion(typedtree::Tree const& tree,
-                                                                    typedtree::BindingId function);
+[[nodiscard]] std::expected<Question, CompileError> compileQuestion(
+    typedtree::Tree const& tree, typedtree::BindingId function, ValueMemory memory = ValueMemory::Collected);
 
 /// Compiles a file of the library that is written in Endo, for programs that use its functions.
 /// @param tree The tree of the file.

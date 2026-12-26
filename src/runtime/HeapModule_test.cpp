@@ -172,12 +172,14 @@ class Heap
             (global $countdown (export "countdown") (mut i32) (i32.const 100))
             (func (export "check") (global.set $countdown (i32.const 100)))
             (global (export "era") (mut i32) (i32.const 1))
+            (global (export "looking") (mut i32) (i32.const 0))
             (tag (export "failure") (param i32 i32))))"));
         auto const asked = _store->instantiate(counting, imports);
         REQUIRE(asked.has_value());
         imports.define("runtime", "countdown", *asked->global("countdown"));
         imports.define("runtime", "check", *asked->function("check"));
         imports.define("runtime", "era", *asked->global("era"));
+        imports.define("runtime", "looking", *asked->global("looking"));
         imports.define("runtime", "failure", *asked->tag("failure"));
         imports.define("heap", "memory", *_memory);
         for (auto const* const name: { "make", "make_cell", "make_bytes", "keep", "release" })

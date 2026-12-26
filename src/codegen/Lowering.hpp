@@ -319,13 +319,18 @@ class ModuleContext
         FunctionRef function {};                   ///< The function of the module.
         VariablePlace place;                       ///< Where it lives there.
         std::string_view runtimeType;              ///< As in Representation.
+        std::vector<uint32_t> descriptions;        ///< See DebugVariable::descriptions.
     };
 
     /// Notes where a local lives, for a debugger.
     /// @param local The local.
     /// @param code The function of the module.
     /// @param storage Where it lives.
-    void noteLocal(typedtree::LocalId local, FunctionBuilder const& code, LocalStorage const& storage);
+    /// @param descriptions Where the function has the descriptions of its type variables.
+    void noteLocal(typedtree::LocalId local,
+                   FunctionBuilder const& code,
+                   LocalStorage const& storage,
+                   std::span<Local const> descriptions);
 
     /// @return What noteLocal() was told, in that order.
     [[nodiscard]] std::span<BoundLocal const> boundLocals() const noexcept { return _boundLocals; }

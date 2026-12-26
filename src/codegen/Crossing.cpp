@@ -1372,6 +1372,8 @@ Lowered lowerForIsland(Lowering& lowering, ExprId id)
 {
     auto const scope = ModeScope { lowering.module(), ValueMode::Counted };
     return lowering.lower(id).transform([&] {
+        // The work of the node only begins behind all of its operands.
+        auto const added = lowering.code().adding();
         lowering.letGo(id);
         toCollected(lowering, lowering.expr(id).type);
     });

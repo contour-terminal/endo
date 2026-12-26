@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <codegen/Compiler.hpp>
+
 /// @file DebugSession.hpp
 /// A program that runs under a debugger, as the one sees it who talks to the user: an editor's protocol, or a
 /// test. Nothing here knows of a protocol, of WebAssembly, or of Isoline.
@@ -43,6 +45,8 @@ struct LaunchOptions
     std::vector<std::string> arguments;               ///< What the program sees as `args`.
     std::vector<std::filesystem::path> moduleFolders; ///< Where modules are looked for besides.
     StopAtStart stopAtStart = StopAtStart::No;        ///< Whether to stop before the first line.
+    /// Where it keeps its values. One that cannot count them has them collected in any case.
+    codegen::ValueMemory memory = codegen::ValueMemory::Counted;
 };
 
 /// Why a program is stopped.

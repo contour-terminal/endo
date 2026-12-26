@@ -27,6 +27,13 @@ inline constexpr auto FirstAddress = uint32_t { 256 };
 inline constexpr auto HeadSlot = std::size_t { 0 };
 inline constexpr auto TailSlot = std::size_t { 1 };
 
+/// @param runtimeType A Representation::runtimeType.
+/// @return Whether it is one of the layout Counted.
+[[nodiscard]] constexpr bool isCountedType(std::string_view runtimeType) noexcept
+{
+    return runtimeType == CountedType || runtimeType == CountedText || runtimeType == CountedBigint;
+}
+
 inline constexpr auto CountedRepresentation =
     Representation { .layout = Layout::Counted, .value = wasm::I32, .runtimeType = CountedType };
 

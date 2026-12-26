@@ -235,16 +235,16 @@ Lowered SequenceCode::write(std::span<LocalId const> captures,
     auto& code = _lowering.code();
     _goesOnAt = code.local(wasm::I32);
     auto const isFetched = code.local(wasm::I32);
+    // Known first, as a debugger needs them for the captures, but behind those in the frame.
+    auto known = std::vector<Local> {};
+    for ([[maybe_unused]] auto const index: std::views::iota(std::size_t { 0 }, descriptions))
+        known.push_back(code.local(wasm::I32));
+    _lowering.setDescriptions(known);
     for (auto const& [local, representation]: std::views::zip(captures, representations))
         if (auto const place = _lowering.declareLocal(local, {}, representation).local())
             _slots.emplace_back(*place, representation, Owner::Frame);
-    auto known = std::vector<Local> {};
-    for ([[maybe_unused]] auto const index: std::views::iota(std::size_t { 0 }, descriptions))
-    {
-        known.push_back(code.local(wasm::I32));
-        _slots.emplace_back(known.back(), PlainNumber, Owner::Frame);
-    }
-    _lowering.setDescriptions(std::move(known));
+    for (auto const local: known)
+        _slots.emplace_back(local, PlainNumber, Owner::Frame);
 
     // What the frame holds is only known when the body is written, so that is fetched behind it.
     return _lowering.countdown()

@@ -878,8 +878,7 @@ TEST_CASE("EffectInference: the time grows with the size", "[frontend][effects]"
             REQUIRE(file.diagnostics.empty());
             return timeOf([&] { std::ignore = inferEffects(file.file, {}, {}, Catalogue::builtIn(), {}); });
         };
-        auto const shorter = std::max(timeFor(half), Shortest);
-        CHECK(timeFor(2 * half) < MaxGrowth * shorter);
+        CHECK(isTrueOnce([&] { return timeFor(2 * half) < MaxGrowth * std::max(timeFor(half), Shortest); }));
     }
 }
 

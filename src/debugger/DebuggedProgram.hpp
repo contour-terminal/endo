@@ -179,9 +179,17 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
     /// @return The stop, if it is to stop for it.
     [[nodiscard]] std::optional<Stop> reach(isoline::debug::PausedGuest& guest, CountedCheck& counted);
 
+    /// What an expression has given.
+    struct Computed
+    {
+        RawValue value; ///< The value. If it is counted, whoever gets it owns it.
+        std::vector<uint32_t>
+            descriptions; ///< See TypeOfValue::descriptions, for the type of the expression.
+    };
+
     /// Computes an expression for a frame, by its place in PausedGuest::frames().
     /// @return Its value, as long as the innermost api::RootScope; or why there is none.
-    [[nodiscard]] std::expected<RawValue, std::string> compute(isoline::debug::PausedGuest& guest,
+    [[nodiscard]] std::expected<Computed, std::string> compute(isoline::debug::PausedGuest& guest,
                                                                uint32_t frame,
                                                                Expression& expression);
 
@@ -239,6 +247,9 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
     /// Ends every VariablesId. The program can go on only then, since the groups hold its values.
     void forgetVariables();
 
+    /// Takes the user from a counted value that the debugger has had. Does nothing for others.
+    void release(isoline::debug::PausedGuest& guest, RawValue const& value) const;
+
     DebugSurroundings _surroundings;
     LaunchOptions _options;
     program::Program _program;
@@ -264,6 +275,7 @@ class DebuggedProgram final: public IDebugSession, private isoline::debug::IDebu
     runtime::Session* _session = nullptr;        ///< There as long as _access.
     std::vector<VariablesGroup> _groups;         ///< What the user can ask for at this stop.
     uint32_t _firstGroup = 1;                    ///< The VariablesId of the first one; never used again.
+    std::vector<RawValue> _results;              ///< The counted values of expressions, until it goes on.
 
     isoline::debug::Debugger _debugger; ///< Outlives the thread, whose session uses it.
     std::thread _thread;                ///< Runs the program; the destructor waits for it.

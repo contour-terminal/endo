@@ -683,12 +683,18 @@ ExprId Lowerer::checkedRound(syntax::Stmt const& statement, syntax::For const& l
 
 ExprId Lowerer::loopOver(LoopHead const& head, SourceRange place, std::function<ExprId()> const& lowerBody)
 {
-    auto const* source = &head.source;
-    while (auto const* const paren = std::get_if<syntax::Paren>(&source->node))
-        source = paren->inner.get();
+    auto const withoutParentheses = [](syntax::Expr const* expr) {
+        while (auto const* const paren = std::get_if<syntax::Paren>(&expr->node))
+            expr = paren->inner.get();
+        return expr;
+    };
+    auto const* source = withoutParentheses(&head.source);
 
-    // A range of numbers is counted, without a list.
-    auto const* const range = std::get_if<syntax::Range>(&source->node);
+    // A range of numbers is counted, without a list, also if it is written as one: `[1..n]`.
+    auto const* const list = std::get_if<syntax::List>(&source->node);
+    auto const* const only =
+        list != nullptr && list->elements.size() == 1 ? list->elements.front().get() : source;
+    auto const* const range = std::get_if<syntax::Range>(&only->node);
     auto const isCounted = range != nullptr && !isText(typeOf(*range->first));
     auto children = std::vector<ExprId> {};
     if (isCounted)

@@ -34,4 +34,7 @@ class NotCountedYet: public std::runtime_error
 /// @param path The first expression of the path.
 void releaseAtStart(Lowering& lowering, typedtree::ExprId path);
 
+/// Releases what LastUses::atEnd says of an expression, whose value is on the stack.
+void releaseAtEnd(Lowering& lowering, typedtree::ExprId expr);
+
 } // namespace endo::codegen

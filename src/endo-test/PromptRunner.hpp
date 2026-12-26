@@ -16,6 +16,6 @@ namespace endo::test
 /// @param memory Where the lines keep their values.
 /// @return The result.
 [[nodiscard]] TestResult runAtPrompt(TestFile const& testFile,
-                                     codegen::ValueMemory memory = codegen::ValueMemory::Collected);
+                                     codegen::ValueMemory memory = codegen::ValueMemory::Counted);
 
 } // namespace endo::test

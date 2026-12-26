@@ -87,6 +87,10 @@ runs, in ms. "Own" are programs that bring their functions with them.
 No program is slower than 1.2 times what it is today. Not measured yet, as it does not compile yet: sequences, threads, and
 programs that change top-level values. A cell of a list is not used again in place yet, except by `turned`.
 
+**Buffers and threads**, measured on a busy machine: adding up 2,000,000 numbers takes 0.24 s and 49 MB with a `Buffer`,
+and 0.37 s and 156 MB with a list. 100,000,000 rounds of a loop, spread with `Thread.map`, take 0.92 s on one thread,
+0.50 s on two, 0.29 s on four and 0.21 s on eight.
+
 ### Islands
 
 What the host and the runtime do is not written again. Such an expression is an **island**: its operands are computed with
@@ -95,9 +99,9 @@ right for every expression that computes something from its operands. It is slow
 rules of its own. A value whose type is not known crosses by functions that its description names. A function value gets
 into the runtime inside of one of today, and only where a table says that this is safe.
 
-`endo-test --counted` runs the test collection this way, the prompt and threads included. On 26 December, all
-programs of the collection gave the right result. What is still refused is rare, such as a record with more than 16
-fields: a script that has one is compiled for today's memory, until e9.
+`endo-test` runs the test collection this way, the prompt and threads included, and `endo-test --collected` with today's
+memory. What is still refused is rare, such as a type with more than 254 cases: a script that has one is compiled for
+today's memory, until e9.
 
 The switch had two steps: **scripts first, then the prompt**, whose values all live in one kind of memory, so no single
 line can fall back. `--memory=collected` gives both today's memory. The debugger reads values out of today's memory and
@@ -124,6 +128,35 @@ A line typed at the prompt takes up to 1.4 ms longer, as more code is compiled f
 
 What is refused: a type with more than 254 cases, and a function value with more than 12 arguments. A script then runs
 with today's memory; the prompt says so.
+
+### The debugger
+
+It runs programs with counted values, too, and those that cannot count them with today's memory. For that it has:
+
+1. **A build in which each value lives until its name ends** (`ValueEnd::WithItsName`), as whoever has stopped in a block
+   wants to see its variables. Tail calls stay tail calls: they release everything right before the jump. With this mode
+   for all code, the library included, the test collection and 2,000 random programs gave the same results.
+2. **A reader for values in linear memory** (`CountedReader`), which goes by the types in the debug tables. For a value
+   of a type variable, the program itself makes a copy that the reader of collected values understands, by the function
+   that the description of the type names.
+3. **Expressions** take over their arguments, so the debugger gives each of those another user first, and ends the result
+   when the program goes on. If the result has a type that only the program knows, it is never freed.
+
+The tests of the debugger run with both kinds of memory and expect the same.
+
+### What the old engine is still for (e9)
+
+It goes in this order, once the nightly random programs have found nothing for a while:
+
+- **Programs that cannot count their values:** a type with more than 254 cases, and a function value with more than 12
+  arguments. Either both get possible, or `endo check` refuses them with a reason.
+- **The playground** compiles for collected values. The memory of counted ones is a shared one, which a browser only
+  allows on pages with two special headers, and GitHub Pages cannot send those. So it needs a `memory.wat` without
+  sharing, as it has only one thread.
+- **`--memory=collected` and the second copy of the library** go then, and with them the tests that run twice.
+- **The runtime itself stays on collected values for longer:** printing, commands, files and all else in runtime.wat and
+  in C++ get copies, see "Islands". Those cost time only at the border, and no program keeps them. Moving it is a
+  project of its own, and only worth it if a measurement shows that the copies matter.
 
 ### Values in a circle (f)
 

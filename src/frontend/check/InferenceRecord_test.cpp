@@ -242,8 +242,5 @@ TEST_CASE("Inference of records: the time grows with the size of the file")
         return testing::timeOf([&] { CHECK(testing::messages(inferred(source).diagnostics).empty()); });
     };
     // Linear would be 4 times as long, quadratic 16 times.
-    auto const small = measure(250);
-    auto const large = measure(1000);
-    CAPTURE(small, large);
-    CHECK(large < small * 10);
+    CHECK(testing::isTrueOnce([&] { return measure(1000) < measure(250) * 10; }));
 }

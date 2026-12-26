@@ -466,6 +466,7 @@ if(ENDO_TESTING)
         ENDO_STRICT_TESTS_DIR="${CMAKE_SOURCE_DIR}/tests"
         ENDO_TYPED_TREES_DIR="${CMAKE_SOURCE_DIR}/src/typedtree/testdata")
     add_test(NAME test-endo-frontend COMMAND test-endo-frontend)
+    set_tests_properties(test-endo-frontend PROPERTIES COST 800)
     enable_sanitizers(test-endo-frontend)
     enable_clang_tidy(test-endo-frontend)
 endif()

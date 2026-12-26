@@ -54,7 +54,7 @@ void printUsage(char const* progName)
     std::cout << "  --list               List test files without running\n";
     std::cout << "  --shard <i>/<n>      Run only the i-th of n parts; each test is in exactly one\n";
     std::cout
-        << "  --counted            Run programs with counted values; what is not supported yet is skipped\n"
+        << "  --collected          Run programs with collected values, as those that cannot count them do\n"
         << "  --write-skipped      Write the lists skipped.txt of the isoline mode anew; runs all tests\n";
     std::cout << "  -h, --help           Show this help\n";
     std::cout << R"(
@@ -117,9 +117,9 @@ struct CliOptions
     bool listOnly = false;
     bool writeSkipped =
         false; ///< Whether to write the lists of skipped tests instead of comparing with them.
-    /// Where programs keep their values. If they are counted, what is skipped is not compared with the lists.
-    endo::codegen::ValueMemory memory = endo::codegen::ValueMemory::Collected;
-    endo::test::Shard shard; ///< The part of the tests to run; all if not given.
+    endo::codegen::ValueMemory memory =
+        endo::codegen::ValueMemory::Counted; ///< Where programs keep their values.
+    endo::test::Shard shard;                 ///< The part of the tests to run; all if not given.
     std::vector<std::string> filters;
 };
 
@@ -192,9 +192,9 @@ struct CliOptions
             }
             opts.shard = *shard;
         }
-        else if (arg == "--counted")
+        else if (arg == "--collected")
         {
-            opts.memory = endo::codegen::ValueMemory::Counted;
+            opts.memory = endo::codegen::ValueMemory::Collected;
         }
         else if (arg == "--write-skipped")
         {
@@ -315,7 +315,7 @@ int main(int argc, char* argv[])
     for (size_t i = 0; i < parsedTests.size(); ++i)
     {
         auto result = endo::test::TestExecutor::run(parsedTests[i], opts->memory);
-        if (!opts->writeSkipped && opts->memory == endo::codegen::ValueMemory::Collected)
+        if (!opts->writeSkipped)
             result = skipLists->judge(std::move(result));
         reporter.reportResult(result, i + 1);
         results.push_back(std::move(result));

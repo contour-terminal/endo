@@ -172,13 +172,14 @@ namespace
     [[nodiscard]] std::expected<Program, Rejection> generate(std::span<frontend::CheckResult const> files,
                                                              std::span<typedtree::ProofTable const> known,
                                                              LibraryModules& library,
-                                                             codegen::InterruptChecks interrupts)
+                                                             codegen::InterruptChecks interrupts,
+                                                             codegen::ValueEnd end)
     {
         auto compiled = std::vector<codegen::CompiledModule> {};
         for (auto const& [file, table]: std::views::zip(files, known))
         {
             auto module = library.memory() == codegen::ValueMemory::Counted
-                              ? codegen::compileCounted(*file.tree, table)
+                              ? codegen::compileCounted(*file.tree, table, end, interrupts)
                               : codegen::compile(*file.tree, table, interrupts);
             if (!module)
                 return std::unexpected { rejectionOf(std::move(module).error(), file.file) };
@@ -201,7 +202,8 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
                                           Libraries libraries,
                                           frontend::EffectChecks effects,
                                           codegen::InterruptChecks interrupts,
-                                          ProofRequest const& proofs)
+                                          ProofRequest const& proofs,
+                                          codegen::ValueEnd end)
 {
     auto files = checkAll(path, std::move(source), modules, effects);
     auto reported = std::vector<Diagnostic> {};
@@ -235,9 +237,9 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
     auto known = *std::move(proven);
     if (proofs.choice.checks != proving::ProvenChecks::Omitted)
         std::ranges::fill(known, typedtree::ProofTable {});
-    auto program = generate(files, known, *libraries.preferred, interrupts);
+    auto program = generate(files, known, *libraries.preferred, interrupts, end);
     if (!program && program.error().kind == RejectionKind::NotSupported && libraries.otherwise != nullptr)
-        program = generate(files, known, *libraries.otherwise, interrupts);
+        program = generate(files, known, *libraries.otherwise, interrupts, end);
     if (program)
         program->warnings = std::move(reported);
     return program;

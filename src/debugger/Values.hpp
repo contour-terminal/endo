@@ -6,9 +6,12 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include <codegen/DebugTables.hpp>
+#include <debugger/CountedReader.hpp>
+#include <debugger/ShortText.hpp>
 #include <isoline/api/Roots.hpp>
 #include <isoline/debug/PausedGuest.hpp>
 #include <runtime/DebugAccess.hpp>
@@ -20,9 +23,6 @@
 namespace endo::debugger
 {
 
-/// How many characters of a value are shown. What is longer ends with `…`.
-inline constexpr auto MaxValueLength = std::size_t { 200 };
-
 /// How many parts of a value can be looked at.
 inline constexpr auto MaxParts = uint32_t { 1000 };
 
@@ -31,14 +31,21 @@ struct TypeOfValue
 {
     codegen::DebugTables const* tables = nullptr; ///< Those of the module; never null.
     typedtree::TypeId id {};                      ///< The type in there.
+    /// If values are counted: for each type variable the address of the description of what it stands for.
+    /// Empty if nobody knows.
+    std::vector<uint32_t> descriptions;
 };
 
-/// A value that has parts to look at. It keeps the value alive, so it has to go before the program goes on.
-struct ValueWithParts
+/// A collected value that has parts to look at. It keeps the value alive, so it has to go before the program
+/// goes on.
+struct CollectedWithParts
 {
     std::shared_ptr<isoline::api::OwnedRoot> object; ///< Never null.
     std::optional<TypeOfValue> type;                 ///< Nothing if it is not known.
 };
+
+/// A value that has parts to look at. A counted one is only alive until the program goes on.
+using ValueWithParts = std::variant<CollectedWithParts, CountedValue>;
 
 /// A variable, or a part of a value.
 struct ShownValue
@@ -97,6 +104,12 @@ class Values
                                                   codegen::DebugValue const& value,
                                                   std::optional<codegen::SourcePlace> main);
 
+    /// @param frame A frame, by its place in PausedGuest::frames().
+    /// @param variable One of its variables.
+    /// @return What TypeOfValue::descriptions has for its type.
+    [[nodiscard]] std::vector<uint32_t> descriptionsOf(uint32_t frame,
+                                                       codegen::DebugVariable const& variable);
+
     /// @param name What to call it.
     /// @param type Its type.
     /// @param value A value.
@@ -113,7 +126,16 @@ class Values
     /// @return The parts.
     [[nodiscard]] std::vector<ShownValue> parts(ValueWithParts const& value, uint32_t first, uint32_t count);
 
+    /// @param value A string.
+    /// @param most How many bytes are wanted at most.
+    /// @return Its start; nothing if it is none, or cannot be read.
+    [[nodiscard]] std::optional<std::string> stringOf(RawValue const& value, std::size_t most);
+
   private:
+    [[nodiscard]] std::vector<ShownValue> collectedParts(CollectedWithParts const& value,
+                                                         uint32_t first,
+                                                         uint32_t count);
+
     isoline::debug::PausedGuest* _guest; ///< Never null.
     runtime::DebugAccess const* _access; ///< Never null.
 };

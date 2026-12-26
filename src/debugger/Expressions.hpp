@@ -101,7 +101,10 @@ struct Expression
     typedtree::TypeId type {};                           ///< Of the result, in the tables of `module`.
     std::string runtimeType;                             ///< Of the result, see codegen::Question.
     bool hasResult = false;                              ///< Whether there is one; else it is `()`.
-    std::optional<isoline::api::Instance> instance;      ///< The module in the session, once it was used.
+    /// If values are counted: for each type variable of the function the number of the same one where the
+    /// program has stopped. The function gets their descriptions behind its arguments.
+    std::vector<uint32_t> typeVariables;
+    std::optional<isoline::api::Instance> instance; ///< The module in the session, once it was used.
 
     /// @return Whether it is a `bool`.
     [[nodiscard]] bool isCondition() const;

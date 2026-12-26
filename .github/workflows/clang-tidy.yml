@@ -86,12 +86,19 @@ jobs:
         # Headers for tests have no command of their own in the compile database, and the one guessed for
         # them does not know Catch2. The build with clang-tidy checks them through the tests.
         mapfile -t TEST_HEADERS < <(git grep -l '#include <catch2/' -- 'src/*.hpp' | sed 's/^/:!/')
+        # A header without a source file of its name gets the command of a file with a similar name, which can be of
+        # another library and lack include paths. The build with clang-tidy checks it through those that include it.
+        LONE_HEADERS=()
+        while read -r header; do
+          [ -f "${header%.hpp}.cpp" ] || LONE_HEADERS+=(":!$header")
+        done < <(git diff --name-only --diff-filter=d origin/${{ github.base_ref }}...HEAD -- 'src/*.hpp')
         git diff -U0 origin/${{ github.base_ref }}...HEAD \
             -- 'src/*.cpp' 'src/*.hpp' 'src/*.h' \
             ':!src/shell/platform/Windows*' \
             ':!src/*/windows/*' \
             ':!src/*/Test*.hpp' \
             "${TEST_HEADERS[@]}" \
+            "${LONE_HEADERS[@]}" \
             "${CRASH_EXCLUDES[@]}" \
             "${AGENT_EXCLUDES[@]}" \
             "${PLAYGROUND_EXCLUDES[@]}" \

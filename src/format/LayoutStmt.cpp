@@ -468,7 +468,17 @@ void Layouter::layout(TypeDecl const& declaration)
         });
         if (!isFlat)
         {
-            _out.write(" {");
+            // A comment in front of the braces stays there, which puts them below the name.
+            auto const opening = wordOffset("{", endOffset(declaration.name.range));
+            auto const isBelow = _out.hasCommentBetween(startOffset(declaration.name.range), opening);
+            if (isBelow)
+            {
+                _out.commentsBehind(sourceBehind(wordOffset("=", endOffset(declaration.name.range)) + 1));
+                _out.indent();
+                _out.newline();
+                _out.commentsBefore(opening);
+            }
+            _out.write(isBelow ? "{" : " {");
             _out.indent();
             fieldList(false);
             _out.commentsBehind(sourceBehind(endOffset(record->fields.back().type->range)));
@@ -476,6 +486,8 @@ void Layouter::layout(TypeDecl const& declaration)
             _out.newline();
             _out.dedent();
             _out.closer("}");
+            if (isBelow)
+                _out.dedent();
         }
         condition();
         return;

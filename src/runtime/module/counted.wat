@@ -49,6 +49,7 @@
   (import "runtime" "countdown" (global $countdown (mut i32)))
   (import "runtime" "check" (func $check))
   (import "runtime" "era" (global $era (mut i32)))
+  (import "runtime" "looking" (global $looking (mut i32)))
   (import "runtime" "failure" (tag $failure (param i32 i32)))
 
   ;; Counts for the next question for Ctrl-C, as in runtime.wat.
@@ -181,6 +182,13 @@
 
   ;; The code of all function values. The first place is empty, so that 0 is no code.
   (table $functions (export "functions") 12 funcref)
+
+  ;; A collected copy of $value, which stays as it is, by the code in front of the description of its type. For a debugger.
+  (type $code_of_copy (func (param i32 i64) (result eqref)))
+  (func (export "collected") (param $type i32) (param $value i64) (result eqref)
+    (call_indirect $functions (type $code_of_copy)
+      (local.get $type) (local.get $value)
+      (i32.load (i32.sub (local.get $type) (i32.const 8)))))
 
   ;; Gives $code a place in the table. The result is its number.
   (func (export "register") (param $code funcref) (result i32)
@@ -1645,6 +1653,16 @@
     (local $body i32) (local $exception exnref)
     (local.set $body (i32.load offset=16 (local.get $lazy)))
     (if (i32.eqz (local.get $body)) (then (return)))
+    ;; A debugger that looks leaves it as it is: the program computes it itself, and may be doing so now. Only the value
+    ;; is written, for the caller, and the program will write it again. The one before it is lost, and never freed.
+    (if (global.get $looking)
+      (then
+        (call $keep (local.get $body))
+        (i64.store offset=24 (local.get $lazy)
+          (call_indirect $functions (type $code_of_lazy)
+            (local.get $body)
+            (i32.load offset=8 (local.get $body))))
+        (return)))
     (if (i32.eq (i32.load offset=8 (local.get $lazy)) (global.get $era))
       ;; RuntimeCheck LazyNeedsItself
       (then (throw $failure (i32.const -1) (i32.const 0))))

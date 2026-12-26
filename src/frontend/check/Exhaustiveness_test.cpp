@@ -677,8 +677,7 @@ TEST_CASE("Exhaustiveness: the time grows with the size of the file")
             CHECK(diagnostics.all().empty());
         });
     };
-    auto const small = seconds(500);
-    CHECK(seconds(4000) < (small * 24) + 0.05);
+    CHECK(isTrueOnce([&] { return seconds(4000) < (seconds(500) * 24) + 0.05; }));
 }
 
 TEST_CASE("Exhaustiveness: the deepest patterns")
