@@ -536,6 +536,11 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "(count 3))))\nprintln (join (Seq.take 5 (twiceAll (count 3))))\nprintln (byte_length (join "
              "(Seq.toList (count 20000))))\nprintln (Seq.toList (twiceAll (seq { yield 1; yield 2 })))\n"),
         // Buffers.
+        with("",
+             "let f (n: i64): i64 =\n    let text = $\"a{n}\"\n    let same = Buffer.make 1000 text\n    let "
+             "none = "
+             "Buffer.make 0 text\n    let lists = Buffer.make 3 [text; text]\n    Buffer.length same + "
+             "Buffer.length none + Buffer.length lists + byte_length text\nprintln (f 1)\nprintln (f 22)\n"),
         with(Generic,
              "let f (n: i64): str =\n    let mut words = Buffer.make 2 $\"a{n}\"\n    for i in 1 .. 20 do "
              "Buffer.append (mut words) $\"b{i}\"\n    let _ = Buffer.set (mut words) 1 $\"c{n}\"\n    let _ "

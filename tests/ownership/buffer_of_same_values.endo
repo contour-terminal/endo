@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Buffer.make puts the same value at each place, which can have parts of its own
+# expect: 1000 ab1 ab1 ab1
+# expect: 3 ["x"; "y"]
+# expect: ["n1"; "other"; "n1"]
+# expect: n1
+# expect: [None; None]
+# mode: check
+
+uses console
+
+let text = $"ab{1}"
+let texts = Buffer.make 1000 text
+
+let at (i: i64): str =
+    match Buffer.get texts i with
+    | Some x -> x
+    | None -> "nothing"
+
+println $"{Buffer.length texts} {at 0} {at 511} {at 999}"
+
+let lists = Buffer.make 3 ["x"; "y"]
+match Buffer.get lists 2 with
+| Some last -> println $"{Buffer.length lists} {last}"
+| None -> println "nothing"
+
+let name = $"n{1}"
+let mut names = Buffer.make 3 name
+ignore (Buffer.set (mut names) 1 "other")
+println (Buffer.toList names)
+println name
+
+let none: option<str> = None
+println (Buffer.toList (Buffer.make 2 none))

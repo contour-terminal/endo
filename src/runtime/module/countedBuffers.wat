@@ -91,26 +91,34 @@
 
   ;; $length times $value.
   (func (export "make") (param $length i64) (param $value i64) (param $elements i32) (result i32)
-    (local $block i32) (local $next i32) (local $end i32)
+    (local $block i32) (local $done i32) (local $bytes i32) (local $object i32)
     (if (i64.le_s (local.get $length) (i64.const 0))
       (then
         (call $release_element (local.get $elements) (local.get $value))
         (return (call $new_buffer (i32.const 0) (i32.const 0) (local.get $elements)))))
     (local.set $block (call $new_block (local.get $length) (local.get $elements)))
-    (local.set $next (local.get $block))
-    (local.set $end
-      (i32.add
-        (local.get $block)
-        (i32.shl (i32.wrap_i64 (local.get $length)) (i32.and (local.get $elements) (i32.const 3)))))
-    (loop $again
-      (call $count)
-      (call $keep_element (local.get $elements) (local.get $value))
-      (call $store (local.get $elements) (local.get $next) (local.get $value))
-      (local.set $next
-        (i32.add (local.get $next) (i32.shl (i32.const 1) (i32.and (local.get $elements) (i32.const 3)))))
-      (br_if $again (i32.ne (local.get $next) (local.get $end))))
-    ;; The one that it came with.
-    (call $release_element (local.get $elements) (local.get $value))
+    ;; It came with one user, and gets one for each of the other places.
+    (local.set $object (i32.wrap_i64 (local.get $value)))
+    (if (i32.and (i32.shr_u (local.get $elements) (i32.const 3)) (i32.ge_u (local.get $object) (i32.const 256)))
+      (then
+        (i32.store (local.get $object)
+          (i32.add (i32.load (local.get $object)) (i32.sub (i32.wrap_i64 (local.get $length)) (i32.const 1))))))
+    (call $store (local.get $elements) (local.get $block) (local.get $value))
+    ;; What is there already is copied behind itself.
+    (local.set $done (i32.shl (i32.const 1) (i32.and (local.get $elements) (i32.const 3))))
+    (local.set $bytes (i32.shl (i32.wrap_i64 (local.get $length)) (i32.and (local.get $elements) (i32.const 3))))
+    (block $end
+      (loop $next
+        (br_if $end (i32.ge_u (local.get $done) (local.get $bytes)))
+        (memory.copy
+          (i32.add (local.get $block) (local.get $done))
+          (local.get $block)
+          (select
+            (local.get $done)
+            (i32.sub (local.get $bytes) (local.get $done))
+            (i32.le_u (local.get $done) (i32.sub (local.get $bytes) (local.get $done)))))
+        (local.set $done (i32.shl (local.get $done) (i32.const 1)))
+        (br $next)))
     (call $new_buffer (i32.wrap_i64 (local.get $length)) (local.get $block) (local.get $elements)))
 
   ;; Makes room for $needed elements in all, with $wanted places if there is not enough.
