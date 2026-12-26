@@ -19,6 +19,7 @@
 #include <optional>
 #include <random>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -171,15 +172,17 @@ class Heap
             (global $countdown (export "countdown") (mut i32) (i32.const 100))
             (func (export "check") (global.set $countdown (i32.const 100)))
             (global (export "era") (mut i32) (i32.const 1))
+            (global (export "looking") (mut i32) (i32.const 0))
             (tag (export "failure") (param i32 i32))))"));
         auto const asked = _store->instantiate(counting, imports);
         REQUIRE(asked.has_value());
         imports.define("runtime", "countdown", *asked->global("countdown"));
         imports.define("runtime", "check", *asked->function("check"));
         imports.define("runtime", "era", *asked->global("era"));
+        imports.define("runtime", "looking", *asked->global("looking"));
         imports.define("runtime", "failure", *asked->tag("failure"));
         imports.define("heap", "memory", *_memory);
-        for (auto const* const name: { "make", "make_bytes", "keep", "release" })
+        for (auto const* const name: { "make", "make_cell", "make_bytes", "keep", "release" })
             imports.define("heap", name, *_instance->function(name));
         imports.define("heap", "objects", *_instance->global("objects"));
         auto counted = _store->instantiate(testing::loadOrSkip(_engine, countedModule()), imports);
@@ -235,6 +238,14 @@ class Heap
         return hasResult ? std::get<api::I32>(result[0]).bits : 0;
     }
 
+    /// Calls a function of the module that takes nothing and has no result.
+    void call(std::string_view name)
+    {
+        auto const function = _instance->function(name);
+        REQUIRE(function.has_value());
+        REQUIRE(_store->call(*function, {}, {}).has_value());
+    }
+
     /// Calls `equal` or `order` of counted.wat.
     uint32_t compare(std::string_view name, uint32_t type, uint64_t left, uint64_t right)
     {
@@ -275,6 +286,12 @@ class Heap
         auto const value = _store->globalValue(*_instance->global("objects"));
         REQUIRE(value.has_value());
         return std::get<api::I32>(*value).bits;
+    }
+
+    void setObjects(uint32_t count)
+    {
+        REQUIRE(
+            _store->setGlobal(*_instance->global("objects"), api::Value { api::I32 { count } }).has_value());
     }
 
     void fillFreed()
@@ -623,7 +640,7 @@ class Player
         }
         else
         {
-            auto const slots = upTo(6) == 0 ? upTo(255) : upTo(5);
+            auto const slots = upTo(6) == 0 ? upTo(254) : upTo(5);
             auto const values =
                 static_cast<uint32_t>(_random()) & ((uint32_t { 1 } << std::min(slots, 16U)) - 1);
             known.slots.resize(slots);
@@ -813,6 +830,159 @@ TEST_CASE("HeapModule.a_program_that_is_aborted_leaves_the_heap_whole")
         auto const wrong = Player { heap, each }.play(100);
         REQUIRE_THAT(wrong, Catch::Matchers::Equals(""));
     }
+}
+
+TEST_CASE("HeapModule.values_in_a_circle_are_found")
+{
+    // Random cells and records that lead to each other. A model says which of them somebody can still reach.
+    struct Node
+    {
+        uint32_t address;
+        bool isCell;
+        uint32_t users;                   // from outside
+        std::array<std::size_t, 3> leads; // to other nodes; a cell has only the first one
+    };
+
+    constexpr auto Nowhere = std::numeric_limits<std::size_t>::max();
+    constexpr auto RecordInfo = uint32_t { 0x703 };
+    constexpr auto CellInfo = uint32_t { 0x101 };
+
+    auto heap = Heap { GENERATE(api::ExecutionEngine::Compiled, api::ExecutionEngine::Interpreter), 4096 };
+    heap.fillFreed();
+    auto const seed = GENERATE(uint32_t { 1 }, uint32_t { 2 }, uint32_t { 3 });
+    auto random = std::mt19937 { seed };
+    auto nodes = std::map<std::size_t, Node> {};
+    auto next = std::size_t { 0 };
+    auto const below = [&](std::size_t limit) {
+        return static_cast<std::size_t>(random()) % limit;
+    };
+    auto const anyNode = [&] {
+        auto held = std::vector<std::size_t> {};
+        for (auto const& [number, node]: nodes)
+            if (node.users != 0)
+                held.push_back(number);
+        return held.empty() ? Nowhere : held[below(held.size())];
+    };
+    auto const addressOf = [&](std::size_t number) {
+        return number == Nowhere ? uint32_t { 0 } : nodes.at(number).address;
+    };
+    auto const forgetUnreachable = [&] {
+        auto found = std::set<std::size_t> {};
+        auto open = std::vector<std::size_t> {};
+        for (auto const& [number, node]: nodes)
+            if (node.users != 0)
+                open.push_back(number);
+        while (!open.empty())
+        {
+            auto const number = open.back();
+            open.pop_back();
+            if (!found.insert(number).second)
+                continue;
+            for (auto const lead: nodes.at(number).leads)
+                if (lead != Nowhere)
+                    open.push_back(lead);
+        }
+        std::erase_if(nodes, [&](auto const& entry) { return !found.contains(entry.first); });
+    };
+    auto const isWhole = [&] {
+        return std::ranges::all_of(nodes, [&](auto const& entry) {
+            auto const& node = entry.second;
+            auto users = node.users;
+            for (auto const& [number, other]: nodes)
+                users += static_cast<uint32_t>(std::ranges::count(other.leads, entry.first));
+            auto const slots = std::views::iota(uint32_t { 0 }, node.isCell ? 1U : 3U);
+            return heap.word(node.address) == users && std::ranges::all_of(slots, [&](uint32_t slot) {
+                       return heap.word(node.address + 8 + (slot * 8)) == addressOf(node.leads.at(slot));
+                   });
+        });
+    };
+
+    for ([[maybe_unused]] auto const round: std::views::iota(0, 60))
+    {
+        for ([[maybe_unused]] auto const step: std::views::iota(0, 60))
+        {
+            auto const what = below(8);
+            auto const one = anyNode();
+            if (what < 4 || one == Nowhere)
+            {
+                auto const isCell = what != 0;
+                auto node = Node { .address = heap.call(isCell ? "make_cell" : "make",
+                                                        isCell ? CellInfo : RecordInfo),
+                                   .isCell = isCell,
+                                   .users = 1,
+                                   .leads = { Nowhere, Nowhere, Nowhere } };
+                for (auto const slot: std::views::iota(uint32_t { 0 }, isCell ? 1U : 3U))
+                {
+                    auto const lead = below(3) == 0 ? Nowhere : anyNode();
+                    heap.call("keep", addressOf(lead));
+                    heap.setSlot(node.address, slot, addressOf(lead));
+                    node.leads.at(slot) = lead;
+                }
+                nodes.emplace(next++, node);
+            }
+            else if (what < 6 && nodes.at(one).isCell)
+            {
+                auto const lead = anyNode();
+                heap.call("keep", addressOf(lead));
+                auto const before = std::exchange(nodes.at(one).leads.front(), lead);
+                heap.setSlot(nodes.at(one).address, 0, addressOf(lead));
+                heap.call("release", addressOf(before));
+            }
+            else
+            {
+                --nodes.at(one).users;
+                heap.call("release", nodes.at(one).address);
+            }
+        }
+        heap.call("collect");
+        while (heap.call("sweep", 1000) != 0)
+        {
+        }
+        forgetUnreachable();
+        REQUIRE(heap.objects() == nodes.size());
+        REQUIRE(isWhole());
+    }
+    // Something was left each time, so that both kinds were there.
+    CHECK(nodes.size() > 10);
+}
+
+TEST_CASE("HeapModule.circles_do_not_need_more_and_more_memory")
+{
+    auto heap = Heap { GENERATE(api::ExecutionEngine::Compiled, api::ExecutionEngine::Interpreter), 64 };
+    // Nobody calls `collect` here, and all of them together need more memory than there is.
+    for ([[maybe_unused]] auto const round: std::views::iota(0, 200'000))
+    {
+        auto const cell = heap.call("make_cell", 0x101);
+        REQUIRE(cell != 0);
+        auto const record = heap.call("make", 0x101);
+        REQUIRE(record != 0);
+        heap.setSlot(record, 0, cell);
+        heap.setSlot(cell, 0, record);
+    }
+    CHECK(heap.objects() < 20'000);
+}
+
+TEST_CASE("HeapModule.more_objects_than_are_counted_are_looked_at_too")
+{
+    // Those that stay forever, or come from another thread, are not in the count that says how much room is
+    // needed.
+    auto heap = Heap { GENERATE(api::ExecutionEngine::Compiled, api::ExecutionEngine::Interpreter), 4096 };
+    constexpr auto Length = 3000;
+    auto const cell = heap.call("make_cell", 0x101);
+    auto list = uint32_t { 0 };
+    for ([[maybe_unused]] auto const index: std::views::iota(0, Length))
+    {
+        auto const object = heap.call("make", 0x101);
+        heap.setSlot(object, 0, list);
+        list = object;
+    }
+    heap.call("keep", list);
+    heap.setSlot(cell, 0, list);
+    heap.setObjects(1);
+    heap.call("collect");
+    CHECK(heap.word(cell) == 1);
+    CHECK(heap.word(list) == 2);
+    CHECK(heap.word(heap.word(list + 8)) == 1);
 }
 
 TEST_CASE("HeapModule.each_call_can_be_the_last_one")

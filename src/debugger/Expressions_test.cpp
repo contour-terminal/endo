@@ -308,6 +308,10 @@ TEST_CASE("Expressions.values_of_any_type")
     auto debugged = Debugged { source };
     startAndStop(debugged, source);
     CHECK(answerTo(debugged, "length rest + 1") == "2: i64");
+    CHECK(answerTo(debugged, "first").starts_with("1: "));
+    CHECK(answerTo(debugged, "rest").starts_with(R"(["x"]: list<)"));
+    CHECK(answerTo(debugged, "both").starts_with(R"(("y", 2): ()"));
+    CHECK(answerTo(debugged, "Some both").starts_with(R"(Some ("y", 2): option<)"));
     CHECK(answerTo(debugged, "[first]").starts_with("[1]: list<"));
     CHECK(answerTo(debugged, "fst both :: rest").starts_with(R"(["y"; "x"]: list<)"));
     // Nobody knows here that it is a number.

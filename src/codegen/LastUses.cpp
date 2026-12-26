@@ -38,14 +38,14 @@ namespace
     class Walk
     {
       public:
-        Walk(Tree const& tree, LastUses& result, Locals lent):
-            _tree { tree }, _result { result }, _lent { std::move(lent) }
+        Walk(Tree const& tree, LastUses& result, Locals lent, ValueEnd end):
+            _tree { tree }, _result { result }, _lent { std::move(lent) }, _end { end }
         {
         }
 
         /// @param body The body of a function.
         /// @param params What it has to release.
-        void function(ExprId body, Locals const& params) { start(body, params, before(body, {})); }
+        void function(ExprId body, Locals const& params) { start(body, params, named(body, params, {})); }
 
         /// @return The first expression that is not supported, if there is one.
         [[nodiscard]] std::optional<ExprId> unsupported() const noexcept { return _unsupported; }
@@ -57,6 +57,7 @@ namespace
             Locals live;             ///< What is live there.
             std::size_t waiting = 0; ///< How many operands wait there, too.
             std::size_t endings = 0; ///< How many endings are around it, too.
+            Locals named;            ///< What still has its name there, see _named.
         };
 
         /// What still runs on each way out of a block that closes something, or of a `tryFinally`.
@@ -100,6 +101,28 @@ namespace
             return live.insert(local).second ? LocalUse::Moves : LocalUse::Copies;
         }
 
+        /// Goes through an expression with which names end.
+        /// @param names The names, which have a value when it starts.
+        /// @return What is live before it.
+        Locals named(ExprId id, Locals const& names, Locals const& live)
+        {
+            if (_end == ValueEnd::WithLastUse)
+                return before(id, live);
+            auto const around = _named;
+            _named.insert(names.begin(), names.end());
+            auto result = before(id, either(live, names));
+            _named = around;
+            endWith(id, names);
+            return result;
+        }
+
+        /// Notes that names end with an expression. More of them can.
+        void endWith(ExprId id, Locals const& names)
+        {
+            if (!names.empty())
+                _result.atEnd[id].insert(names.begin(), names.end());
+        }
+
         /// The value of a `let` or `assign` goes into a local.
         void give(ExprId id, LocalId local, Locals& live)
         {
@@ -112,12 +135,16 @@ namespace
         /// @return A place outside of all that is around here now.
         [[nodiscard]] Goal goalHere(Locals live) const
         {
-            return { .live = std::move(live), .waiting = _waiting.size(), .endings = _endings.size() };
+            return { .live = std::move(live),
+                     .waiting = _waiting.size(),
+                     .endings = _endings.size(),
+                     .named = _named };
         }
 
         /// Notes what an exit leaves behind.
+        /// @param value The value that goes with it, if there is one.
         /// @return What is live before it.
-        Locals leave(ExprId id, Goal const& goal)
+        Locals leave(ExprId id, Goal const& goal, std::optional<ExprId> value = std::nullopt)
         {
             _result.leftBehind.insert_or_assign(id, waitingFrom(goal.waiting));
             auto live = goal.live;
@@ -129,7 +156,13 @@ namespace
                 live = beforeEnding(ending, live);
             }
             _result.afterExit.insert_or_assign(id, std::move(after));
-            return live;
+            // The rest has its value until here, and no ending needs it.
+            auto const left = without(without(_named, goal.named), live);
+            if (value)
+                endWith(*value, left);
+            else
+                note(_result.atExit, id, left);
+            return either(std::move(live), left);
         }
 
         /// @param live What is live behind an ending.
@@ -192,7 +225,11 @@ namespace
             // Once for each body, since nothing found later changes them, and they can hold further arms.
             auto inBodies = std::vector<Locals> {};
             for (auto const& arm: all)
-                inBodies.push_back(before(arm.body, live));
+            {
+                auto names = Locals {};
+                namesOf(arm.pattern, names);
+                inBodies.push_back(named(arm.body, names, live));
+            }
 
             auto held = Locals {};
             while (true)
@@ -220,7 +257,11 @@ namespace
                 start(arm.body, behindGuard, inBody);
                 note(_result.whenRefused, *arm.guard, without(behindGuard, held));
                 _waiting.push_back(value);
+                auto const around = _named;
+                if (_end == ValueEnd::WithItsName)
+                    _named.insert(names.begin(), names.end());
                 inArm = before(*arm.guard, behindGuard);
+                _named = around;
                 _waiting.pop_back();
             }
             start(arm.guard.value_or(arm.body), either(held, names), inArm);
@@ -243,19 +284,16 @@ namespace
             // From nothing, since a condition that always leaves the function does not even need what is live
             // behind.
             auto head = Locals {};
+            auto names = Locals {};
+            if (local)
+                names.insert(*local);
             while (true)
             {
                 _loops.push_back({ .end = goalHere(live), .next = goalHere(head) });
-                auto const inBody = before(body, head);
+                auto const inBody = named(body, names, head);
                 _loops.pop_back();
 
-                auto outside = inBody;
-                auto names = Locals {};
-                if (local)
-                {
-                    outside.erase(*local);
-                    names.insert(*local);
-                }
+                auto const outside = without(inBody, names);
                 auto const decided = either(outside, live);
                 start(body, either(decided, names), inBody);
                 note(_result.whenSkipped, id, without(decided, live));
@@ -267,16 +305,13 @@ namespace
         }
 
         /// @param captures What a function value keeps.
-        /// @param itself Its own name, if it is recursive.
+        /// @param group If it is recursive, its own name and those of the functions that are defined with it.
         /// @return What is live before it is made.
-        Locals keep(ExprId id,
-                    std::vector<LocalId> const& captures,
-                    Locals live,
-                    std::optional<LocalId> itself = {})
+        Locals keep(ExprId id, std::vector<LocalId> const& captures, Locals live, Locals const& group = {})
         {
             auto uses = std::vector<LocalUse>(captures.size());
             for (auto const index: std::views::iota(std::size_t { 0 }, captures.size()) | std::views::reverse)
-                uses[index] = captures[index] == itself ? LocalUse::Itself : use(captures[index], live);
+                uses[index] = group.contains(captures[index]) ? LocalUse::Itself : use(captures[index], live);
             _result.captures.insert_or_assign(id, std::move(uses));
             return live;
         }
@@ -284,7 +319,7 @@ namespace
         /// Goes through the body of a function value, which is a function of its own.
         void inside(ExprId body, std::vector<LocalId> const& captures, Locals const& params)
         {
-            auto walk = Walk { _tree, _result, Locals { captures.begin(), captures.end() } };
+            auto walk = Walk { _tree, _result, Locals { captures.begin(), captures.end() }, _end };
             walk.function(body, params);
             if (!_unsupported)
                 _unsupported = walk.unsupported();
@@ -322,17 +357,47 @@ namespace
                 if (cleanup.when)
                     ending.uses.insert(*cleanup.when);
             }
-            auto result = either(live, ending.uses);
+            // What the block closes ends there.
+            auto const names =
+                _end == ValueEnd::WithItsName ? without(namesOf(expr), ending.uses) : Locals {};
+            auto const around = _named;
+            _named.insert(names.begin(), names.end());
+            auto result = either(either(live, ending.uses), names);
             for (auto const child: expr.children | std::views::reverse)
             {
                 // Before a local has its value, nothing closes it.
                 if (auto const* const let = std::get_if<LetExpr>(&_tree.expr(child).kind))
                     ending.uses.erase(let->local);
+                _named = without(_named, namesGivenBy(child));
                 _endings.push_back(ending);
                 result = before(child, result);
                 _endings.pop_back();
             }
+            _named = around;
+            endWith(id, names);
             return result;
+        }
+
+        /// @return The names that a statement gives a value.
+        [[nodiscard]] Locals namesGivenBy(ExprId statement) const
+        {
+            auto const& kind = _tree.expr(statement).kind;
+            if (auto const* const let = std::get_if<LetExpr>(&kind))
+                return { let->local };
+            auto names = Locals {};
+            if (auto const* const functions = std::get_if<LetRecExpr>(&kind))
+                for (auto const& name: functions->names)
+                    names.insert(name.local);
+            return names;
+        }
+
+        /// @return The names of the statements of a block.
+        [[nodiscard]] Locals namesOf(Expr const& block) const
+        {
+            auto names = Locals {};
+            for (auto const child: block.children)
+                names.merge(namesGivenBy(child));
+            return names;
         }
 
         Locals walk(ExprId id, Expr const& expr, LetExpr const& let, Locals const& live)
@@ -347,7 +412,12 @@ namespace
             auto result = live;
             // A top-level value is no local: whoever assigns to it releases what it had.
             if (auto const* const local = std::get_if<LocalRef>(&assign.target))
-                give(id, local->local, result);
+            {
+                if (_named.contains(local->local))
+                    _result.replacing.insert(id);
+                else
+                    give(id, local->local, result);
+            }
             return before(expr.children.front(), result);
         }
 
@@ -397,7 +467,7 @@ namespace
         Locals walk(ExprId id, Expr const& expr, ExitWithExpr const& exit, Locals const&)
         {
             auto const goal = exit.target ? _handlers.at(*exit.target) : Goal {};
-            return before(expr.children.front(), leave(id, goal));
+            return before(expr.children.front(), leave(id, goal, expr.children.front()));
         }
 
         Locals walk(ExprId id, Expr const&, BreakExpr const&, Locals const&)
@@ -411,7 +481,28 @@ namespace
         }
 
         /// The program ends here, and only what closes something still runs.
-        Locals walk(ExprId, Expr const&, UnreachableExpr const&, Locals const&) { return liveInFailure(); }
+        Locals walk(ExprId, Expr const&, UnreachableExpr const&, Locals const&)
+        {
+            return either(liveInFailure(), _named);
+        }
+
+        Locals walk(ExprId id, Expr const& expr, CallDirectExpr const& call, Locals const& live)
+        {
+            return called(id, expr, call.position, live);
+        }
+
+        Locals walk(ExprId id, Expr const& expr, CallIndirectExpr const& call, Locals const& live)
+        {
+            return called(id, expr, call.position, live);
+        }
+
+        Locals called(ExprId id, Expr const& expr, CallPosition position, Locals const& live)
+        {
+            // Nothing is left of the function behind a tail call.
+            if (position == CallPosition::Tail)
+                note(_result.atExit, id, _named);
+            return operands(expr.children, live);
+        }
 
         Locals walk(ExprId id, Expr const& expr, WhileExpr const&, Locals const& live)
         {
@@ -448,12 +539,12 @@ namespace
             auto params = Locals {};
             for (auto const& param: lambda.params)
                 params.insert(param.local);
-            auto const itself = std::exchange(_itself, std::nullopt);
+            auto const group = std::exchange(_group, {});
             // A call takes what the function value keeps into locals, so that the value can end before a tail
             // call.
             params.insert(lambda.captures.begin(), lambda.captures.end());
             inside(expr.children.front(), {}, params);
-            return keep(id, lambda.captures, live, itself);
+            return keep(id, lambda.captures, live, group);
         }
 
         Locals walk(ExprId id, Expr const& expr, LazyExpr const& lazy, Locals const& live)
@@ -465,14 +556,22 @@ namespace
 
         Locals walk(ExprId id, Expr const& expr, LetRecExpr const& functions, Locals const& live)
         {
-            // Functions that keep each other are a circle, which counting alone never releases.
-            if (functions.names.size() != 1)
-                return refuse(id);
-            auto const name = functions.names.front().local;
             auto result = live;
-            give(id, name, result);
-            _itself = name;
-            return before(expr.children.front(), result);
+            auto group = Locals {};
+            auto unused = Locals {};
+            for (auto const& name: functions.names)
+            {
+                group.insert(name.local);
+                if (result.erase(name.local) == 0)
+                    unused.insert(name.local);
+            }
+            _result.unusedFunctions.insert_or_assign(id, std::move(unused));
+            for (auto const lambda: expr.children | std::views::reverse)
+            {
+                _group = group;
+                result = before(lambda, result);
+            }
+            return result;
         }
 
         Locals walk(ExprId id, Expr const& expr, SeqExpr const& seq, Locals const& live)
@@ -499,13 +598,16 @@ namespace
         {
             // It runs on every way out, on each of which something else is live. So it keeps a value in each
             // local from outside that it reads or changes, and behind it, each way releases what it does not
-            // need.
+            // need. What the endings around it use is kept, too: a check in the part can fail, and then only
+            // they still run. Otherwise the way on would end it, as something that only the failure needs.
             auto const last = expr.children[1];
             auto names = Names {};
             namesIn(last, names);
-            auto const keeps = without(without(either(names.used, names.assigned), names.bound), _lent);
-            auto part = Walk { _tree, _result, _lent };
+            auto const own = without(without(either(names.used, names.assigned), names.bound), _lent);
+            auto const keeps = either(either(own, liveInFailure()), _named);
+            auto part = Walk { _tree, _result, _lent, _end };
             part._endings = _endings;
+            part._named = _named;
             auto const uses = part.before(last, keeps);
             if (!_unsupported)
                 _unsupported = part.unsupported();
@@ -588,23 +690,23 @@ namespace
 
         Tree const& _tree;
         LastUses& _result;
-        Locals _lent;                       ///< See findLastUses().
-        std::vector<ExprId> _waiting;       ///< The operands that wait at this place.
-        std::vector<Loop> _loops;           ///< The loops around this place, the innermost last.
-        std::vector<Ending> _endings;       ///< What runs on the way out, the innermost last.
-        std::optional<LocalId> _itself;     ///< The name of the recursive function that comes next.
-        std::map<TryId, Goal> _handlers;    ///< Those of each `tryWith` around it.
+        Locals _lent;                    ///< See findLastUses().
+        ValueEnd _end;                   ///< See findLastUses().
+        Locals _named;                   ///< What keeps its value until its name ends, of what has one here.
+        std::vector<ExprId> _waiting;    ///< The operands that wait at this place.
+        std::vector<Loop> _loops;        ///< The loops around this place, the innermost last.
+        std::vector<Ending> _endings;    ///< What runs on the way out, the innermost last.
+        Locals _group;                   ///< The names of the recursive functions of which one comes next.
+        std::map<TryId, Goal> _handlers; ///< Those of each `tryWith` around it.
         std::optional<ExprId> _unsupported; ///< See unsupported().
     };
 } // namespace
 
-std::expected<LastUses, UnsupportedForCounting> findLastUses(Tree const& tree,
-                                                             ExprId body,
-                                                             Locals const& params,
-                                                             Locals const& lent)
+std::expected<LastUses, UnsupportedForCounting> findLastUses(
+    Tree const& tree, ExprId body, Locals const& params, Locals const& lent, ValueEnd end)
 {
     auto result = LastUses {};
-    auto walk = Walk { tree, result, lent };
+    auto walk = Walk { tree, result, lent, end };
     walk.function(body, params);
     if (auto const expr = walk.unsupported())
         return std::unexpected { UnsupportedForCounting { .expr = *expr } };

@@ -18,13 +18,21 @@ namespace endo::codegen
 
 /// Where the first slot of an object is, see heap.wat.
 inline constexpr auto FirstSlot = uint32_t { 8 };
-/// How many slots an object can have that say whether they hold values.
-inline constexpr auto MostSlots = std::size_t { 16 };
+/// How many slots of a value are in its object. If it has more, the next slot has an object with the others,
+/// and so on. The heap knows of 16 slots whether they hold values.
+inline constexpr auto DirectSlots = std::size_t { 15 };
 /// Smaller values are constants without an object.
 inline constexpr auto FirstAddress = uint32_t { 256 };
 /// The parts of a cell of a list.
 inline constexpr auto HeadSlot = std::size_t { 0 };
 inline constexpr auto TailSlot = std::size_t { 1 };
+
+/// @param runtimeType A Representation::runtimeType.
+/// @return Whether it is one of the layout Counted.
+[[nodiscard]] constexpr bool isCountedType(std::string_view runtimeType) noexcept
+{
+    return runtimeType == CountedType || runtimeType == CountedText || runtimeType == CountedBigint;
+}
 
 inline constexpr auto CountedRepresentation =
     Representation { .layout = Layout::Counted, .value = wasm::I32, .runtimeType = CountedType };
@@ -96,7 +104,7 @@ void pushNumberOf(Lowering& lowering, FunctionRef function);
 void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot);
 
 /// How many arguments a function value can take, see "Calls of function values" in counted.wat.
-inline constexpr auto MostArguments = std::size_t { 8 };
+inline constexpr auto MostArguments = std::size_t { 12 };
 
 /// An argument of a function value.
 struct SlotArgument
@@ -117,13 +125,22 @@ void callFunctionValue(Lowering& lowering,
                        std::span<SlotArgument const> arguments,
                        typedtree::CallPosition position);
 
+/// What the heap has to know about a new object.
+enum class ObjectKind : uint8_t
+{
+    Usual,
+    Cell, ///< Its one slot changes, and its value could lead back to it. The heap looks for such circles.
+};
+
 /// Pushes a new object.
 /// @param number Its number, such as that of a case.
 /// @param values How its slots look. A slot can be Nothing, and then holds anything.
 /// @param pushValue Pushes the value of a slot, which the object takes over.
+/// @param kind As it says.
 void pushObject(Lowering& lowering,
                 std::size_t number,
                 std::span<Representation const> values,
-                std::function<void(std::size_t)> const& pushValue);
+                std::function<void(std::size_t)> const& pushValue,
+                ObjectKind kind = ObjectKind::Usual);
 
 } // namespace endo::codegen

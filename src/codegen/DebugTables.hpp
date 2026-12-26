@@ -51,6 +51,9 @@ struct DebugVariable
     typedtree::TypeId type {}; ///< Its type, one of DebugTables::types.
     /// As Representation::runtimeType: tells what a number means. Empty for a value of a type variable.
     std::string runtimeType;
+    /// If values are counted: the indices of the locals that hold the descriptions of the types which the
+    /// type variables of the function stand for, see TypeDescriptions.hpp.
+    std::vector<uint32_t> descriptions;
     /// Where the name can be used, from behind its definition on. Inside, another variable of that name can
     /// hide it, see visibleAt().
     typedtree::SourceRange visible;
@@ -82,6 +85,7 @@ struct DebugFields
     std::string caseName; ///< The name of the case; empty for a record.
     /// Their types. `(var n)` in there is the `n`-th argument of the type.
     std::vector<typedtree::TypeId> types;
+    std::vector<std::string> names; ///< Their names, one for each; empty for a field without one.
 };
 
 /// The variables of a module. What the compiler has invented is left out.
@@ -91,6 +95,7 @@ struct DebugTables
     std::vector<DebugVariable> variables; ///< By function, in the order in which they are bound.
     std::vector<DebugValue> values;       ///< The top-level values, in the order of the source.
     uint32_t main = 0;                    ///< The index of the function with the top-level statements.
+    bool isCounted = false;               ///< Whether the values are in linear memory, see ValueMemory.
     /// The records and unions that the module knows, by their modules and names.
     std::map<std::pair<std::string, std::string>, std::vector<DebugFields>> declared;
 };

@@ -93,15 +93,34 @@ void releaseLocal(Lowering& lowering, typedtree::LocalId local)
     });
 }
 
+namespace
+{
+    constexpr auto SlotSize = uint32_t { 8 };
+
+    /// Replaces an object on the stack with the one that has a slot.
+    /// @return The number of the slot in there.
+    std::size_t findSlot(Lowering& lowering, std::size_t slot)
+    {
+        lowering.module().useHeap();
+        for (; slot >= DirectSlots; slot -= DirectSlots)
+            lowering.code().emitAccess(I32Load, FirstSlot + (static_cast<uint32_t>(DirectSlots) * SlotSize));
+        return slot;
+    }
+} // namespace
+
 void accessSlot(Lowering& lowering, wasm::Opcode opcode, std::size_t slot)
 {
+    if (slot >= DirectSlots)
+        throw BuilderMisuse { "a slot in another object" };
     lowering.module().useHeap();
-    lowering.code().emitAccess(opcode, FirstSlot + (static_cast<uint32_t>(slot) * 8));
+    lowering.code().emitAccess(opcode, FirstSlot + (static_cast<uint32_t>(slot) * SlotSize));
 }
 
 void loadSlot(Lowering& lowering, Representation const& value, std::size_t slot)
 {
     auto& code = lowering.code();
+    if (value.layout != Layout::Nothing)
+        slot = findSlot(lowering, slot);
     switch (value.layout)
     {
         case Layout::Nothing: code.emit(Drop); return;
@@ -145,6 +164,13 @@ void pushNumberOf(Lowering& lowering, FunctionRef function)
 void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot)
 {
     auto& code = lowering.code();
+    if (slot >= DirectSlots)
+    {
+        auto const content = code.temporary(value.value);
+        code.emit(LocalSet, content);
+        slot = findSlot(lowering, slot);
+        code.emit(LocalGet, content);
+    }
     if (value.layout == Layout::Counted)
     {
         accessSlot(lowering, I32Store, slot);
@@ -216,41 +242,80 @@ void callFunctionValue(Lowering& lowering,
         code.emit(Unreachable);
 }
 
+namespace
+{
+    /// Pushes a new object that has all of its slots itself.
+    void pushWhole(Lowering& lowering,
+                   std::size_t number,
+                   std::span<Representation const> values,
+                   std::function<void(std::size_t)> const& pushValue,
+                   ObjectKind kind)
+    {
+        auto info = static_cast<uint32_t>(values.size()) | (static_cast<uint32_t>(number) << 24);
+        for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
+            info |= (values[slot].layout == Layout::Counted ? 0x100U : 0U) << slot;
+        auto& code = lowering.code();
+        auto const object = code.temporary(wasm::I32);
+        code.constI32(static_cast<int32_t>(info));
+        for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
+        {
+            if (values[slot].layout != Layout::Slot)
+                continue;
+            pushHasUsers(lowering, values[slot].variable);
+            code.constI32(static_cast<int32_t>(slot) + 8);
+            code.emit(I32Shl);
+            code.emit(I32Or);
+        }
+        callHeap(lowering, kind == ObjectKind::Cell ? "make_cell" : "make", HeapResult::Object);
+        code.emit(LocalTee, object);
+        code.emit(I32Eqz);
+        code.ifThen([&] { code.emit(Unreachable); });
+        for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
+        {
+            if (values[slot].layout == Layout::Nothing)
+                continue;
+            code.emit(LocalGet, object);
+            pushValue(slot);
+            // Not storeSlot(), which would look for it in the next object.
+            if (slot == DirectSlots)
+                code.emitAccess(I32Store, FirstSlot + (static_cast<uint32_t>(slot) * SlotSize));
+            else
+                storeSlot(lowering, values[slot], slot);
+        }
+        code.emit(LocalGet, object);
+    }
+} // namespace
+
 void pushObject(Lowering& lowering,
                 std::size_t number,
                 std::span<Representation const> values,
-                std::function<void(std::size_t)> const& pushValue)
+                std::function<void(std::size_t)> const& pushValue,
+                ObjectKind kind)
 {
-    if (values.size() > MostSlots || number >= UnsetCounted)
-        throw NotCountedYet { "not supported yet: a value with so many parts or cases" };
-    auto info = static_cast<uint32_t>(values.size()) | (static_cast<uint32_t>(number) << 24);
-    for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
-        info |= (values[slot].layout == Layout::Counted ? 0x100U : 0U) << slot;
-    auto& code = lowering.code();
-    auto const object = code.temporary(wasm::I32);
-    code.constI32(static_cast<int32_t>(info));
-    for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
+    if (number >= UnsetCounted)
+        throw NotCountedYet { "not supported yet: a type with so many cases" };
+    if (values.size() > DirectSlots)
     {
-        if (values[slot].layout != Layout::Slot)
-            continue;
-        pushHasUsers(lowering, values[slot].variable);
-        code.constI32(static_cast<int32_t>(slot) + 8);
-        code.emit(I32Shl);
-        code.emit(I32Or);
+        // The others are in an object of their own, which the last slot has.
+        auto const direct = values.first(DirectSlots);
+        auto slots = std::vector(direct.begin(), direct.end());
+        slots.push_back(CountedRepresentation);
+        // Made first, as an object holds anything until all of its slots are written.
+        auto const rest = lowering.code().temporary(wasm::I32);
+        pushObject(lowering, 0, values.subspan(DirectSlots), [&](std::size_t slot) {
+            pushValue(DirectSlots + slot);
+        });
+        lowering.code().emit(LocalSet, rest);
+        auto const pushSlot = [&](std::size_t slot) {
+            if (slot < DirectSlots)
+                pushValue(slot);
+            else
+                lowering.code().emit(LocalGet, rest);
+        };
+        pushWhole(lowering, number, slots, pushSlot, kind);
+        return;
     }
-    callHeap(lowering, "make", HeapResult::Object);
-    code.emit(LocalTee, object);
-    code.emit(I32Eqz);
-    code.ifThen([&] { code.emit(Unreachable); });
-    for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
-    {
-        if (values[slot].layout == Layout::Nothing)
-            continue;
-        code.emit(LocalGet, object);
-        pushValue(slot);
-        storeSlot(lowering, values[slot], slot);
-    }
-    code.emit(LocalGet, object);
+    pushWhole(lowering, number, values, pushValue, kind);
 }
 
 } // namespace endo::codegen

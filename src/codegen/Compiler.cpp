@@ -142,7 +142,16 @@ namespace
         auto& code = *pending.code;
         module.startOwner(pending.id);
         auto lowering = Lowering { module, code, pending.target.result };
-        auto position = uint32_t { 0 };
+        // Behind the parameters, but known first, as a debugger needs them for those.
+        auto position = static_cast<uint32_t>(
+            std::ranges::count_if(pending.target.parameters,
+                                  [](Representation const& it) { return it.layout != Layout::Nothing; }));
+        auto descriptions = std::vector<Local> {};
+        for ([[maybe_unused]] auto const each:
+             std::views::iota(std::size_t { 0 }, pending.target.descriptions))
+            descriptions.push_back(code.parameter(position++));
+        lowering.setDescriptions(std::move(descriptions));
+        position = 0;
         for (auto const& [param, representation]:
              std::views::zip(pending.source->params, pending.target.parameters))
         {
@@ -155,11 +164,6 @@ namespace
             }
             lowering.bind(param.local, LocalStorage { place, representation });
         }
-        auto descriptions = std::vector<Local> {};
-        for ([[maybe_unused]] auto const each:
-             std::views::iota(std::size_t { 0 }, pending.target.descriptions))
-            descriptions.push_back(code.parameter(position++));
-        lowering.setDescriptions(std::move(descriptions));
         code.at(module.tree().expr(pending.source->body).range);
         // A program can run forever only through a loop or a function that can be entered again from itself.
         if (pending.source->group || mentionsItself(module.tree(), pending))
@@ -441,12 +445,16 @@ namespace
         auto const typesOf = [](std::vector<typedtree::Field> const& fields) {
             return fields | std::views::transform(&typedtree::Field::type) | std::ranges::to<std::vector>();
         };
+        auto const namesOf = [](std::vector<typedtree::Field> const& fields) {
+            return fields | std::views::transform(&typedtree::Field::name) | std::ranges::to<std::vector>();
+        };
         if (auto const* const record = std::get_if<typedtree::RecordDecl>(&declaration.definition))
-            return { { .caseName = {}, .types = typesOf(record->fields) } };
+            return { { .caseName = {}, .types = typesOf(record->fields), .names = namesOf(record->fields) } };
         auto cases = std::vector<DebugFields> {};
         if (auto const* const declared = std::get_if<typedtree::UnionDecl>(&declaration.definition))
             for (auto const& each: declared->cases)
-                cases.push_back({ .caseName = each.name, .types = typesOf(each.fields) });
+                cases.push_back(
+                    { .caseName = each.name, .types = typesOf(each.fields), .names = namesOf(each.fields) });
         return cases;
     }
 
@@ -456,6 +464,7 @@ namespace
         auto const& tree = module.tree();
         auto& builder = module.builder();
         auto tables = DebugTables { .types = tree.types(), .variables = {}, .values = {}, .main = 0 };
+        tables.isCounted = module.isCounted();
 
         // The code of an owner is written in one go.
         auto known = std::map<typedtree::LocalId, SourceLocal> {};
@@ -481,6 +490,7 @@ namespace
                                              .place = bound.place,
                                              .type = source->second.type,
                                              .runtimeType = std::string { bound.runtimeType },
+                                             .descriptions = bound.descriptions,
                                              .visible = source->second.visible });
             }
         }
@@ -619,11 +629,11 @@ namespace
     }
 
     /// Where all functions and statements of a tree are done with their values.
-    std::expected<LastUses, CompileError> lastUsesOf(typedtree::Tree const& tree)
+    std::expected<LastUses, CompileError> lastUsesOf(typedtree::Tree const& tree, ValueEnd end)
     {
         auto all = LastUses {};
         auto const add = [&](typedtree::ExprId body, Locals const& params) -> Lowered {
-            auto found = findLastUses(tree, body, params);
+            auto found = findLastUses(tree, body, params, {}, end);
             if (!found)
                 return notSupported(typedtree::nodeInfo(tree.expr(found.error().expr).kind).name,
                                     tree.expr(found.error().expr).range);
@@ -633,7 +643,11 @@ namespace
             all.atStart.merge(found->atStart);
             all.whenSkipped.merge(found->whenSkipped);
             all.whenRefused.merge(found->whenRefused);
+            all.atEnd.merge(found->atEnd);
+            all.atExit.merge(found->atExit);
+            all.replacing.merge(found->replacing);
             all.unused.merge(found->unused);
+            all.unusedFunctions.merge(found->unusedFunctions);
             all.leftBehind.merge(found->leftBehind);
             all.afterExit.merge(found->afterExit);
             all.afterFinally.merge(found->afterFinally);
@@ -664,13 +678,16 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
 }
 
 std::expected<CompiledModule, CompileError> compileCounted(typedtree::Tree const& tree,
-                                                           typedtree::ProofTable const& proofs)
+                                                           typedtree::ProofTable const& proofs,
+                                                           ValueEnd end,
+                                                           InterruptChecks interrupts)
 {
     // The search for last uses relies on a valid tree, too.
-    return requireValid(tree).and_then([&] { return lastUsesOf(tree); }).and_then([&](LastUses lastUses) {
-        return compileWith(
-            tree, proofs, InterruptChecks::InLongRuns, [](ModuleContext&) {}, std::move(lastUses));
-    });
+    return requireValid(tree)
+        .and_then([&] { return lastUsesOf(tree, end); })
+        .and_then([&](LastUses lastUses) {
+            return compileWith(tree, proofs, interrupts, [](ModuleContext&) {}, std::move(lastUses));
+        });
 }
 
 std::string questionValueName(typedtree::BindingId binding)
@@ -679,25 +696,36 @@ std::string questionValueName(typedtree::BindingId binding)
 }
 
 std::expected<Question, CompileError> compileQuestion(typedtree::Tree const& tree,
-                                                      typedtree::BindingId function)
+                                                      typedtree::BindingId function,
+                                                      ValueMemory memory)
 {
     auto result = Representation {};
-    return compileWith(tree,
-                       {},
-                       InterruptChecks::InLongRuns,
-                       [&](ModuleContext& module) {
-                           auto const& target = module.function(function);
-                           module.builder().exportAs(QuestionName, target.function);
-                           result = target.result;
-                           for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))
-                           {
-                               auto const id = typedtree::BindingId { static_cast<uint32_t>(index) };
-                               if (!std::holds_alternative<typedtree::Value>(binding.definition))
-                                   continue;
-                               if (auto const global = module.value(id).global())
-                                   module.builder().exportAs(questionValueName(id), *global);
-                           }
-                       })
+    auto lastUses = std::optional<LastUses> {};
+    if (memory == ValueMemory::Counted)
+    {
+        auto found = requireValid(tree).and_then([&] { return lastUsesOf(tree, ValueEnd::WithLastUse); });
+        if (!found)
+            return std::unexpected { std::move(found).error() };
+        lastUses = *std::move(found);
+    }
+    return compileWith(
+               tree,
+               {},
+               InterruptChecks::InLongRuns,
+               [&](ModuleContext& module) {
+                   auto const& target = module.function(function);
+                   module.builder().exportAs(QuestionName, target.function);
+                   result = target.result;
+                   for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))
+                   {
+                       auto const id = typedtree::BindingId { static_cast<uint32_t>(index) };
+                       if (!std::holds_alternative<typedtree::Value>(binding.definition))
+                           continue;
+                       if (auto const global = module.value(id).global())
+                           module.builder().exportAs(questionValueName(id), *global);
+                   }
+               },
+               std::move(lastUses))
         .transform([&](CompiledModule module) {
             return Question { .module = std::move(module),
                               .runtimeType = std::string { result.runtimeType },

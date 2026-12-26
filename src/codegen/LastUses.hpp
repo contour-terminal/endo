@@ -40,6 +40,15 @@ enum class LocalUse : uint8_t
             ///< never ended.
 };
 
+/// When a local lets go of its value.
+enum class ValueEnd : uint8_t
+{
+    WithLastUse, ///< As soon as nobody needs it any more, so that a call can take it over and change it.
+    /// Where its name ends, as a debugger wants to show it until then: no use moves it. The locals that a
+    /// block closes are done as before. A tail call and every other exit end what they leave.
+    WithItsName,
+};
+
 /// Locals in a fixed order, so that the generated code is always the same.
 using Locals = std::set<typedtree::LocalId>;
 
@@ -65,8 +74,20 @@ struct LastUses
     std::map<typedtree::ExprId, Locals> whenSkipped;
     /// What to release when a guard is false. Not in whenSkipped, since a guard can be an `and` itself.
     std::map<typedtree::ExprId, Locals> whenRefused;
+    /// What to release once an expression is computed, with ValueEnd::WithItsName: the names of a block, or
+    /// those that end with a body or an arm. Of the value of an `exitWith`, what the exit leaves.
+    std::map<typedtree::ExprId, Locals> atEnd;
+    /// What to release before a `break`, a `continue`, or a tail call, whose arguments are computed by then;
+    /// as atEnd. If the code generator makes a usual call of a tail call, the function goes on behind it, and
+    /// only atEnd counts.
+    std::map<typedtree::ExprId, Locals> atExit;
+    /// Each `assign` to a local that still holds its old value, which ends once the new one is computed; as
+    /// atEnd.
+    std::set<typedtree::ExprId> replacing;
     /// Each `let` and `assign` whose value nobody uses. It is released at once.
     std::set<typedtree::ExprId> unused;
+    /// The names of each `letRec` that nobody uses. They are released at once.
+    std::map<typedtree::ExprId, Locals> unusedFunctions;
     /// Of each `break`, `continue` and `exitWith`: the operands computed so far that it leaves behind, the
     /// first one first.
     std::map<typedtree::ExprId, std::vector<typedtree::ExprId>> leftBehind;
@@ -92,11 +113,14 @@ struct UnsupportedForCounting
 /// @param params The locals that hold a value when it starts, and that it has to release.
 /// @param lent The locals that somebody else keeps until it ends, such as the captures of a `seq`.
 /// They are never moved nor released.
+/// @param end When the locals let go of their values.
 /// @return What to do where, also in the function values inside of it; or the first expression that is not
 /// supported: a `letRec` of several functions, which keep each other.
-[[nodiscard]] std::expected<LastUses, UnsupportedForCounting> findLastUses(typedtree::Tree const& tree,
-                                                                           typedtree::ExprId body,
-                                                                           Locals const& params,
-                                                                           Locals const& lent = {});
+[[nodiscard]] std::expected<LastUses, UnsupportedForCounting> findLastUses(
+    typedtree::Tree const& tree,
+    typedtree::ExprId body,
+    Locals const& params,
+    Locals const& lent = {},
+    ValueEnd end = ValueEnd::WithLastUse);
 
 } // namespace endo::codegen

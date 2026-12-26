@@ -47,6 +47,8 @@ if(ENDO_TESTING)
     )
     add_dependencies(test-endo-engine endo-test-program)
     add_test(NAME test-endo-engine COMMAND test-endo-engine)
+    # The longest ones start first, or the last one runs alone. With sanitizers it takes about as many seconds.
+    set_tests_properties(test-endo-engine PROPERTIES COST 1200)
     enable_sanitizers(test-endo-engine)
     enable_clang_tidy(test-endo-engine)
     enable_static_linking(test-endo-engine)

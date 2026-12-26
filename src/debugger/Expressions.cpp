@@ -100,6 +100,14 @@ namespace
                       });
         }
 
+        /// @param index A type variable of the file with the expression.
+        /// @return That of the module which it was the same as; nothing if there was none.
+        [[nodiscard]] std::optional<uint32_t> variableOfModule(uint32_t index) const
+        {
+            auto const found = _toLeft.find(index);
+            return found != _toLeft.end() ? std::optional { found->second } : std::nullopt;
+        }
+
       private:
         TypeTable const& _left;
         std::string_view _leftName;
@@ -397,11 +405,26 @@ ExpressionCompiler::Result ExpressionCompiler::make(ExpressionPlace const& where
         if (!comparison.isSame(name.id, param.type))
             return std::unexpected { std::format("the type of '{}' has no name in this file", name.name) };
 
-    auto question = codegen::compileQuestion(tree, *function);
+    // Code for counted values gets a description of what each of its type variables stands for. The function
+    // that has stopped knows that of its own ones.
+    auto typeVariables = std::vector<uint32_t> {};
+    if (tables.isCounted)
+        for (auto const index:
+             std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(tree.binding(*function).generics.size())))
+        {
+            auto const known = comparison.variableOfModule(index);
+            if (!known)
+                return std::unexpected { std::string { "not all types in it are known" } };
+            typeVariables.push_back(*known);
+        }
+
+    auto question = codegen::compileQuestion(
+        tree, *function, tables.isCounted ? codegen::ValueMemory::Counted : codegen::ValueMemory::Collected);
     if (!question)
         return std::unexpected { std::move(question).error().message };
 
     auto expression = std::make_shared<Expression>();
+    expression->typeVariables = std::move(typeVariables);
     for (auto const& name: *names)
         expression->arguments.push_back(name.argument);
     // Both list the values in the order of the source.
