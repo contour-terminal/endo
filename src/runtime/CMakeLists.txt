@@ -298,6 +298,8 @@ if(ENDO_TESTING)
         natives/RequestServer_test.cpp
         natives/Text_test.cpp
     )
+    target_compile_definitions(test-endo-runtime PRIVATE
+        ENDO_HEAP_FILE="${CMAKE_CURRENT_SOURCE_DIR}/module/heap.wat")
     target_link_libraries(test-endo-runtime endo-runtime isoline::text core::testing Catch2::Catch2)
     add_test(NAME test-endo-runtime COMMAND test-endo-runtime)
     enable_sanitizers(test-endo-runtime)
