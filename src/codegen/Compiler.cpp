@@ -218,7 +218,9 @@ namespace
                               // Its flag gets its value in front of it.
                               module.value(*resource.when).read(code);
                               code.emit(wasm::Opcode::I32And);
-                          } });
+                          },
+                      .otherwise = {},
+                      .behind = {} });
             };
         return body().transform([&] {
             if (code.ranges().empty())

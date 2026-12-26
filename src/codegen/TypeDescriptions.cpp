@@ -38,7 +38,7 @@ namespace
         Text,
         List,
         WithCases,
-        Function,
+        Function, ///< Also of a `ref` and a `lazy`, which cannot be compared either.
         Bigint,
     };
 
@@ -100,6 +100,12 @@ namespace
                                   .cases = {} };
                 },
                 [](FunctionType const&) {
+                    return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
+                },
+                [](RefType const&) {
+                    return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
+                },
+                [](LazyType const&) {
                     return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
                 },
                 [](ListType const& list) {

@@ -37,18 +37,6 @@ namespace
         }
     }
 
-    /// Stores the value on the stack into a slot of the object below it.
-    void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot)
-    {
-        auto& code = lowering.code();
-        if (value.layout == Layout::Counted)
-        {
-            accessSlot(lowering, I32Store, slot);
-            return;
-        }
-        changeRepresentation(lowering.module(), code, value, SlotRepresentation);
-        accessSlot(lowering, I64Store, slot);
-    }
 } // namespace
 
 Representation representationFor(Lowering& lowering, typedtree::TypeId type)
@@ -135,6 +123,18 @@ void loadSlot(Lowering& lowering, Representation const& value, std::size_t slot)
     accessSlot(lowering, I64Load, slot);
     if (value.value.kind == wasm::ValueKind::F64)
         code.emit(F64ReinterpretI64);
+}
+
+void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot)
+{
+    auto& code = lowering.code();
+    if (value.layout == Layout::Counted)
+    {
+        accessSlot(lowering, I32Store, slot);
+        return;
+    }
+    changeRepresentation(lowering.module(), code, value, SlotRepresentation);
+    accessSlot(lowering, I64Store, slot);
 }
 
 void pushObject(Lowering& lowering,

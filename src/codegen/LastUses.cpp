@@ -458,7 +458,8 @@ namespace
 
         Locals walk(ExprId id, Expr const& expr, LazyExpr const& lazy, Locals const& live)
         {
-            inside(expr.children.front(), lazy.captures, {});
+            // As for a call of a function value.
+            inside(expr.children.front(), {}, Locals { lazy.captures.begin(), lazy.captures.end() });
             return keep(id, lazy.captures, live);
         }
 

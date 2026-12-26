@@ -392,7 +392,8 @@ namespace
                               lowering, resource->close, LocalExpr { resource->local }, expr.range);
                       },
                   .pushIsNeeded = pushFlagOf(lowering, *resource),
-                  .otherwise = releaseOf(lowering, *resource) });
+                  .otherwise = releaseOf(lowering, *resource),
+                  .behind = {} });
         }
         return {};
     }
@@ -430,7 +431,8 @@ namespace
                                   lowering, resource.close, LocalExpr { resource.local }, expr.range);
                           },
                       .pushIsNeeded = pushFlagOf(lowering, resource),
-                      .otherwise = releaseOf(lowering, resource) });
+                      .otherwise = releaseOf(lowering, resource),
+                      .behind = {} });
             };
         }
         return body();
@@ -439,10 +441,12 @@ namespace
     Lowered lowerTryFinally(Lowering& lowering, Expr const& expr, TryFinallyExpr const& /*kind*/)
     {
         return representationOf(lowering.module(), expr.type).and_then([&](Representation const& result) {
-            return lowering.exits().withCleanup(
-                result,
-                [&] { return lowering.lowerAs(expr.children[0], result); },
-                { .run = [&] { return lowering.lower(expr.children[1]); }, .pushIsNeeded = {} });
+            return lowering.exits().withCleanup(result,
+                                                [&] { return lowering.lowerAs(expr.children[0], result); },
+                                                { .run = [&] { return lowering.lower(expr.children[1]); },
+                                                  .pushIsNeeded = {},
+                                                  .otherwise = {},
+                                                  .behind = {} });
         });
     }
 

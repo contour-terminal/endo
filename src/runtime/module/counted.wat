@@ -18,8 +18,8 @@
 ;;                6  lists: 0, or an object with the first element in slot 0 and the rest of the list in slot 1
 ;;                7  tuples, records and unions, `option` and `result` among them. An object, whose highest 8 bits of
 ;;                   the second word are the number of the case; or for a case without fields only that number
-;;                8  function values: an object with the number of its code in slot 0, and what it keeps. They cannot be
-;;                   compared
+;;                8  what cannot be compared: a function value, which has the number of its code in slot 0 and then what
+;;                   it keeps; a `ref` with its content in slot 0; and a `lazy`, see `force`
 ;;                9  bigints: as a text, whose bytes are 1 or 0 as an `i32`, for whether it is negative, and then its digits
 ;;                   as `$bigint` in types.wat has them
 ;;   4          of a list the description of its elements; of kind 7 how many cases it has
@@ -37,6 +37,8 @@
   (import "heap" "objects" (global $objects (mut i32)))
   (import "runtime" "countdown" (global $countdown (mut i32)))
   (import "runtime" "check" (func $check))
+  (import "runtime" "era" (global $era (mut i32)))
+  (import "runtime" "failure" (tag $failure (param i32 i32)))
 
   ;; Counts for the next question for Ctrl-C, as in runtime.wat.
   (func $count
@@ -148,6 +150,33 @@
     (local.set $number (table.grow $functions (local.get $code) (i32.const 1)))
     (if (i32.eq (local.get $number) (i32.const -1)) (then (unreachable)))
     (local.get $number))
+
+  ;; Computes the value of a `lazy` unless that was done before. $lazy is lent. Its slots are: while it is computed, the
+  ;; number of the era; the function value that computes it, or 0 when it is done; and the value.
+  ;; If that ends with an exception, the next call tries again. A body that needs the value it computes is a failed check.
+  (func (export "force") (param $lazy i32)
+    (local $body i32) (local $exception exnref)
+    (local.set $body (i32.load offset=16 (local.get $lazy)))
+    (if (i32.eqz (local.get $body)) (then (return)))
+    (if (i32.eq (i32.load offset=8 (local.get $lazy)) (global.get $era))
+      ;; RuntimeCheck LazyNeedsItself
+      (then (throw $failure (i32.const -1) (i32.const 0))))
+    (i32.store offset=8 (local.get $lazy) (global.get $era))
+    (local.set $exception
+      (block $failed (result exnref)
+        (try_table (catch_all_ref $failed)
+          ;; The call takes over one user of the function value.
+          (call $keep (local.get $body))
+          (i64.store offset=24 (local.get $lazy)
+            (call_indirect $functions (type $code_of_lazy)
+              (local.get $body)
+              (i32.load offset=8 (local.get $body)))))
+        (i32.store offset=16 (local.get $lazy) (i32.const 0))
+        (call $release (local.get $body))
+        (return)))
+    (i32.store offset=8 (local.get $lazy) (i32.const 0))
+    (throw_ref (local.get $exception)))
+  (type $code_of_lazy (func (param i32) (result i64)))
 
   ;; The program keeps $value until its end, so nobody could have forgotten to release it.
   (func (export "forever") (param $value i32) (result i32)

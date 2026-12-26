@@ -483,6 +483,23 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "t\nprintln (join t)\n"
              "let mut n = 1\nn <- n + 1\nprintln n\nfor i in 1 .. 3 do t <- [$\"{i}{join t}\"]\nprintln "
              "(join t)\n"),
+        // Cells, and values that are computed when they are needed.
+        with(Generic,
+             "let f (text: str): str =\n    let cell = ref [text]\n    let add = fun (s: str) -> cell.value "
+             "<- s :: cell.value\n    add \"b\"\n    add $\"c{1}\"\n    let copy = cell\n    copy.value <- "
+             "twice $\"{join cell.value}!\"\n    join cell.value\nprintln (f $\"a{1}\")\nlet g (n: i64): i64 "
+             "=\n    let count = ref 0\n    for i in 1 .. n do count.value <- count.value + i\n    "
+             "count.value\nprintln (g 4)\n"),
+        with(Generic,
+             "let f (text: str) (b: bool): str =\n    let late = lazy $\"{text}{byte_length text}\"\n    let "
+             "other = lazy [text]\n    if b then $\"{force late}{force late}{join (force other)}\" else "
+             "text\nprintln (f $\"a{1}\" true)\nprintln (f $\"a{1}\" false)\nlet number = lazy (2 + "
+             "3)\nprintln (force number + force number)\n"),
+        with(Generic,
+             "type Shape = | Round of name: str * size: i64 | Flat of size: i64 * name: str\nlet sizeOf (s: "
+             "Shape): i64 = s.size\nlet nameOf (s: Shape): str = s.name\nlet a (n: i64): Shape = if n > 1 "
+             "then Round ($\"r{n}\", n) else Flat (n, $\"f{n}\")\nprintln $\"{sizeOf (a 1)} {nameOf (a 1)} "
+             "{sizeOf (a 5)} {nameOf (a 5)}\"\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
@@ -559,12 +576,13 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
     CHECK_THAT(found.output, Catch::Matchers::Equals(expected.output));
     CHECK_THAT(found.output, !Catch::Matchers::StartsWith("not supported yet"));
     // Only the program itself keeps something: its top-level values.
-    CHECK((found.left == 0 || source.contains("\nlet t = ") || source.contains("let mut t = ")));
+    CHECK((found.left == 0 || source.contains("\nlet t = ") || source.contains("let mut t = ")
+           || source.contains("let number = lazy")));
 }
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
-    CHECK_THAT(run("let f (x: ref<i64>): i64 = 1\nprintln 1\n", counted).output,
+    CHECK_THAT(run("let f (x: seq<i64>): i64 = 1\nprintln 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
     CHECK_THAT(run("let f (s: seq<i64>): i64 = 1\nprintln 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));

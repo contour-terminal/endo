@@ -169,11 +169,15 @@ class Heap
         _instance.emplace(*std::move(instance));
         auto const counting = testing::loadOrSkip(_engine, assemble(R"((module
             (global $countdown (export "countdown") (mut i32) (i32.const 100))
-            (func (export "check") (global.set $countdown (i32.const 100)))))"));
+            (func (export "check") (global.set $countdown (i32.const 100)))
+            (global (export "era") (mut i32) (i32.const 1))
+            (tag (export "failure") (param i32 i32))))"));
         auto const asked = _store->instantiate(counting, imports);
         REQUIRE(asked.has_value());
         imports.define("runtime", "countdown", *asked->global("countdown"));
         imports.define("runtime", "check", *asked->function("check"));
+        imports.define("runtime", "era", *asked->global("era"));
+        imports.define("runtime", "failure", *asked->tag("failure"));
         imports.define("heap", "memory", *_memory);
         for (auto const* const name: { "make", "make_bytes", "keep", "release" })
             imports.define("heap", name, *_instance->function(name));

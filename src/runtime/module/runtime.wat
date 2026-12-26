@@ -129,7 +129,7 @@
 
   ;; Counts the calls of `recover`, from 1. A trap leaves the marks of all that was going on behind, as in a
   ;; $lazy; that they name an earlier era tells that they no longer hold.
-  (global $era (mut i32) (i32.const 1))
+  (global $era (export "era") (mut i32) (i32.const 1))
 
   ;; A failed check: the number of the module it is in, and the number of its mark there. If this module itself
   ;; checked something, -1 and a RuntimeCheck.

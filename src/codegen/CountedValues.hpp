@@ -88,6 +88,10 @@ void accessSlot(Lowering& lowering, wasm::Opcode opcode, std::size_t slot);
 /// @param value How the value looks.
 void loadSlot(Lowering& lowering, Representation const& value, std::size_t slot);
 
+/// Stores the value on the stack into a slot of the object below it. What was there before gets no end.
+/// @param value How the value looks.
+void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot);
+
 /// Pushes a new object.
 /// @param number Its number, such as that of a case.
 /// @param values How its slots look. A slot can be Nothing, and then holds anything.

@@ -24,9 +24,9 @@
 /// a value in each local from outside that it reads or changes, and each way releases it behind the part if
 /// nobody needs it there. What it only changes, as the calls with `mut` do, holds nothing until then.
 ///
-/// A call of a function value first gives each capture a user more and puts it into a local, and then
-/// releases the function value. So the captures are like parameters, and nothing is left to do behind a tail
-/// call.
+/// A call of a function value, or of the body of a `lazy`, first gives each capture a user more and puts it
+/// into a local, and then releases the function value. So the captures are like parameters, and nothing is
+/// left to do behind a tail call.
 
 namespace endo::codegen
 {
@@ -90,7 +90,7 @@ struct UnsupportedForCounting
 /// @param tree Its tree.
 /// @param body Its body.
 /// @param params The locals that hold a value when it starts, and that it has to release.
-/// @param lent The locals that somebody else keeps until it ends, such as the captures of a `lazy`.
+/// @param lent The locals that somebody else keeps until it ends, such as the captures of a `seq`.
 /// They are never moved nor released.
 /// @return What to do where, also in the function values inside of it; or the first expression that is not
 /// supported: a `letRec` of several functions, which keep each other.

@@ -239,7 +239,10 @@ namespace
             return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedType };
         // A function value is an object with the number of its code and what it keeps; see
         // LoweringCounted.cpp.
-        if (std::holds_alternative<typedtree::FunctionType>(type))
+        // A `ref` is one with its content, and a `lazy` one with its state, its body and its value.
+        if (std::holds_alternative<typedtree::FunctionType>(type)
+            || std::holds_alternative<typedtree::RefType>(type)
+            || std::holds_alternative<typedtree::LazyType>(type))
             return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedType };
         return notSupported(describeValues(type));
     }
