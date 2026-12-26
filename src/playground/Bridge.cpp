@@ -237,6 +237,10 @@ extern "C"
                              { "threads", describe(runtime::threadsModule()) },
                              { "memory", describe(runtime::memoryModule()) },
                              { "buffers", describe(runtime::buffersModule()) },
+                             { "heap", describe(runtime::heapModule()) },
+                             { "counted", describe(runtime::countedModule()) },
+                             { "counted_buffers", describe(runtime::countedBuffersModule()) },
+                             { "counted_threads", describe(runtime::countedThreadsModule()) },
                              { "forms", std::move(forms) },
                              { "natives", std::move(natives) },
                              { "operations", std::move(operations) } });
