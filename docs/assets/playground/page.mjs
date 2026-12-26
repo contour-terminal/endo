@@ -79,6 +79,7 @@ class Page {
     #isReady = false;
     #isRunning = false;
     #isWaiting = false; ///< Whether to run as soon as the worker is ready.
+    #example = Promise.resolve(); ///< Settled once the example that was asked for last is there.
 
     constructor(place) {
         const examples = Examples.map((name) => {
@@ -149,11 +150,27 @@ class Page {
         }
     }
 
-    async #show(name) {
-        const response = await fetch(new URL(`examples/${name}.endo`, import.meta.url));
-        if (!response.ok) return;
-        // The lines at the top are for the test of the example.
-        this.#source.value = (await response.text()).replace(/^(#.*\n)+/, '');
+    #show(name) {
+        const loading = this.#fetchExample(name).then((source) => {
+            // Somebody can have asked for another one meanwhile.
+            if (source === null || this.#example !== loading) return;
+            this.#source.value = source;
+            // It is what another program has printed.
+            if (!this.#isRunning) this.#output.replaceChildren();
+        });
+        this.#example = loading;
+        return loading;
+    }
+
+    /// @return The text of an example, or null if it cannot be loaded.
+    async #fetchExample(name) {
+        try {
+            const response = await fetch(new URL(`examples/${name}.endo`, import.meta.url));
+            // The lines at the top are for the test of the example.
+            return response.ok ? (await response.text()).replace(/^(#.*\n)+/, '') : null;
+        } catch {
+            return null;
+        }
     }
 
     /// Starts a worker in place of the one before.
@@ -180,9 +197,14 @@ class Page {
         else this.#status.textContent = Loading;
     }
 
-    #send() {
+    /// Runs what the editor shows, with an example that is still on its way.
+    async #send() {
         this.#status.textContent = 'Running …';
-        this.#worker.postMessage({ type: 'run', source: this.#source.value });
+        const worker = this.#worker;
+        await this.#example;
+        // Stopped meanwhile: then there is a new worker.
+        if (this.#worker !== worker) return;
+        worker.postMessage({ type: 'run', source: this.#source.value });
     }
 
     /// Asks the worker what the words of the program are. While a program runs, the answer comes when that has ended.

@@ -113,6 +113,7 @@ jobs:
           source build/emsdk/emsdk_env.sh
           cd build/emscripten-release/src/playground
           "$EMSDK_NODE" --test run_test.mjs
+          "$EMSDK_NODE" --test "$GITHUB_WORKSPACE/src/playground/page_test.mjs"
           "$EMSDK_NODE" test.mjs "$GITHUB_WORKSPACE/tests"
           "$EMSDK_NODE" test.mjs "$GITHUB_WORKSPACE/docs/assets/playground/examples"
       - name: Hand the playground to its page
