@@ -106,7 +106,8 @@ struct ParsedArgs
     /// What a script has to be proven for before it runs (--proven, --unproven),
     /// and what becomes of the proven checks (--omit-proven-checks).
     endo::engine::ProofChoice proofs { .demand = endo::engine::ProofDemand::UnlessWaived };
-    bool noProfile = false;      ///< Skip loading init.endo profile.
+    std::optional<endo::engine::ValueMemory> memory; ///< Where a script keeps its values (--memory).
+    bool noProfile = false;                          ///< Skip loading init.endo profile.
     std::string_view outputFile; ///< -o/--output: compile to .wasm/.wat instead of executing.
     bool optimizeOutput = false; ///< -O: optimize the compiled output module.
     bool readsLines = false;     ///< --lines: hidden, runs the lines of standard input.
@@ -190,14 +191,21 @@ int runShell(ParsedArgs const& parsed)
                    isWhole ? "--proven" : "--omit-proven-checks");
         return EXIT_FAILURE;
     }
+    if (isPrompt && parsed.memory)
+    {
+        std::print(stderr, "endo: '--memory' needs a script, since the prompt has one kind of memory\n");
+        return EXIT_FAILURE;
+    }
+    auto const memory = parsed.memory.value_or(endo::engine::DefaultMemory);
     if (parsed.readsLines)
         return endo::engine::runLines(folders);
     if (!parsed.command.empty())
         return endo::interactive::runText(std::string { parsed.command }, texts(parsed.commandArgs), options);
     if (!parsed.scriptFile.empty())
-        return endo::engine::runFile(parsed.scriptFile, texts(parsed.scriptArgs), folders, parsed.proofs);
+        return endo::engine::runFile(
+            parsed.scriptFile, texts(parsed.scriptArgs), folders, parsed.proofs, memory);
     if (!core::platform::isTerminal(core::platform::standardInput()))
-        return endo::engine::runInput(texts(parsed.scriptArgs), folders, parsed.proofs);
+        return endo::engine::runInput(texts(parsed.scriptArgs), folders, parsed.proofs, memory);
     return endo::interactive::runInteractive(options);
 }
 
@@ -270,6 +278,14 @@ ParsedArgs parseArguments(std::span<char const* const> args)
         else if (arg == "--omit-proven-checks")
         {
             result.proofs.checks = endo::engine::ProvenChecks::Omitted;
+        }
+        else if (arg == "--memory=counted")
+        {
+            result.memory = endo::engine::ValueMemory::Counted;
+        }
+        else if (arg == "--memory=collected")
+        {
+            result.memory = endo::engine::ValueMemory::Collected;
         }
         else if (auto modulePath = consumeOptionValue(arg, "--module-path", i, args))
         {

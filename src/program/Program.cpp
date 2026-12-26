@@ -166,12 +166,39 @@ namespace
         return { .kind = kind, .diagnostics = { std::move(reason) } };
     }
 
+    /// Compiles checked files.
+    /// @param known For each file, which checks are left out.
+    /// @param library Decides where the values are kept.
+    [[nodiscard]] std::expected<Program, Rejection> generate(std::span<frontend::CheckResult const> files,
+                                                             std::span<typedtree::ProofTable const> known,
+                                                             LibraryModules& library,
+                                                             codegen::InterruptChecks interrupts)
+    {
+        auto compiled = std::vector<codegen::CompiledModule> {};
+        for (auto const& [file, table]: std::views::zip(files, known))
+        {
+            auto module = library.memory() == codegen::ValueMemory::Counted
+                              ? codegen::compileCounted(*file.tree, table)
+                              : codegen::compile(*file.tree, table, interrupts);
+            if (!module)
+                return std::unexpected { rejectionOf(std::move(module).error(), file.file) };
+            // The code generator only knows the name of the file, not the folders in front of it.
+            module->name = file.module;
+            // Without a prompt, no later command uses what a session file leaves: it runs as a script does.
+            module->session.reset();
+            compiled.push_back(*std::move(module));
+        }
+        return link(std::move(compiled), library).transform_error([&](std::string message) {
+            return rejectionOf({ .message = std::move(message), .range = std::nullopt }, files.back().file);
+        });
+    }
+
 } // namespace
 
 std::expected<Program, Rejection> compile(std::filesystem::path const& path,
                                           std::string source,
                                           frontend::ModuleSource& modules,
-                                          LibraryModules& library,
+                                          Libraries libraries,
                                           frontend::EffectChecks effects,
                                           codegen::InterruptChecks interrupts,
                                           ProofRequest const& proofs)
@@ -201,34 +228,19 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
         return std::unexpected { Rejection { .kind = RejectionKind::NotSupported,
                                              .diagnostics = std::move(missing) } };
 
-    auto const proven = provenIn(files, effects, proofs);
+    auto proven = provenIn(files, effects, proofs);
     if (!proven)
-        return std::unexpected { proven.error() };
+        return std::unexpected { std::move(proven).error() };
 
-    auto const omitsChecks = proofs.choice.checks == proving::ProvenChecks::Omitted;
-    auto compiled = std::vector<codegen::CompiledModule> {};
-    for (auto const& [file, table]: std::views::zip(files, *proven))
-    {
-        auto const known = omitsChecks ? table : typedtree::ProofTable {};
-        auto module = library.memory() == codegen::ValueMemory::Counted
-                          ? codegen::compileCounted(*file.tree, known)
-                          : codegen::compile(*file.tree, known, interrupts);
-        if (!module)
-            return std::unexpected { rejectionOf(std::move(module).error(), file.file) };
-        // The code generator only knows the name of the file, not the folders in front of it.
-        module->name = file.module;
-        // Without a prompt, no later command uses what a session file leaves: it runs as a script does.
-        module->session.reset();
-        compiled.push_back(*std::move(module));
-    }
-    return link(std::move(compiled), library)
-        .transform([&](Program program) {
-            program.warnings = std::move(reported);
-            return program;
-        })
-        .transform_error([&](std::string message) {
-            return rejectionOf({ .message = std::move(message), .range = std::nullopt }, files.back().file);
-        });
+    auto known = *std::move(proven);
+    if (proofs.choice.checks != proving::ProvenChecks::Omitted)
+        std::ranges::fill(known, typedtree::ProofTable {});
+    auto program = generate(files, known, libraries.preferred, interrupts);
+    if (!program && program.error().kind == RejectionKind::NotSupported && libraries.otherwise != nullptr)
+        program = generate(files, known, *libraries.otherwise, interrupts);
+    if (program)
+        program->warnings = std::move(reported);
+    return program;
 }
 
 std::expected<std::vector<LibraryModule>, std::string> libraryOf(

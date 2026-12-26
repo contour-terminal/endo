@@ -102,13 +102,13 @@ class CountingLibrary final: public program::LibraryModules
 };
 
 [[nodiscard]] std::expected<program::Program, program::Rejection> compiled(
-    std::string source, program::LibraryModules& library = program::EmbeddedLibrary::instance())
+    std::string source, program::Libraries libraries = program::EmbeddedLibrary::instance())
 {
     auto const files = moduleFiles();
     auto modules = frontend::FileModuleSource { files, {} };
     // The programs are about how they run, so they leave out what they do.
     auto text = frontend::testing::withEffects(std::move(source), modules, "/w/t.endo");
-    return program::compile("/w/t.endo", std::move(text), modules, library);
+    return program::compile("/w/t.endo", std::move(text), modules, libraries);
 }
 
 /// @return What a source prints and how it ends, or why it is rejected.
@@ -548,6 +548,37 @@ TEST_CASE("Program.what_is_not_supported_is_no_mistake")
     // Those that only the code generator refuses.
     CHECK(kindOf("let f (x: seq<(i64 where self > 0)>) = x\nprintln 1")
           == program::RejectionKind::NotSupported);
+}
+
+TEST_CASE("Program.what_counted_values_cannot_do_yet_runs_with_collected_ones")
+{
+    auto& counted = program::EmbeddedLibrary::counted();
+    auto& collected = program::EmbeddedLibrary::instance();
+    // Each kind of memory has its own prelude, so the bytes of the library tell which one it is.
+    auto const usesOf = [](program::Program const& program, program::LibraryModules& library) {
+        return std::ranges::all_of(program.library, [&](program::LibraryModule const& each) {
+            return library.find(each->compiled().name) == each;
+        });
+    };
+    // Once this can be counted, something else takes its place.
+    auto const missing = std::string { "let f = print _\nf (length [1])" };
+    auto const refused = compiled(missing, counted);
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().kind == program::RejectionKind::NotSupported);
+    auto const other = compiled(missing, { counted, collected });
+    REQUIRE(other.has_value());
+    REQUIRE_FALSE(other->library.empty());
+    CHECK(usesOf(*other, collected));
+
+    auto const usual = compiled("println (length [1])", { counted, collected });
+    REQUIRE(usual.has_value());
+    REQUIRE_FALSE(usual->library.empty());
+    CHECK(usesOf(*usual, counted));
+
+    // A mistake is one with both.
+    auto const mistaken = compiled("println nothing", { counted, collected });
+    REQUIRE_FALSE(mistaken.has_value());
+    CHECK(mistaken.error().kind == program::RejectionKind::Mistake);
 }
 
 TEST_CASE("Program.a_server_answers_on_several_threads_and_closes_each_connection")
