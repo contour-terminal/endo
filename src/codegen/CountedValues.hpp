@@ -103,7 +103,8 @@ void pushNumberOf(Lowering& lowering, FunctionRef function);
 /// @param value How the value looks.
 void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot);
 
-/// How many arguments a function value can take, see "Calls of function values" in counted.wat.
+/// How many arguments one call can give a function value, see "Calls of function values" in counted.wat. With
+/// more, there are several calls.
 inline constexpr auto MostArguments = std::size_t { 12 };
 
 /// An argument of a function value.

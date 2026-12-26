@@ -243,6 +243,7 @@ namespace
     {
         std::string_view name; ///< Its name for debugging.
         std::size_t arity = 0; ///< How many arguments it takes.
+        TypeId type;           ///< The type of the function value.
         SourceRange range;     ///< Where it stands.
         /// Takes something that the function value keeps, which @p push only looks at.
         std::function<Lowered(Lowering& body, std::size_t index, std::function<void()> const& push)> take;
@@ -304,11 +305,176 @@ namespace
         return source.write(body).transform([&] { return code.ref(); });
     }
 
+    /// Code in front of that of a function value which takes more arguments than a call can have.
+    ///
+    /// The function value takes the first MostArguments of them, and gives another one that keeps itself and
+    /// them, and takes the next ones. The last of these calls the code with all.
+    class Entries
+    {
+      public:
+        /// @param whole The code with all arguments.
+        /// @param source What it consists of.
+        /// @param slots What the function value keeps.
+        /// @param keptCount How many of these are no descriptions.
+        Entries(Lowering& lowering,
+                FunctionRef whole,
+                FunctionCode const& source,
+                std::span<Representation const> slots,
+                std::size_t keptCount):
+            _module { lowering.module() },
+            _whole { whole },
+            _source { source },
+            _slots { slots },
+            _firstDescription { 1 + keptCount }
+        {
+            auto type = source.type;
+            for ([[maybe_unused]] auto const index: std::views::iota(std::size_t { 0 }, source.arity))
+            {
+                auto const& curried = std::get<FunctionType>(_module.tree().types()[type]);
+                _arguments.push_back(representationFor(lowering, curried.parameter));
+                type = curried.result;
+            }
+        }
+
+        /// @return The code that the function value gets.
+        [[nodiscard]] FunctionRef write()
+        {
+            auto next = std::optional<FunctionRef> {};
+            auto const last = (_arguments.size() - 1) / MostArguments;
+            for (auto const step: std::views::iota(std::size_t { 0 }, last + 1) | std::views::reverse)
+                next = writeStep(step, next);
+            return next.value();
+        }
+
+      private:
+        /// Where the function value that came before is in one that keeps arguments. These come behind it.
+        static constexpr auto BeforeSlot = std::size_t { 1 };
+
+        /// @return The arguments that one of the calls gives.
+        [[nodiscard]] std::span<Representation const> argumentsOf(std::size_t step) const
+        {
+            auto const rest = std::span { _arguments }.subspan(step * MostArguments);
+            return rest.first(std::min(rest.size(), MostArguments));
+        }
+
+        /// @param next The code of the next step, if there is one.
+        [[nodiscard]] FunctionRef writeStep(std::size_t step, std::optional<FunctionRef> next)
+        {
+            auto& builder = _module.builder();
+            auto const given = argumentsOf(step);
+            auto& code = builder.addFunction(builder.internType(slotSignature(given.size())), _source.name);
+            code.at(_source.range);
+            code.addOnly();
+            auto body = Lowering { _module, code, SlotRepresentation };
+            // From the function value of this step to the first one.
+            auto values = std::vector<Local> { code.parameter(0) };
+            auto temporaries = std::vector<Temporary> {};
+            auto const load = [&](Local from, Representation const& how, std::size_t slot) {
+                temporaries.push_back(code.temporary(how.value));
+                code.emit(LocalGet, from);
+                loadSlot(body, how, slot);
+                code.emit(LocalSet, temporaries.back());
+                return temporaries.back().local();
+            };
+            for ([[maybe_unused]] auto const each: std::views::iota(std::size_t { 0 }, step))
+                values.push_back(load(values.back(), CountedRepresentation, BeforeSlot));
+            auto descriptions = std::vector<Local> {};
+            for (auto const slot: std::views::iota(_firstDescription, _slots.size()))
+                descriptions.push_back(load(values.back(), _slots[slot], slot));
+            body.setDescriptions(std::move(descriptions));
+
+            if (next)
+                pushNext(body, given, argumentsOf(step + 1).size(), *next);
+            else
+                callWhole(body, values, given.size());
+            return code.ref();
+        }
+
+        /// Pushes the function value that waits for the next arguments. It takes over what this step has got.
+        void pushNext(Lowering& body,
+                      std::span<Representation const> given,
+                      std::size_t nextArity,
+                      FunctionRef next)
+        {
+            auto& code = body.code();
+            auto kept = std::vector { NumberOfCode, CountedRepresentation };
+            kept.append_range(given);
+            pushObject(body, nextArity, kept, [&](std::size_t slot) {
+                if (slot == CodeSlot)
+                {
+                    pushNumberOf(body, next);
+                }
+                else if (slot == BeforeSlot)
+                {
+                    code.emit(LocalGet, code.parameter(0));
+                }
+                else if (auto const& how = kept[slot]; how.layout != Layout::Nothing)
+                {
+                    code.emit(LocalGet, code.parameter(static_cast<uint32_t>(slot - BeforeSlot)));
+                    changeRepresentation(_module, code, SlotRepresentation, how);
+                }
+            });
+            changeRepresentation(_module, code, CountedRepresentation, SlotRepresentation);
+        }
+
+        /// Calls the code with all arguments.
+        /// @param values The function values, from that of the last step to the first one.
+        void callWhole(Lowering& body, std::span<Local const> values, std::size_t given)
+        {
+            auto& code = body.code();
+            auto arguments = std::vector<Temporary> {};
+            for (auto const step: std::views::iota(std::size_t { 0 }, values.size() - 1))
+                for (auto const& [index, how]: std::views::enumerate(argumentsOf(step)))
+                {
+                    arguments.push_back(code.temporary(wasm::I64));
+                    if (how.layout == Layout::Nothing)
+                    {
+                        code.constI64(0);
+                        code.emit(LocalSet, arguments.back());
+                        continue;
+                    }
+                    auto const value = code.temporary(how.value);
+                    code.emit(LocalGet, values[values.size() - 2 - step]);
+                    loadSlot(body, how, BeforeSlot + 1 + static_cast<std::size_t>(index));
+                    code.emit(LocalSet, value);
+                    // The function values can have other users, so they still need theirs.
+                    keep(body, how, value);
+                    code.emit(LocalGet, value);
+                    changeRepresentation(_module, code, how, SlotRepresentation);
+                    code.emit(LocalSet, arguments.back());
+                }
+            keep(body, values.back());
+            release(body, values.front());
+            code.emit(LocalGet, values.back());
+            for (auto const& argument: arguments)
+                code.emit(LocalGet, argument);
+            for (auto const index: std::views::iota(std::size_t { 0 }, given))
+                code.emit(LocalGet, code.parameter(static_cast<uint32_t>(index) + 1));
+            body.countdown().leave([&] { code.emit(ReturnCall, _whole); });
+        }
+
+        ModuleContext& _module;
+        FunctionRef _whole;
+        FunctionCode const& _source;
+        std::span<Representation const> _slots;
+        std::size_t _firstDescription; ///< Where it is among the slots.
+        std::vector<Representation> _arguments;
+    };
+
+    /// @return The code that a function value gets, see Entries.
+    FunctionRef entryOf(Lowering& lowering,
+                        FunctionRef whole,
+                        FunctionCode const& source,
+                        std::span<Representation const> slots,
+                        std::size_t keptCount)
+    {
+        return source.arity <= MostArguments ? whole
+                                             : Entries { lowering, whole, source, slots, keptCount }.write();
+    }
+
     /// Pushes a new function value.
     Lowered pushFunction(Lowering& lowering, std::span<Kept const> kept, FunctionCode const& source)
     {
-        if (source.arity > MostArguments)
-            throw NotCountedYet { "not supported yet: a function value with so many arguments" };
         auto slots = std::vector { NumberOfCode };
         for (auto const& each: kept)
             slots.push_back(each.representation);
@@ -316,10 +482,11 @@ namespace
         slots.insert(slots.end(), descriptions.size(), AddressOfDescription);
         auto& started = startFunctionCode(lowering.module(), source);
         return addFunctionCode(lowering, started, slots, kept.size(), source)
-            .transform([&](FunctionRef function) {
+            .transform([&](FunctionRef whole) {
+                auto const function = entryOf(lowering, whole, source, slots, kept.size());
                 auto& code = lowering.code();
                 auto const make = [&] {
-                    pushObject(lowering, source.arity, slots, [&](std::size_t slot) {
+                    pushObject(lowering, std::min(source.arity, MostArguments), slots, [&](std::size_t slot) {
                         if (slot == CodeSlot)
                             pushNumberOf(lowering, function);
                         else if (slot <= kept.size())
@@ -398,6 +565,7 @@ namespace
                 kept,
                 { .name = "builtin",
                   .arity = parameters.size() - given,
+                  .type = expr.type,
                   .range = expr.range,
                   .take =
                       [&](Lowering& body, std::size_t index, std::function<void()> const& push) {
@@ -494,6 +662,7 @@ namespace
             kept,
             { .name = "value",
               .arity = arity,
+              .type = expr.type,
               .range = expr.range,
               .take =
                   [&](Lowering& body, std::size_t index, std::function<void()> const& push) {
@@ -627,6 +796,7 @@ namespace
             kept,
             { .name = source.name,
               .arity = source.params.size(),
+              .type = lowering.expr(id).type,
               .range = source.range,
               .take =
                   [&](Lowering& body, std::size_t index, std::function<void()> const& push) {
@@ -698,10 +868,9 @@ namespace
         {
             for (auto const lambda: _lambdas)
             {
-                auto const& source = sourceOf(lambda);
-                if (source.params.size() > MostArguments)
-                    throw NotCountedYet { "not supported yet: a function value with so many arguments" };
-                _codes.push_back(&startFunctionCode(_lowering.module(), codeOf(lambda)));
+                auto const source = codeOf(lambda);
+                _codes.push_back(&startFunctionCode(_lowering.module(), source));
+                _entries.push_back(entryOf(_lowering, _codes.back()->ref(), source, _slots, _kept.size()));
             }
             for (auto const& [lambda, code]: std::views::zip(_lambdas, _codes))
                 if (auto written = writeCode(lambda, *code); !written)
@@ -744,6 +913,7 @@ namespace
         {
             return { .name = "lambda",
                      .arity = sourceOf(lambda).params.size(),
+                     .type = _lowering.expr(lambda).type,
                      .range = _lowering.expr(lambda).range,
                      .take = {},
                      .write = {} };
@@ -757,9 +927,10 @@ namespace
         {
             auto const& name = _group.names[index];
             return declareIn(where, name.local, name.name, CountedRepresentation, [&] {
-                pushObject(where, sourceOf(_lambdas[index]).params.size(), _slots, [&](std::size_t slot) {
+                auto const arity = std::min(sourceOf(_lambdas[index]).params.size(), MostArguments);
+                pushObject(where, arity, _slots, [&](std::size_t slot) {
                     if (slot == CodeSlot)
-                        pushNumberOf(where, _codes[index]->ref());
+                        pushNumberOf(where, _entries[index]);
                     else if (slot <= _kept.size())
                         pushKept(slot - 1);
                     else
@@ -827,6 +998,7 @@ namespace
         std::vector<LocalId> _ending;         ///< Those that nobody uses afterwards.
         std::vector<Representation> _slots;   ///< How each of the functions looks.
         std::vector<FunctionBuilder*> _codes; ///< The code of each.
+        std::vector<FunctionRef> _entries;    ///< What the function values get, see Entries.
     };
 
     Lowered pushFunctionGroup(Lowering& lowering, Expr const& expr, LetRecExpr const& group)
