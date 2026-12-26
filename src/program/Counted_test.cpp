@@ -149,6 +149,38 @@ let rec lengthOf (sum: i64) (texts: list<str>): i64 =
     | first :: rest -> lengthOf (sum + byte_length first) rest
 )" };
 
+constexpr auto Generic = std::string_view { R"(
+let rec reverseOnto (behind: list<'a>) (xs: list<'a>): list<'a> =
+    match xs with
+    | [] -> behind
+    | first :: rest -> reverseOnto (first :: behind) rest
+let rec mapAll (taken: list<'b>) (f: 'a -> 'b) (xs: list<'a>): list<'b> =
+    match xs with
+    | [] -> reverseOnto [] taken
+    | first :: rest -> mapAll (f first :: taken) f rest
+let rec filterAll (taken: list<'a>) (f: 'a -> bool) (xs: list<'a>): list<'a> =
+    match xs with
+    | [] -> reverseOnto [] taken
+    | first :: rest -> filterAll (if f first then first :: taken else taken) f rest
+let rec foldAll (f: 's -> 'a -> 's) (state: 's) (xs: list<'a>): 's =
+    match xs with
+    | [] -> state
+    | first :: rest -> foldAll f (f state first) rest
+let rec has (wanted: 'a) (xs: list<'a>): bool =
+    match xs with
+    | [] -> false
+    | first :: rest -> first == wanted || has wanted rest
+let pairUp (a: 'a) (b: 'b): ('a, 'b) = (a, b)
+let swap (pair: ('a, 'b)): ('b, 'a) =
+    match pair with
+    | (a, b) -> (b, a)
+let twice (x: 'a): list<'a> = [x; x]
+let ignoreIt (x: 'a): i64 = 1
+let show (b: bool): i64 = if b then 1 else 0
+let sum (xs: list<i64>): i64 = foldAll (fun (s: i64) (x: i64) -> s + x) 0 xs
+let join (xs: list<str>): str = foldAll (fun (s: str) (x: str) -> $"{s},{x}") "" xs
+)" };
+
 /// A program with its functions in front.
 std::string with(std::string_view functions, std::string_view statements)
 {
@@ -237,6 +269,45 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "println (lengthOf 0 (names [] 50))\nlet f (xs: list<str>): str =\n    match xs with\n    | a "
              ":: \"name 2\" :: _ -> a\n    | _ -> \"none\"\n"
              "println (f (names [] 3))\nprintln (f [])\n"),
+        // Functions for any type.
+        with(Generic,
+             "println (sum (mapAll [] (fun (x: i64) -> x * 2) [1; 2; 3]))\n"
+             "println (join (mapAll [] (fun (x: i64) -> $\"n{x}\") [1; 2; 3]))\n"
+             "println (sum (mapAll [] (fun (s: str) -> byte_length s) [\"a\"; \"bc\"]))\n"),
+        with(Generic,
+             "println (join (filterAll [] (fun (s: str) -> s != \"b\") [\"a\"; \"b\"; $\"c{1}\"]))\n"
+             "println (sum (filterAll [] (fun (x: i64) -> x > 1) [1; 2; 3]))\n"),
+        with(Generic,
+             "println (show (has 2 [1; 2]))\nprintln (show (has $\"b{1}\" [\"a\"; \"b1\"]))\nprintln (show "
+             "(has [1] [[]; [2]]))\n"
+             "println (show (has (Some \"x\") [None; Some $\"{\"x\"}\"]))\nprintln (show (has 1.5 [0.5; "
+             "1.5]))\n"),
+        with(Generic,
+             "let f (n: i64): str =\n    match swap (pairUp n $\"t{n}\") with\n    | (text, number) -> "
+             "$\"{text} {number}\"\n"
+             "println (f 3)\nprintln (ignoreIt $\"x{1}\" + ignoreIt 4 + ignoreIt (twice (twice \"a\")))\n"),
+        with(Generic,
+             "let nested (xs: list<list<str>>): list<str> = mapAll [] join xs\n"
+             "println (join (nested (twice (twice $\"q{7}\"))))\n"
+             "println (sum (mapAll [] ignoreIt (twice [$\"q{7}\"])))\n"),
+        with(Generic,
+             "let small (x: i8): bool = x < i8 0\nprintln (show (small (foldAll (fun (s: i8) (x: i8) -> x) "
+             "(i8 1) [i8 3; i8 (0 - 5)])))\n"
+             "let half (x: f64): f64 = x / 2.0\nprintln (show (foldAll (fun (s: f64) (x: f64) -> s + x) 0.0 "
+             "(mapAll [] half [1.0; 2.0]) == 1.5))\n"),
+        with(Generic,
+             "type Tree<'a> = | Leaf | Node of Tree<'a> * 'a * Tree<'a>\n"
+             "let rec insert (less: 'a -> 'a -> bool) (x: 'a) (t: Tree<'a>): Tree<'a> =\n    match t "
+             "with\n    | Leaf -> Node (Leaf, x, Leaf)\n"
+             "    | Node (l, v, r) -> if less x v then Node (insert less x l, v, r) else Node (l, v, insert "
+             "less x r)\n"
+             "let rec walk (behind: list<'a>) (t: Tree<'a>): list<'a> =\n    match t with\n    | Leaf -> "
+             "behind\n    | Node (l, v, r) -> walk (v :: walk behind r) l\n"
+             "let sorted (xs: list<str>): Tree<str> = foldAll (fun (t: Tree<str>) (x: str) -> insert (fun "
+             "(a: str) (b: str) -> a < b) x t) Leaf xs\n"
+             "println (join (walk [] (sorted [\"c\"; \"a\"; $\"b{1}\"])))\n"
+             "println (show (sorted [\"a\"] == sorted [$\"{\"a\"}\"]))\nprintln (show (sorted [\"a\"; \"b\"] "
+             "== sorted [\"b\"; \"a\"]))\n"),
         // Records, options and results.
         with("",
              "type Point = { name: str; x: i64; tags: list<str> }\n"
@@ -306,6 +377,20 @@ TEST_CASE("Counted.speed", "[.speed]")
                "    for i in 1 .. times do\n        let ys = filterOnto [] (fun (x: i64) -> x % 2 == 0) xs\n"
                "        match ys with\n        | first :: _ -> sum <- sum + first\n        | [] -> ()\n    "
                "sum + sumOnto 0 xs\n") },
+        { "map any",
+          with(Generic,
+               "let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n"
+               "    for i in 1 .. count do xs <- (count - i + 1) :: xs\n    xs\n"
+               "let go (times: i64): i64 =\n    let mut xs = numbers 1000000\n"
+               "    for i in 1 .. times do xs <- mapAll [] (fun (x: i64) -> x + 1) xs\n    sum xs\n") },
+        { "filter any",
+          with(Generic,
+               "let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n"
+               "    for i in 1 .. count do xs <- (count - i + 1) :: xs\n    xs\n"
+               "let go (times: i64): i64 =\n    let xs = numbers 1000000\n    let mut sum = 0\n"
+               "    for i in 1 .. times do\n        let ys = filterAll [] (fun (x: i64) -> x % 2 == 0) xs\n"
+               "        match ys with\n        | first :: _ -> sum <- sum + first\n        | [] -> ()\n    "
+               "sum\n") },
         { "texts",
           with(Texts,
                "let go (times: i64): i64 =\n    let mut sum = 0\n"

@@ -160,8 +160,11 @@ wasm::FuncType signatureOf(std::span<Representation const> parameters, Represent
 std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
                                                     typedtree::UsedFunction const& used)
 {
-    // The runtime takes and gives collected texts, also if those of the program are counted.
+    // The runtime takes and gives collected texts and values of any type, also if those of the program are
+    // counted.
     auto const asCollected = [&](Representation const& representation) {
+        if (representation.layout == Layout::Slot)
+            return GenericRepresentation;
         if (representation.runtimeType != CountedText)
             return representation;
         return Representation { .layout = Layout::Object,
@@ -237,6 +240,14 @@ FunctionRef ModuleContext::countedFunction(std::string_view name, wasm::FuncType
 GlobalRef ModuleContext::countedLiteral(std::string const& text)
 {
     return remembered(_literalGlobals, std::format("{} {}", CountedText, text), [&] {
+        return _builder.addGlobal(wasm::GlobalType { .type = wasm::I32, .mutability = wasm::Mutability::Var },
+                                  [](ExpressionBuilder& initial) { initial.constI32(0); });
+    });
+}
+
+GlobalRef ModuleContext::descriptionGlobal(typedtree::TypeId type)
+{
+    return remembered(_literalGlobals, std::format("description {}", std::to_underlying(type)), [&] {
         return _builder.addGlobal(wasm::GlobalType { .type = wasm::I32, .mutability = wasm::Mutability::Var },
                                   [](ExpressionBuilder& initial) { initial.constI32(0); });
     });

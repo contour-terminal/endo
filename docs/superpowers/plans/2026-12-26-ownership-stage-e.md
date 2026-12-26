@@ -58,10 +58,10 @@ How the descriptions get there:
 - **A type with variables in it**, such as `list<'a>` inside of a generic function, is known only while the program runs.
   `counted.wat` makes its description from those of its parts, and keeps it, so that the same parts give the same
   description again. There are few of them, as the source has few types.
-- **One word more in each description** says whether its values have users to count. `keep` and `release` of a value of
-  type `'a` ask it, and so does the mask of an object that has such a value in a slot.
-- **A function value of a generic type**, such as `'a -> 'b`, takes and gives 8 bytes for each value of type `'a` or `'b`.
-  Where a function with other sizes goes to such a place, a small function in between converts.
+- **The kind in a description** says whether its values have users to count. `keep` and `release` of a value of type `'a`
+  ask it, and so does the mask of an object that has such a value in a slot.
+- **Every function value** takes and gives 8 bytes for each value, whether its types are known or not. So the same one fits
+  `i64 -> str` and `'a -> 'b`, and nothing has to convert in between.
 
 | Step | What | Done when |
 |---|---|---|

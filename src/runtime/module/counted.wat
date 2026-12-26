@@ -29,6 +29,7 @@
   (import "heap" "make" (func $make (param i32) (result i32)))
   (import "heap" "make_bytes" (func $make_bytes (param i32) (result i32)))
   (import "heap" "release" (func $release (param i32)))
+  (import "heap" "objects" (global $objects (mut i32)))
   (import "runtime" "countdown" (global $countdown (mut i32)))
   (import "runtime" "check" (func $check))
 
@@ -56,6 +57,45 @@
         (br $next)))
     ;; One is the start of the other: the shorter one is less.
     (local.get $shorter))
+
+  ;; Room for $size bytes of a description, which stays as long as the program.
+  (func $allocate (export "allocate") (param $size i32) (result i32)
+    (local $address i32)
+    (local.set $address (call $make_bytes (i32.add (local.get $size) (i32.const 8))))
+    (if (i32.eqz (local.get $address)) (then (unreachable)))
+    ;; It is no value that somebody could have forgotten to release.
+    (global.set $objects (i32.sub (global.get $objects) (i32.const 1)))
+    (i32.add (local.get $address) (i32.const 8)))
+
+  ;; The description that `remember` has noted in the list $noted for the same parts, or 0.
+  (func (export "find") (param $noted i32) (param $a i32) (param $b i32) (param $c i32) (param $d i32) (result i32)
+    (block $end
+      (loop $next
+        (br_if $end (i32.eqz (local.get $noted)))
+        (if
+          (i32.and
+            (i32.and
+              (i32.eq (i32.load offset=8 (local.get $noted)) (local.get $a))
+              (i32.eq (i32.load offset=12 (local.get $noted)) (local.get $b)))
+            (i32.and
+              (i32.eq (i32.load offset=16 (local.get $noted)) (local.get $c))
+              (i32.eq (i32.load offset=20 (local.get $noted)) (local.get $d))))
+          (then (return (i32.load offset=4 (local.get $noted)))))
+        (local.set $noted (i32.load (local.get $noted)))
+        (br $next)))
+    (i32.const 0))
+
+  ;; Notes a description with its parts. The result is the longer list.
+  (func (export "remember") (param $noted i32) (param $type i32) (param $a i32) (param $b i32) (param $c i32) (param $d i32) (result i32)
+    (local $entry i32)
+    (local.set $entry (call $allocate (i32.const 24)))
+    (i32.store (local.get $entry) (local.get $noted))
+    (i32.store offset=4 (local.get $entry) (local.get $type))
+    (i32.store offset=8 (local.get $entry) (local.get $a))
+    (i32.store offset=12 (local.get $entry) (local.get $b))
+    (i32.store offset=16 (local.get $entry) (local.get $c))
+    (i32.store offset=20 (local.get $entry) (local.get $d))
+    (local.get $entry))
 
   ;; Whether the texts $left and $right have the same bytes: 1 or 0.
   (func (export "equal_texts") (param $left i32) (param $right i32) (result i32)

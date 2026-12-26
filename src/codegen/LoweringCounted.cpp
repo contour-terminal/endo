@@ -20,6 +20,7 @@
 #include <codegen/Lowering.hpp>
 #include <codegen/Numbers.hpp>
 #include <codegen/Objects.hpp>
+#include <codegen/TypeDescriptions.hpp>
 
 namespace endo::codegen
 {
@@ -38,6 +39,9 @@ namespace
     /// The parts of a cell of a list.
     constexpr auto HeadSlot = std::size_t { 0 };
     constexpr auto TailSlot = std::size_t { 1 };
+
+    constexpr auto CountedRepresentation =
+        Representation { .layout = Layout::Counted, .value = wasm::I32, .runtimeType = CountedType };
 
     Representation representationFor(Lowering& lowering, TypeId type)
     {
@@ -76,25 +80,75 @@ namespace
         lowering.code().emit(Call, builder.importFunction("heap", name, builder.internType(type)));
     }
 
+    /// Whether values of a type can have users to count.
+    bool canHaveUsers(Representation const& representation)
+    {
+        return representation.layout == Layout::Counted || representation.layout == Layout::Slot;
+    }
+
+    /// Calls a function of the heap for a value, if that has users to count.
+    void callForUsers(Lowering& lowering,
+                      std::string_view name,
+                      Representation const& representation,
+                      Local value)
+    {
+        auto& code = lowering.code();
+        if (representation.layout == Layout::Counted)
+        {
+            code.emit(LocalGet, value);
+            callHeap(lowering, name, false);
+        }
+        else if (representation.layout == Layout::Slot)
+        {
+            pushHasUsers(lowering, representation.variable);
+            code.ifThen([&] {
+                code.emit(LocalGet, value);
+                code.emit(I32WrapI64);
+                callHeap(lowering, name, false);
+            });
+        }
+    }
+
+    void release(Lowering& lowering, Representation const& representation, Local value)
+    {
+        callForUsers(lowering, "release", representation, value);
+    }
+
+    void keep(Lowering& lowering, Representation const& representation, Local value)
+    {
+        callForUsers(lowering, "keep", representation, value);
+    }
+
+    /// The same for one that is certainly in linear memory.
     void release(Lowering& lowering, Local value)
     {
-        lowering.code().emit(LocalGet, value);
-        callHeap(lowering, "release", false);
+        release(lowering, CountedRepresentation, value);
     }
 
     void keep(Lowering& lowering, Local value)
     {
-        lowering.code().emit(LocalGet, value);
-        callHeap(lowering, "keep", false);
+        keep(lowering, CountedRepresentation, value);
+    }
+
+    /// Calls keep() or release() for the value of a local of the source.
+    template <typename Change>
+    void changeUsers(Lowering& lowering, LocalId local, Change const& change)
+    {
+        auto const& storage = lowering.storageOf(local);
+        auto const& representation = storage.representation();
+        if (!canHaveUsers(representation))
+            return;
+        auto const value = lowering.code().temporary(representation.value);
+        storage.read(lowering.code());
+        lowering.code().emit(LocalSet, value);
+        change(representation, value);
     }
 
     void releaseLocal(Lowering& lowering, LocalId local)
     {
-        auto const& storage = lowering.storageOf(local);
-        if (storage.representation().layout != Layout::Counted)
-            return;
-        storage.read(lowering.code());
-        callHeap(lowering, "release", false);
+        changeUsers(lowering, local, [&](Representation const& representation, Local value) {
+            release(lowering, representation, value);
+        });
     }
 
     void releaseLocals(Lowering& lowering, Locals const* locals)
@@ -120,6 +174,7 @@ namespace
         {
             case Layout::Nothing: code.emit(Drop); return;
             case Layout::Counted: accessSlot(lowering, I32Load, slot); return;
+            case Layout::Slot: accessSlot(lowering, I64Load, slot); return;
             case Layout::Unboxed: break;
             case Layout::Object:
             case Layout::Generic:
@@ -146,23 +201,7 @@ namespace
             accessSlot(lowering, I32Store, slot);
             return;
         }
-        if (value.layout != Layout::Unboxed)
-            throw NotCountedYet { "not supported yet: such a value inside of another one" };
-        // A slot is as counted.wat describes it, whatever is in it.
-        switch (value.value.kind)
-        {
-            case wasm::ValueKind::I32: {
-                auto const isSigned = value.runtimeType.starts_with("box_i");
-                code.emit(isSigned ? I64ExtendI32S : I64ExtendI32U);
-                break;
-            }
-            case wasm::ValueKind::F32:
-                code.emit(I32ReinterpretF32);
-                code.emit(I64ExtendI32U);
-                break;
-            case wasm::ValueKind::F64: code.emit(I64ReinterpretF64); break;
-            default: break;
-        }
+        changeRepresentation(lowering.module(), code, value, SlotRepresentation);
         accessSlot(lowering, I64Store, slot);
     }
 
@@ -183,6 +222,15 @@ namespace
         auto& code = lowering.code();
         auto const object = code.temporary(wasm::I32);
         code.constI32(static_cast<int32_t>(info));
+        for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
+        {
+            if (values[slot].layout != Layout::Slot)
+                continue;
+            pushHasUsers(lowering, values[slot].variable);
+            code.constI32(static_cast<int32_t>(slot) + 8);
+            code.emit(I32Shl);
+            code.emit(I32Or);
+        }
         callHeap(lowering, "make", true);
         code.emit(LocalTee, object);
         code.emit(I32Eqz);
@@ -241,12 +289,12 @@ namespace
         auto const& storage = lowering.storageOf(local.local);
         auto& code = lowering.code();
         storage.read(code);
-        if (storage.representation().layout != Layout::Counted
-            || usesOf(lowering).uses.at(id) == LocalUse::Moves)
+        auto const& representation = storage.representation();
+        if (!canHaveUsers(representation) || usesOf(lowering).uses.at(id) == LocalUse::Moves)
             return {};
-        auto const value = code.temporary(wasm::I32);
+        auto const value = code.temporary(representation.value);
         code.emit(LocalSet, value);
-        keep(lowering, value);
+        keep(lowering, representation, value);
         code.emit(LocalGet, value);
         return {};
     }
@@ -276,24 +324,41 @@ namespace
         return givesValue<collectedRule<AssignExpr>>(lowering, expr);
     }
 
-    /// The signature of a function type, with all of its arguments at once.
-    struct Signature
+    /// Writes a call of a function of the file whose arguments are on the stack.
+    /// @param typeArguments The types of its generics.
+    void callFunction(Lowering& lowering,
+                      CallTarget const& target,
+                      std::span<TypeId const> typeArguments,
+                      CallPosition position)
     {
-        std::vector<Representation> parameters;
-        Representation result;
-    };
+        if (typeArguments.size() != target.descriptions)
+            throw BuilderMisuse { "a call has not one type for each generic" };
+        for (auto const type: typeArguments)
+            pushDescription(lowering, type);
+        lowering.call(target.function, position);
+    }
 
-    Signature signatureFor(Lowering& lowering, TypeId id)
+    /// Pushes a function value for a function of the file, which gets its arguments as slots.
+    void pushFunctionValue(Lowering& lowering,
+                           CallTarget const& target,
+                           TopLevelExpr const& topLevel,
+                           SourceRange range)
     {
-        auto signature = Signature {};
-        auto const& types = lowering.module().tree().types();
-        while (auto const* const function = std::get_if<FunctionType>(&types[id]))
+        auto& module = lowering.module();
+        auto& builder = module.builder();
+        auto& code =
+            builder.addFunction(builder.internType(slotSignature(target.parameters.size())), "value");
+        code.at(range);
+        auto inner = Lowering { module, code, SlotRepresentation };
+        for (auto const& [index, parameter]: std::views::enumerate(target.parameters))
         {
-            signature.parameters.push_back(representationFor(lowering, function->parameter));
-            id = function->result;
+            code.emit(LocalGet, code.parameter(static_cast<uint32_t>(index)));
+            changeRepresentation(module, code, SlotRepresentation, parameter);
         }
-        signature.result = representationFor(lowering, id);
-        return signature;
+        auto const position = target.result == SlotRepresentation ? CallPosition::Tail : CallPosition::Inner;
+        callFunction(inner, target, topLevel.typeArguments, position);
+        changeRepresentation(module, code, target.result, SlotRepresentation);
+        lowering.code().emit(RefFunc, code.ref());
     }
 
     Lowered lowerTopLevel(Lowering& lowering, Expr const& expr, TopLevelExpr const& topLevel)
@@ -302,9 +367,9 @@ namespace
         auto const id = topLevel.target.binding;
         if (auto const* const function = std::get_if<Function>(&module.tree().binding(id).definition))
         {
-            if (signatureFor(lowering, expr.type).parameters.size() != function->params.size())
+            if (arityOf(module.tree().types(), expr.type) != function->params.size())
                 throw NotCountedYet { "not supported yet: a function value that returns a function" };
-            lowering.code().emit(RefFunc, module.function(id).function);
+            pushFunctionValue(lowering, module.function(id), topLevel, expr.range);
             return {};
         }
         return collectedRule<TopLevelExpr>(lowering, expr).transform([&] {
@@ -503,19 +568,54 @@ namespace
         code.emit(machineInfo(Machine::SmallSigned).comparison.at(std::to_underlying(op)));
     }
 
+    /// Replaces the description of a type and two slots on the stack with whether the comparison holds.
+    void compareSlots(Lowering& lowering, CompareOp op)
+    {
+        auto& code = lowering.code();
+        auto const isEquality = op == CompareOp::Eq || op == CompareOp::Ne;
+        code.emit(Call,
+                  lowering.module().countedFunction(
+                      isEquality ? "equal" : "order",
+                      { .params = { wasm::I32, wasm::I64, wasm::I64 }, .results = { wasm::I32 } }));
+        if (op == CompareOp::Ne)
+            code.emit(I32Eqz);
+        if (isEquality)
+            return;
+        // Bit 0 is less, bit 1 equal and bit 2 greater. Of a NaN, none is set.
+        auto const wanted = op == CompareOp::Lt   ? 0b001
+                            : op == CompareOp::Le ? 0b011
+                            : op == CompareOp::Gt ? 0b100
+                                                  : 0b110;
+        code.constI32(wanted);
+        code.emit(I32And);
+        code.constI32(0);
+        code.emit(I32Ne);
+    }
+
     Lowered lowerCompare(Lowering& lowering, Expr const& expr)
     {
         auto const representation = representationOfExpr(lowering, expr.children.front());
-        if (representation.layout != Layout::Counted)
+        if (!canHaveUsers(representation))
             return collectedRule<CompareExpr>(lowering, expr);
-        if (representation.runtimeType != CountedText)
-            throw NotCountedYet { "not supported yet: a comparison of such values" };
+        auto const op = std::get<CompareExpr>(expr.kind).op;
+        auto const type = lowering.expr(expr.children.front()).type;
         return evaluate(lowering, expr.children).transform([&](Operands const& operands) {
+            auto& code = lowering.code();
+            auto const isText = representation.runtimeType == CountedText;
+            if (!isText)
+                pushDescription(lowering, type);
             for (auto const& value: operands.values)
-                lowering.code().emit(LocalGet, *value);
-            compareTexts(lowering, std::get<CompareExpr>(expr.kind).op);
+            {
+                code.emit(LocalGet, *value);
+                if (!isText)
+                    changeRepresentation(lowering.module(), code, representation, SlotRepresentation);
+            }
+            if (isText)
+                compareTexts(lowering, op);
+            else
+                compareSlots(lowering, op);
             for (auto const& value: operands.values)
-                release(lowering, *value);
+                release(lowering, representation, *value);
         });
     }
 
@@ -570,11 +670,11 @@ namespace
                 }
                 code.emit(LocalGet, original);
                 loadSlot(lowering, slots[slot], slot);
-                if (slots[slot].layout != Layout::Counted)
+                if (!canHaveUsers(slots[slot]))
                     return;
-                auto const value = code.temporary(wasm::I32);
+                auto const value = code.temporary(slots[slot].value);
                 code.emit(LocalSet, value);
-                keep(lowering, value);
+                keep(lowering, slots[slot], value);
                 code.emit(LocalGet, value);
             });
             release(lowering, original);
@@ -602,8 +702,7 @@ namespace
             loadSlot(lowering, wanted, forms.front().positionOf(field.name));
             code.emit(LocalSet, result);
             // Before the object ends, which can end what is in it.
-            if (wanted.layout == Layout::Counted)
-                keep(lowering, result);
+            keep(lowering, wanted, result);
             release(lowering, value);
             code.emit(LocalGet, result);
         });
@@ -669,7 +768,7 @@ namespace
         Lowered bind(LocalId local, std::string_view name, TypeId type, PushValue const& pushValue)
         {
             auto const representation = representationFor(_lowering, type);
-            if (representation.layout == Layout::Counted)
+            if (canHaveUsers(representation))
                 _bound.insert(local);
             return _lowering.declareLocal(local, name, representation).write(_code, [&] {
                 pushValue();
@@ -827,8 +926,8 @@ namespace
 
         void end(Lowering& lowering) const
         {
-            if (representation.layout == Layout::Counted)
-                release(lowering, *value);
+            if (value)
+                release(lowering, representation, *value);
         }
     };
 
@@ -853,8 +952,9 @@ namespace
                             passed.insert(local);
                             continue;
                         }
-                        lowering.storageOf(local).read(code);
-                        callHeap(lowering, "keep", false);
+                        changeUsers(lowering, local, [&](Representation const& representation, Local value) {
+                            keep(lowering, representation, value);
+                        });
                     }
                     lowering.passAtStart(std::move(passed));
                     if (!arm.guard)
@@ -962,7 +1062,7 @@ namespace
     {
         auto const id = lowering.current();
         for (auto const operand: usesOf(lowering).leftBehind.at(id))
-            if (representationOfExpr(lowering, operand).layout == Layout::Counted)
+            if (canHaveUsers(representationOfExpr(lowering, operand)))
                 throw NotCountedYet { "not supported yet: a way out of an expression that has made values" };
         return collectedRule<Exit>(lowering, expr);
     }
@@ -974,26 +1074,36 @@ namespace
         if (!lambda.captures.empty())
             throw NotCountedYet { "not supported yet: a function value that uses names from outside" };
         auto& module = lowering.module();
-        auto const signature = signatureFor(lowering, expr.type);
-        if (signature.parameters.size() != lambda.params.size())
+        if (arityOf(module.tree().types(), expr.type) != lambda.params.size())
             throw NotCountedYet { "not supported yet: a function value that returns a function" };
         return requireChecked(lambda.notChecked, expr.range).and_then([&] {
             auto& builder = module.builder();
-            auto& code = builder.addFunction(
-                builder.internType(signatureOf(signature.parameters, signature.result)), "lambda");
+            auto& code =
+                builder.addFunction(builder.internType(slotSignature(lambda.params.size())), "lambda");
             code.at(expr.range);
-            auto body = Lowering { module, code, signature.result };
-            auto position = uint32_t { 0 };
-            for (auto const& [param, representation]: std::views::zip(lambda.params, signature.parameters))
+            auto body = Lowering { module, code, SlotRepresentation };
+            for (auto const& [index, param]: std::views::enumerate(lambda.params))
             {
-                auto const place = representation.layout == Layout::Nothing
-                                       ? LocalStorage::Place {}
-                                       : LocalStorage::Place { code.parameter(position++) };
-                body.bind(param.local, LocalStorage { place, representation });
+                auto const representation = representationFor(lowering, param.type);
+                auto const slot = code.parameter(static_cast<uint32_t>(index));
+                if (representation == SlotRepresentation || representation.layout == Layout::Nothing)
+                {
+                    auto const isNothing = representation.layout == Layout::Nothing;
+                    body.bind(
+                        param.local,
+                        LocalStorage { isNothing ? LocalStorage::Place {} : LocalStorage::Place { slot },
+                                       representation });
+                    continue;
+                }
+                auto written = body.declareLocal(param.local, param.name, representation).write(code, [&] {
+                    code.emit(LocalGet, slot);
+                    changeRepresentation(module, code, SlotRepresentation, representation);
+                    return Lowered {};
+                });
+                if (!written)
+                    return written;
             }
-            return body.lowerAs(expr.children.front(), signature.result).transform([&] {
-                if (code.ranges().empty())
-                    code.leaveEmpty();
+            return body.lowerAs(expr.children.front(), SlotRepresentation).transform([&] {
                 lowering.code().emit(RefFunc, code.ref());
             });
         });
@@ -1002,26 +1112,52 @@ namespace
     Lowered lowerCallIndirect(Lowering& lowering, Expr const& expr, CallIndirectExpr const& call)
     {
         auto& code = lowering.code();
+        auto& module = lowering.module();
         auto const callee = expr.children.front();
         auto const type = lowering.expr(callee).type;
-        auto const signature = signatureFor(lowering, type);
-        if (signature.parameters.size() + 1 != expr.children.size())
+        auto const arguments = std::span<ExprId const> { expr.children }.subspan(1);
+        if (arityOf(module.tree().types(), type) != arguments.size())
             throw NotCountedYet {
                 "not supported yet: a function value that gets only some of its arguments"
             };
-        return lowering.lower(callee).and_then([&] {
+        return lowering.lower(callee).and_then([&]() -> Lowered {
             auto const function = code.temporary(representationFor(lowering, type).value);
             code.emit(LocalSet, function);
-            return lowering.lowerAll(std::span { expr.children }.subspan(1)).transform([&] {
-                code.emit(LocalGet, function);
-                auto const signatureType = lowering.module().builder().internType(
-                    signatureOf(signature.parameters, signature.result));
-                if (call.position == CallPosition::Tail && signature.result == lowering.result())
-                    lowering.countdown().leave([&] { code.emit(ReturnCallRef, signatureType); });
-                else
-                    lowering.countdown().call([&] { code.emit(CallRef, signatureType); });
-            });
+            for (auto const argument: arguments)
+                if (auto lowered = lowering.lowerAs(argument, SlotRepresentation); !lowered)
+                    return lowered;
+            code.emit(LocalGet, function);
+            auto const signature = module.builder().internType(slotSignature(arguments.size()));
+            if (call.position == CallPosition::Tail && lowering.result() == SlotRepresentation)
+            {
+                lowering.countdown().leave([&] { code.emit(ReturnCallRef, signature); });
+                return {};
+            }
+            lowering.countdown().call([&] { code.emit(CallRef, signature); });
+            changeRepresentation(module, code, SlotRepresentation, representationFor(lowering, expr.type));
+            return {};
         });
+    }
+
+    /// Writes a call of a function of the file.
+    Lowered lowerOwnCall(Lowering& lowering,
+                         Expr const& expr,
+                         CallDirectExpr const& call,
+                         CallTarget const& target)
+    {
+        for (auto const& [argument, parameter]: std::views::zip(expr.children, target.parameters))
+            if (auto lowered = lowering.lowerAs(argument, parameter); !lowered)
+                return lowered;
+        // A function that calls itself with a tail call has the same result, so the stack does not grow.
+        if (call.position == CallPosition::Tail && target.result == lowering.result())
+        {
+            callFunction(lowering, target, call.typeArguments, CallPosition::Tail);
+            return {};
+        }
+        callFunction(lowering, target, call.typeArguments, CallPosition::Inner);
+        changeRepresentation(
+            lowering.module(), lowering.code(), target.result, representationFor(lowering, expr.type));
+        return {};
     }
 
     // ---- Calls
@@ -1033,8 +1169,7 @@ namespace
             if (std::holds_alternative<FunctionType>(lowering.module().tree().types()[type]))
                 return true;
             auto const representation = representationFor(lowering, type);
-            return representation.layout == Layout::Counted
-                   && (!takesTexts || representation.runtimeType != CountedText);
+            return canHaveUsers(representation) && (!takesTexts || representation.runtimeType != CountedText);
         };
         if (isOther(expr.type)
             || std::ranges::any_of(expr.children, isOther, [&](ExprId id) { return lowering.expr(id).type; }))
@@ -1070,7 +1205,10 @@ namespace
 
     Lowered lowerCallDirect(Lowering& lowering, Expr const& expr)
     {
-        auto const& target = std::get<CallDirectExpr>(expr.kind).target;
+        auto const& call = std::get<CallDirectExpr>(expr.kind);
+        auto const& target = call.target;
+        if (auto const* const own = std::get_if<TopLevelRef>(&target))
+            return lowerOwnCall(lowering, expr, call, lowering.module().function(own->binding));
         if (auto const* const reference = std::get_if<BuiltinRef>(&target))
         {
             if (reference->name == "concat")
