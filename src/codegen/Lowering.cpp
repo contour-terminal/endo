@@ -222,6 +222,9 @@ ModuleContext::ModuleContext(typedtree::Tree const& tree,
     _lastUses { std::move(lastUses) },
     _mode { _lastUses ? ValueMode::Counted : ValueMode::Collected }
 {
+    if (_lastUses)
+        for (auto const& [exit, operands]: _lastUses->leftBehind)
+            _leftBehind.insert(operands.begin(), operands.end());
 }
 
 void ModuleContext::useHeap()
@@ -527,7 +530,22 @@ Lowered Lowering::lower(typedtree::ExprId id)
     auto const outer = std::exchange(_current, id);
     auto lowered = lower(expr(id));
     _current = outer;
-    return lowered;
+    if (!lowered || !_module.canBeLeftBehind(id))
+        return lowered;
+    return representationOf(_module, expr(id).type).transform([&](Representation const& representation) {
+        hold(id, representation);
+    });
+}
+
+void Lowering::hold(typedtree::ExprId id, Representation const& representation)
+{
+    if (representation.layout != Layout::Counted && representation.layout != Layout::Slot)
+        return;
+    // Its local is used for nothing else, as the value can be in it for long.
+    _held.erase(id);
+    auto const place =
+        _held.emplace(id, std::pair { representation, _code.temporary(representation.value) }).first;
+    _code.emit(wasm::Opcode::LocalTee, place->second.second);
 }
 
 Lowered lowerCollected(std::size_t kind, Lowering& lowering, typedtree::Expr const& expr)

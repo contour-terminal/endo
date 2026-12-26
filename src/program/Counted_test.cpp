@@ -396,6 +396,51 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
         with("",
              "type Shape = | Dot | Box of i64 * str\ntype Pair = { a: Shape; b: list<Shape> }\n"
              "println { a = Dot; b = [Box (1, \"x\"); Dot] }\n"),
+        // Loops, also those that end early.
+        with(Generic,
+             "let f (xs: list<str>): str =\n    let mut all = \"\"\n    for x in xs do\n        if x == "
+             "\"skip\" then continue\n        if x == \"stop\" then break\n        all <- $\"{all}{x}\"\n    "
+             "all\nprintln (f [\"a\"; \"skip\"; $\"b{1}\"; \"stop\"; \"c\"])\nprintln (f [])\n"),
+        with(Generic,
+             "let f (xs: list<list<str>>) (last: str): i64 =\n    let mut n = 0\n    for inner in xs do\n    "
+             "    for x in inner do\n            if x == last then break\n            n <- n + byte_length "
+             "x\n    n\nprintln (f [[\"a\"; \"bb\"]; [$\"c{1}\"; \"bb\"; \"d\"]] \"bb\")\n"),
+        with(Generic,
+             "let f (n: i64) (text: str): i64 =\n    let xs = twice text\n    let mut i = 0\n    while i < n "
+             "do\n        if i == 3 then break\n        i <- i + 1\n    if i > 100 then i "
+             "else i + ignoreIt xs\nprintln (f 2 $\"a{1}\")\nprintln (f 0 \"b\")\nprintln (f 9 \"b\")\n"),
+        with(Generic,
+             "let f (n: i64) (text: str): i64 =\n    let mut i = 0\n    while i < n && byte_length text > 0 "
+             "do\n        i <- i + 1\n        if i == 2 then break\n    i\nprintln (f 5 $\"a{1}\")\nprintln "
+             "(f 1 $\"a{1}\")\n"),
+        // Patterns with several ways to match.
+        with(Generic,
+             "let f (x: result<str, (i64, str)>): str =\n    match x with\n    | Ok text | Error (_, text) "
+             "when byte_length text > 1 -> text\n    | Ok _ | Error (1, _) -> \"short\"\n    | _ -> "
+             "\"other\"\nprintln (f (Ok $\"ok{1}\"))\nprintln (f (Error (1, $\"no{1}\")))\nprintln (f (Error "
+             "(1, \"n\")))\nprintln (f (Error (2, \"n\")))\n"),
+        with(
+            Generic,
+            "let half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else Error $\"{n} is odd\"\n"
+            "let glue (a: str) (n: i64) (b: list<str>): str = $\"{a}{n}{join b}\"\n"
+            "let f (n: i64) (t: str): result<str, str> =\n    let g = fun (a: str) (n: i64) -> glue a n [a]\n"
+            "    Ok (glue $\"{t}1\" ((half n) ?) [g $\"{t}2\" ((half (n / 2)) ?); t])\n"
+            "let show (x: result<str, str>): str =\n    match x with\n    | Ok s -> s\n    | Error s -> s\n"
+            "println (show (f 8 $\"t{1}\"))\nprintln (show (f 6 $\"t{1}\"))\nprintln (show (f 5 $\"t{1}\"))\n"
+            "let h (n: i64): result<list<i64>, str> = Ok [sum [1; 2]; (half n) ?; sum [3; (half (n + 1)) "
+            "?]]\nprintln (h 1)\nprintln (h 2)\n"),
+        // Early exits.
+        with(Generic,
+             "let half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else Error $\"{n} is "
+             "odd\"\nlet f (n: i64) (text: str): result<str, str> =\n    let a = (half n) ?\n    let pair = "
+             "(text, $\"{a}{text}\")\n    let b = (half a) ?\n    Ok $\"{text}{b}{snd pair}\"\nlet show (x: "
+             "result<str, str>): str =\n    match x with\n    | Ok s -> s\n    | Error s -> s\nprintln (show "
+             "(f 8 $\"t{1}\"))\nprintln (show (f 6 $\"t{1}\"))\nprintln (show (f 5 $\"t{1}\"))\n"),
+        with(Generic,
+             "let half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else Error $\"{n} is "
+             "odd\"\nlet f (xs: list<i64>): str =\n    try\n        let mut all = \"\"\n        for x in xs "
+             "do all <- $\"{all}{(half x) ?}\"\n        all\n    with\n    | Error text -> $\"failed: "
+             "{text}\"\nprintln (f [2; 4])\nprintln (f [2; 3; 4])\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
@@ -477,7 +522,7 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
-    CHECK_THAT(run("let f (xs: list<i64>): unit =\n    for x in xs do println x\nf [1]\n", counted).output,
+    CHECK_THAT(run("let f (x: ref<i64>): i64 = 1\nprintln 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
     CHECK_THAT(run("let f (s: seq<i64>): i64 = 1\nprintln 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));

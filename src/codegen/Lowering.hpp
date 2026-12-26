@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -169,6 +170,9 @@ class ModuleContext
 
     /// @return Where the functions of a module with counted values are done with them.
     [[nodiscard]] LastUses const& lastUses() const { return _lastUses.value(); }
+
+    /// @return Whether a `break`, `continue` or early exit can leave the value of an operand behind.
+    [[nodiscard]] bool canBeLeftBehind(typedtree::ExprId id) const { return _leftBehind.contains(id); }
 
     /// Imports the memory in which counted values are.
     void useHeap();
@@ -346,6 +350,7 @@ class ModuleContext
     FunctionValues _functionValues;
     std::optional<typedtree::BindingId> _owner;  ///< See startOwner().
     std::optional<LastUses> _lastUses;           ///< See isCounted().
+    std::set<typedtree::ExprId> _leftBehind;     ///< See canBeLeftBehind().
     ValueMode _mode;                             ///< See mode().
     std::map<std::string, FunctionRef> _copiers; ///< See copiers().
     DescriptionMakers _descriptionMakers;        ///< See descriptionMakers().
@@ -487,6 +492,22 @@ class Lowering
     /// @return Where the descriptions of its type variables are.
     [[nodiscard]] std::span<Local const> descriptions() const noexcept { return _descriptions; }
 
+    /// Keeps the value on the stack in a local, too, if a way out could leave it behind while it waits for
+    /// the rest of the expression that it is an operand of.
+    /// @param id The operand.
+    /// @param representation How its value looks.
+    void hold(typedtree::ExprId id, Representation const& representation);
+
+    /// Says that somebody has already done with an operand what holding it would be for.
+    void letGo(typedtree::ExprId id) { _held.erase(id); }
+
+    /// @return Where hold() has put an operand; null if there is nothing to release.
+    [[nodiscard]] std::pair<Representation, Temporary> const* held(typedtree::ExprId id) const
+    {
+        auto const found = _held.find(id);
+        return found != _held.end() ? &found->second : nullptr;
+    }
+
     /// Says that the next path has nothing to release for some locals, since they never got their values.
     /// @param locals The locals.
     void passAtStart(Locals locals) { _passed = std::move(locals); }
@@ -613,9 +634,10 @@ class Lowering
     Countdown _countdown;
     Exits _exits;
     std::map<typedtree::LocalId, LocalStorage> _locals;
-    typedtree::ExprId _current {};         ///< See current().
-    std::vector<Local> _descriptions;      ///< See setDescriptions().
-    Locals _passed;                        ///< See passAtStart().
+    typedtree::ExprId _current {};                                           ///< See current().
+    std::map<typedtree::ExprId, std::pair<Representation, Temporary>> _held; ///< See hold().
+    std::vector<Local> _descriptions;                                        ///< See setDescriptions().
+    Locals _passed;                                                          ///< See passAtStart().
     std::vector<LoopTargets> _loops;       ///< The loops around the next instruction, outermost first.
     std::deque<typedtree::Expr> _invented; ///< What invent() made; never move.
 

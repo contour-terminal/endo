@@ -913,6 +913,8 @@ namespace
                 });
             if (auto const* const literal = std::get_if<LiteralPattern>(&pattern.kind))
                 return matchLiteral(pattern, *literal, pushValue, fail);
+            if (std::holds_alternative<OrPattern>(pattern.kind))
+                return matchAny(pattern, pushValue, fail);
             if (std::holds_alternative<TuplePattern>(pattern.kind))
                 return matchSlots(pattern, pushValue, fail);
             if (auto const* const record = std::get_if<RecordPattern>(&pattern.kind))
@@ -947,6 +949,23 @@ namespace
             return _lowering.declareLocal(local, name, representation).write(_code, [&] {
                 pushValue();
                 return Lowered {};
+            });
+        }
+
+        /// Tries the alternatives of an `or`, which all bind the same locals, from left to right.
+        Lowered matchAny(Pattern const& pattern, PushValue const& pushValue, Label fail)
+        {
+            return _code.block({}, [&](Label found) {
+                auto const alternatives = std::span<PatternId const> { pattern.children };
+                for (auto const alternative: alternatives.first(alternatives.size() - 1))
+                {
+                    auto matched = _code.block({}, [&](Label other) {
+                        return match(alternative, pushValue, other).transform([&] { _code.branch(found); });
+                    });
+                    if (!matched)
+                        return matched;
+                }
+                return match(alternatives.back(), pushValue, fail);
             });
         }
 
@@ -1149,6 +1168,50 @@ namespace
         });
     }
 
+    Lowered lowerArms(Lowering& lowering,
+                      Subject const& subject,
+                      std::span<Arm const> arms,
+                      Representation const& result,
+                      Label done)
+    {
+        for (auto const& arm: arms)
+            if (auto lowered = lowerArm(lowering, subject, arm, result, done); !lowered)
+                return lowered;
+        // A valid tree has an arm for every value.
+        lowering.code().emit(Unreachable);
+        return {};
+    }
+
+    Lowered lowerTryWith(Lowering& lowering, Expr const& expr, TryWithExpr const& handled)
+    {
+        auto& code = lowering.code();
+        auto const result = representationFor(lowering, expr.type);
+        auto const catches = representationFor(lowering, handled.catches);
+        auto const caught = KeptValue { code, catches };
+        return code.block(shapeOf(result), [&](Label done) {
+            return code
+                .block({},
+                       [&](Label handler) {
+                           auto const body = [&] {
+                               return lowering.lowerAs(expr.children.front(), result);
+                           };
+                           return lowering.exits()
+                               .duringTry(handled.number, caught, handler, body)
+                               .transform([&] { code.branch(done); });
+                       })
+                .and_then([&] {
+                    auto subject = Subject { .representation = catches, .value = std::nullopt };
+                    if (catches.layout != Layout::Nothing)
+                    {
+                        subject.value.emplace(code.temporary(catches.value));
+                        caught.push();
+                        code.emit(LocalSet, *subject.value);
+                    }
+                    return lowerArms(lowering, subject, handled.arms, result, done);
+                });
+        });
+    }
+
     Lowered lowerMatch(Lowering& lowering, Expr const& expr, MatchExpr const& match)
     {
         auto& code = lowering.code();
@@ -1163,12 +1226,7 @@ namespace
             }
             auto const result = representationFor(lowering, expr.type);
             return code.block(shapeOf(result), [&](Label done) {
-                for (auto const& arm: match.arms)
-                    if (auto lowered = lowerArm(lowering, subject, arm, result, done); !lowered)
-                        return lowered;
-                // A valid tree has an arm for every value.
-                code.emit(Unreachable);
-                return Lowered {};
+                return lowerArms(lowering, subject, match.arms, result, done);
             });
         });
     }
@@ -1220,24 +1278,109 @@ namespace
                || std::ranges::any_of(armsOf(expr), inArm);
     }
 
-    template <typename Loop>
-    Lowered lowerLoop(Lowering& lowering, Expr const& expr)
+    /// Writes a loop as one of WebAssembly.
+    /// @param enter Starts a round, or goes to the label it gets when there is none.
+    /// @param body The body.
+    Lowered writeLoop(Lowering& lowering, std::function<Lowered(Label finished)> const& enter, ExprId body)
     {
-        auto const id = lowering.current();
-        auto const* const skipped = find(usesOf(lowering).whenSkipped, id);
+        auto const* const skipped = find(usesOf(lowering).whenSkipped, lowering.current());
+        auto& code = lowering.code();
+        return lowering.countdown().duringLoop([&] {
+            // A `break` has released what is not used behind the loop, so it goes past the release here.
+            return code.block({}, [&](Label end) {
+                return code
+                    .block({},
+                           [&](Label finished) {
+                               return code.loop({}, [&](Label start) {
+                                   return enter(finished)
+                                       .and_then([&] {
+                                           return lowering.lowerLoopBody({ .end = end, .next = start }, body);
+                                       })
+                                       .transform([&] { code.branch(start); });
+                               });
+                           })
+                    .transform([&] { releaseLocals(lowering, skipped); });
+            });
+        });
+    }
+
+    Lowered lowerWhile(Lowering& lowering, Expr const& expr, WhileExpr const& /*kind*/)
+    {
+        auto const enter = [&](Label finished) {
+            lowering.countdown().count();
+            return lowering.lower(expr.children[0]).transform([&] {
+                lowering.code().emit(I32Eqz);
+                lowering.code().branchIf(finished);
+            });
+        };
+        return writeLoop(lowering, enter, expr.children[1]);
+    }
+
+    Lowered lowerForList(Lowering& lowering, Expr const& expr, ForListExpr const& loop)
+    {
+        auto& code = lowering.code();
+        auto const id = expr.children[0];
+        auto const type =
+            std::get<ListType>(lowering.module().tree().types()[lowering.expr(id).type]).element;
+        auto const element = representationFor(lowering, type);
+        auto const list = code.temporary(wasm::I32);
+        auto const rest = code.temporary(wasm::I32);
+        return lowering.lower(id).and_then([&] {
+            // The loop keeps the whole list until its end, and only looks at the cells.
+            code.emit(LocalTee, list);
+            code.emit(LocalSet, rest);
+            auto const enter = [&](Label finished) {
+                code.emit(LocalGet, rest);
+                code.emit(I32Eqz);
+                code.branchIf(finished);
+                lowering.countdown().count();
+                return lowering.declareLocal(loop.local, loop.name, element)
+                    .write(code,
+                           [&] {
+                               if (element.layout == Layout::Nothing)
+                                   return Lowered {};
+                               code.emit(LocalGet, rest);
+                               loadSlot(lowering, element, HeadSlot);
+                               return Lowered {};
+                           })
+                    .transform([&] {
+                        changeUsers(
+                            lowering, loop.local, [&](Representation const& representation, Local value) {
+                                keep(lowering, representation, value);
+                            });
+                        code.emit(LocalGet, rest);
+                        accessSlot(lowering, I32Load, TailSlot);
+                        code.emit(LocalSet, rest);
+                    });
+            };
+            return writeLoop(lowering, enter, expr.children[1]).transform([&] { release(lowering, list); });
+        });
+    }
+
+    Lowered lowerForRange(Lowering& lowering, Expr const& expr)
+    {
+        auto const* const skipped = find(usesOf(lowering).whenSkipped, lowering.current());
         // Both ways end at the same place, where nobody can tell which one it was.
         if (skipped != nullptr && canBreak(lowering.module().tree(), expr.children.back()))
             throw NotCountedYet { "not supported yet: a loop with 'break' and a value that ends with it" };
-        return collectedRule<Loop>(lowering, expr).transform([&] { releaseLocals(lowering, skipped); });
+        return collectedRule<ForRangeExpr>(lowering, expr).transform([&] {
+            releaseLocals(lowering, skipped);
+        });
     }
 
     template <typename Exit>
     Lowered lowerExit(Lowering& lowering, Expr const& expr)
     {
-        auto const id = lowering.current();
-        for (auto const operand: usesOf(lowering).leftBehind.at(id))
-            if (canHaveUsers(representationOfExpr(lowering, operand)))
-                throw NotCountedYet { "not supported yet: a way out of an expression that has made values" };
+        for (auto const operand: usesOf(lowering).leftBehind.at(lowering.current()))
+        {
+            auto const representation = representationOfExpr(lowering, operand);
+            if (!canHaveUsers(representation))
+                continue;
+            auto const* const held = lowering.held(operand);
+            // An island has already copied and released it.
+            if (held != nullptr)
+                release(lowering, held->first, held->second);
+        }
         return collectedRule<Exit>(lowering, expr);
     }
 
@@ -1423,8 +1566,9 @@ namespace
         rule<MatchExpr, lowerMatch>(),
         rule<AndExpr, lowerAnd>(),
         rule<OrExpr, lowerOr>(),
-        rowFor<WhileExpr, lowerLoop<WhileExpr>>(),
-        rowFor<ForRangeExpr, lowerLoop<ForRangeExpr>>(),
+        rule<WhileExpr, lowerWhile>(),
+        rule<ForListExpr, lowerForList>(),
+        rowFor<ForRangeExpr, lowerForRange>(),
         rowFor<BreakExpr, lowerExit<BreakExpr>>(),
         rowFor<ContinueExpr, lowerExit<ContinueExpr>>(),
         rule<LambdaExpr, lowerLambda>(),
@@ -1439,13 +1583,12 @@ namespace
         refused<NewRefExpr>(),
         refused<ReadRefExpr>(),
         refused<WriteRefExpr>(),
-        refused<ForListExpr>(),
         refused<ForSeqExpr>(),
         refused<LazyExpr>(),
         refused<SeqExpr>(),
         refused<YieldExpr>(),
         refused<YieldAllExpr>(),
-        refused<TryWithExpr>(),
+        rule<TryWithExpr, lowerTryWith>(),
         refused<TryFinallyExpr>(),
         rowFor<ExitWithExpr, lowerExitWith>(),
         rowFor<CommandExpr, lowerIsland<CommandExpr>>(),

@@ -500,7 +500,10 @@ Lowered lowerAsIsland(Lowering& lowering, Expr const& expr, LowerFunction rule)
 Lowered lowerForIsland(Lowering& lowering, ExprId id)
 {
     auto const scope = ModeScope { lowering.module(), ValueMode::Counted };
-    return lowering.lower(id).transform([&] { toCollected(lowering, lowering.expr(id).type); });
+    return lowering.lower(id).transform([&] {
+        lowering.letGo(id);
+        toCollected(lowering, lowering.expr(id).type);
+    });
 }
 
 } // namespace endo::codegen
