@@ -100,6 +100,12 @@ programs gave the right result, and none a wrong one. What is missing: a top-lev
 `let f = print _`, and to print an `Atomic`. For the switch (e8), a program that needs something like that can run with
 today's memory, until e9.
 
+So the switch has two steps. **Scripts first:** `endo --memory=counted` exists, and a script that needs something that is
+missing is compiled for today's memory as a whole. **Then the prompt**, whose values all live in one kind of memory, so no
+single line can fall back. Before that, `let f = print _` has to become a function in the typed tree, as
+`let f = fun x -> print x` is one already; name resolution, effects and what a module exports have to agree on that. The
+debugger reads values out of today's memory and stays there until e9.
+
 ### The prompt
 
 A line exports a function for each of its counted values that lets go of what the value holds. In one session, as many
