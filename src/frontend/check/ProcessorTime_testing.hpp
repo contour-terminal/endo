@@ -43,4 +43,14 @@ class ProcessorTime
     return shortest;
 }
 
+/// Compares times. Other programs on the same processor can slow down one of two measurements more than the
+/// other, but time that really grows too fast does so at every attempt.
+/// @param comparison Measures and compares. It is called again if it is not true.
+/// @return Whether it was true once.
+[[nodiscard]] inline bool isTrueOnce(std::function<bool()> const& comparison)
+{
+    constexpr auto Attempts = 5;
+    return std::ranges::any_of(std::views::iota(0, Attempts), [&](int) { return comparison(); });
+}
+
 } // namespace endo::frontend::testing

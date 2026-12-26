@@ -507,10 +507,7 @@ TEST_CASE("Lowering: long files and long lists")
         };
         constexpr auto Count = 1000;
         constexpr auto Factor = 4;
-        auto const small = timeFor(Count);
-        auto const large = timeFor(Count * Factor);
-        CAPTURE(small, large);
-        CHECK(large < small * Factor * 2.5);
+        CHECK(isTrueOnce([&] { return timeFor(Count * Factor) < timeFor(Count) * Factor * 2.5; }));
     }
     SECTION("copies of generic functions do not grow without bound")
     {

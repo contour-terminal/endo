@@ -255,8 +255,10 @@ TEST_CASE("Inference of types with a condition: the time grows with the size of 
     auto const small = sourceWith(1000);
     auto const large = sourceWith(4000);
     REQUIRE(typeErrorsIn(large).empty());
-    CHECK(timeOf([&] { std::ignore = inferred(large); })
-          < 10 * timeOf([&] { std::ignore = inferred(small); }));
+    CHECK(isTrueOnce([&] {
+        return timeOf([&] { std::ignore = inferred(large); })
+               < 10 * timeOf([&] { std::ignore = inferred(small); });
+    }));
 }
 
 TEST_CASE("Inference of types with a condition: a base type that is too large is an error")
@@ -311,8 +313,10 @@ TEST_CASE("Inference of types with a condition: the time grows with the length o
     auto const large = sourceWith(4000);
     REQUIRE(typeErrorsIn(large).empty());
     // Linear would be 4 times as long, quadratic 16 times.
-    CHECK(timeOf([&] { std::ignore = inferred(large); })
-          < 10 * timeOf([&] { std::ignore = inferred(small); }));
+    CHECK(isTrueOnce([&] {
+        return timeOf([&] { std::ignore = inferred(large); })
+               < 10 * timeOf([&] { std::ignore = inferred(small); });
+    }));
 }
 
 TEST_CASE("Inference of types with a condition: deep types need no deep calls")

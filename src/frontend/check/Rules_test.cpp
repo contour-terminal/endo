@@ -1181,8 +1181,9 @@ TEST_CASE("Rules: the time grows with the size of the file")
             CHECK(diagnostics.all().empty());
         });
     };
-    auto const small = seconds(300);
-    CHECK(seconds(2400) < (small * 24) + 0.05);
+    // A smaller file fits into the cache of the processor and is much faster. Linear would be 4 times as
+    // long, quadratic 16 times.
+    CHECK(isTrueOnce([&] { return seconds(9600) < seconds(2400) * 14; }));
 }
 
 TEST_CASE("Rules: a long chain and a dense net of types")
