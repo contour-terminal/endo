@@ -125,6 +125,20 @@ A line typed at the prompt takes up to 1.4 ms longer, as more code is compiled f
 What is refused: a type with more than 254 cases, and a function value with more than 12 arguments. A script then runs
 with today's memory; the prompt says so.
 
+### The debugger
+
+It still runs programs with today's memory. A counted value ends with its last use, so a variable would be gone while
+its block still runs, and whoever has stopped there wants to see it. What the debugger needs, before e9:
+
+1. **A build in which each value lives until its block ends.** The search for last uses gets that as an option; calls at
+   the end of a function are then no tail calls, as something is released behind them.
+2. **A reader for values in linear memory.** Where a type is known, it goes by the type, and needs the names of fields in
+   the debug tables. In generic code, only the description of the type is there: the program itself then makes a copy
+   that the reader of today understands, by the function that the description names.
+3. **Expressions** take over their arguments, so the debugger gives each of those another user first.
+
+The tests of the debugger then run with both kinds of memory and expect the same.
+
 ### Values in a circle (f)
 
 Every circle leads through a `ref`, as nothing else changes. When a `ref` is made whose value could lead to another
