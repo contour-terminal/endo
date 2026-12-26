@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -72,6 +73,14 @@ using Lowered = std::expected<void, CompileError>;
 void pushDefault(ExpressionBuilder& code, wasm::ValueType const& type);
 
 class ModuleContext;
+
+/// Where the values are that code works with.
+enum class ValueMode : uint8_t
+{
+    Collected, ///< In the memory that WebAssembly collects.
+    Counted,   ///< In linear memory, with a count of their users.
+    Island,    ///< Collected for a moment, in a module with counted values; see Crossing.hpp.
+};
 
 /// A function of a module that makes the description of a type; see TypeDescriptions.hpp.
 struct DescriptionMaker
@@ -146,10 +155,24 @@ class ModuleContext
     [[nodiscard]] ModuleBuilder& builder() noexcept { return _builder; }
 
     /// @return Whether values are counted, and not collected.
-    [[nodiscard]] bool isCounted() const noexcept { return _lastUses.has_value(); }
+    [[nodiscard]] bool isCounted() const noexcept { return _mode == ValueMode::Counted; }
+
+    /// @return How code is written now.
+    [[nodiscard]] ValueMode mode() const noexcept { return _mode; }
+
+    /// Changes how code is written from now on. A module starts as Counted if it was given last uses.
+    /// @return How it was before.
+    [[nodiscard]] ValueMode setMode(ValueMode mode) noexcept { return std::exchange(_mode, mode); }
+
+    /// @return The functions that copy between counted and collected values, by what they copy; see
+    /// Crossing.cpp.
+    [[nodiscard]] std::map<std::string, FunctionRef>& copiers() noexcept { return _copiers; }
 
     /// @return Where the functions of a module with counted values are done with them.
     [[nodiscard]] LastUses const& lastUses() const { return _lastUses.value(); }
+
+    /// @return Whether a `break`, `continue` or early exit can leave the value of an operand behind.
+    [[nodiscard]] bool canBeLeftBehind(typedtree::ExprId id) const { return _leftBehind.contains(id); }
 
     /// Imports the memory in which counted values are.
     void useHeap();
@@ -325,9 +348,12 @@ class ModuleContext
     uint32_t _threadPlaces = 0;            ///< How many functions go to other threads.
     Objects _objects;
     FunctionValues _functionValues;
-    std::optional<typedtree::BindingId> _owner; ///< See startOwner().
-    std::optional<LastUses> _lastUses;          ///< See isCounted().
-    DescriptionMakers _descriptionMakers;       ///< See descriptionMakers().
+    std::optional<typedtree::BindingId> _owner;  ///< See startOwner().
+    std::optional<LastUses> _lastUses;           ///< See isCounted().
+    std::set<typedtree::ExprId> _leftBehind;     ///< See canBeLeftBehind().
+    ValueMode _mode;                             ///< See mode().
+    std::map<std::string, FunctionRef> _copiers; ///< See copiers().
+    DescriptionMakers _descriptionMakers;        ///< See descriptionMakers().
     std::vector<BoundLocal> _boundLocals;
 };
 
@@ -372,6 +398,9 @@ class LocalStorage
     /// @return The global; nothing if it lives elsewhere or nowhere.
     [[nodiscard]] std::optional<GlobalRef> global() const noexcept;
 
+    /// @return The WebAssembly local, if it lives in one.
+    [[nodiscard]] std::optional<Local> local() const noexcept;
+
     /// Pushes the value.
     /// @param code The function under construction.
     void read(FunctionBuilder& code) const;
@@ -404,6 +433,9 @@ struct LoopTargets
     JumpTarget end;  ///< Behind the loop.
     JumpTarget next; ///< Where the next iteration starts.
 };
+
+class SequenceCode;
+struct FunctionsForRuntime;
 
 /// What the body of a function is in the source.
 enum class BodyKind : uint8_t
@@ -465,6 +497,56 @@ class Lowering
 
     /// @return Where the descriptions of its type variables are.
     [[nodiscard]] std::span<Local const> descriptions() const noexcept { return _descriptions; }
+
+    /// Notes what a way out releases behind a `finally` part that it passes.
+    /// @param part The `tryFinally`.
+    /// @param target The number of the target of the way out. All that go there release the same.
+    /// @param locals What it releases.
+    void noteBehind(typedtree::ExprId part, uint32_t target, Locals const& locals)
+    {
+        _behind.insert_or_assign(std::pair { part, target }, locals);
+    }
+
+    /// @return What noteBehind() was told; null if nothing.
+    [[nodiscard]] Locals const* behind(typedtree::ExprId part, uint32_t target) const
+    {
+        auto const found = _behind.find(std::pair { part, target });
+        return found != _behind.end() ? &found->second : nullptr;
+    }
+
+    /// Keeps the value on the stack in a local, too, if a way out could leave it behind while it waits for
+    /// the rest of the expression that it is an operand of.
+    /// @param id The operand.
+    /// @param representation How its value looks.
+    void hold(typedtree::ExprId id, Representation const& representation);
+
+    /// Says that somebody has already done with an operand what holding it would be for.
+    void letGo(typedtree::ExprId id) { _held.erase(id); }
+
+    /// @return Where hold() has put an operand; null if there is nothing to release.
+    [[nodiscard]] std::pair<Representation, Temporary> const* held(typedtree::ExprId id) const
+    {
+        auto const found = _held.find(id);
+        return found != _held.end() ? &found->second : nullptr;
+    }
+
+    /// Says that the function goes through a sequence with counted values; see CountedSequences.hpp.
+    /// @param sequence What knows how it stops and goes on. Has to outlive this object.
+    void setSequence(SequenceCode* sequence) noexcept { _sequence = sequence; }
+
+    /// @return What setSequence() was told; null for any other function.
+    [[nodiscard]] SequenceCode* sequence() const noexcept { return _sequence; }
+
+    /// Says what becomes of function values that the call under construction hands to the runtime.
+    /// @param functions Where they are noted; null if it cannot get any. Has to outlive the call.
+    /// @return What was set before.
+    FunctionsForRuntime* setFunctionsForRuntime(FunctionsForRuntime* functions) noexcept
+    {
+        return std::exchange(_functionsForRuntime, functions);
+    }
+
+    /// @return What setFunctionsForRuntime() was told.
+    [[nodiscard]] FunctionsForRuntime* functionsForRuntime() const noexcept { return _functionsForRuntime; }
 
     /// Says that the next path has nothing to release for some locals, since they never got their values.
     /// @param locals The locals.
@@ -592,9 +674,13 @@ class Lowering
     Countdown _countdown;
     Exits _exits;
     std::map<typedtree::LocalId, LocalStorage> _locals;
-    typedtree::ExprId _current {};         ///< See current().
-    std::vector<Local> _descriptions;      ///< See setDescriptions().
-    Locals _passed;                        ///< See passAtStart().
+    typedtree::ExprId _current {};                                           ///< See current().
+    std::map<typedtree::ExprId, std::pair<Representation, Temporary>> _held; ///< See hold().
+    std::map<std::pair<typedtree::ExprId, uint32_t>, Locals> _behind;        ///< See noteBehind().
+    std::vector<Local> _descriptions;                                        ///< See setDescriptions().
+    Locals _passed;                                                          ///< See passAtStart().
+    SequenceCode* _sequence = nullptr;                                       ///< See setSequence().
+    FunctionsForRuntime* _functionsForRuntime = nullptr; ///< See setFunctionsForRuntime().
     std::vector<LoopTargets> _loops;       ///< The loops around the next instruction, outermost first.
     std::deque<typedtree::Expr> _invented; ///< What invent() made; never move.
 

@@ -65,6 +65,26 @@ inline constexpr auto CountedType = std::string_view { "counted" };
 /// The same of a text.
 inline constexpr auto CountedText = std::string_view { "counted text" };
 
+/// The same of a bigint.
+inline constexpr auto CountedBigint = std::string_view { "counted bigint" };
+
+/// @return Whether values that look like this are texts or bigints, which have functions of their own in
+/// counted.wat to be copied into collected ones and back.
+[[nodiscard]] constexpr bool isBytes(Representation const& representation) noexcept
+{
+    return representation.runtimeType == CountedText || representation.runtimeType == CountedBigint;
+}
+
+/// The runtimeType of a value that is only a number of the host, such as an open file, if values are counted.
+inline constexpr auto HostNumber = std::string_view { "number of the host" };
+
+/// What a global for one holds before it gets its value. The host counts from 0.
+inline constexpr auto UnsetHostNumber = int64_t { -1 };
+
+/// What a global with the layout Counted holds before it gets its value. The heap ignores it like every
+/// constant, and no case has this number.
+inline constexpr auto UnsetCounted = uint32_t { 255 };
+
 /// Names the values of a type for messages.
 /// @param type The type.
 /// @return Such as "values of type list".
@@ -94,7 +114,8 @@ inline constexpr auto CountedText = std::string_view { "counted text" };
 [[nodiscard]] std::size_t arityOf(typedtree::TypeTable const& types, typedtree::TypeId id);
 
 /// Turns the value on the stack from one representation of its type into another. One of them has to be
-/// Generic or Slot, or both the same, or one of them a counted text and the other a collected one.
+/// Generic or Slot, or both the same, or one of them counted bytes, see isBytes(), and the other
+/// the same as an object.
 /// @param module The module under construction.
 /// @param code The function under construction.
 /// @param from How the value is.

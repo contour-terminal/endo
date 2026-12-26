@@ -657,7 +657,16 @@ namespace
     }
 
     /// Checks, compiles and runs a test.
-    [[nodiscard]] TestResult runTest(TestFile const& test, frontend::EffectChecks effects)
+    [[nodiscard]] program::LibraryModules& libraryFor(codegen::ValueMemory memory)
+    {
+        if (memory == codegen::ValueMemory::Counted)
+            return program::LibraryCompiler::counted();
+        return program::EmbeddedLibrary::instance();
+    }
+
+    [[nodiscard]] TestResult runTest(TestFile const& test,
+                                     frontend::EffectChecks effects,
+                                     codegen::ValueMemory memory)
     {
         if (expectsErrors(test) && (!test.expectedOutput.empty() || test.expectedExitCode != 0))
             return failed("expect-error and expect/expect-exit are mutually exclusive");
@@ -696,7 +705,7 @@ namespace
         auto program = program::compile(source->path,
                                         source->text,
                                         modules,
-                                        program::EmbeddedLibrary::instance(),
+                                        libraryFor(memory),
                                         effects,
                                         codegen::InterruptChecks::InLongRuns,
                                         { .choice = {}, .solver = verifier::openInstalledSolver });
@@ -731,10 +740,10 @@ std::expected<fs::path, std::string> makeEndoFolder(fs::path const& parent)
             [](std::string const& reason) { return "cannot make the endo of the test: " + reason; });
 }
 
-TestResult runOnIsoline(TestFile const& testFile, frontend::EffectChecks effects)
+TestResult runOnIsoline(TestFile const& testFile, frontend::EffectChecks effects, codegen::ValueMemory memory)
 {
     auto const start = std::chrono::steady_clock::now();
-    auto result = runTest(testFile, effects);
+    auto result = runTest(testFile, effects, memory);
     result.testFile = &testFile;
     result.duration =
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);

@@ -16,6 +16,8 @@
 #include <variant>
 #include <vector>
 
+#include <codegen/CountedValues.hpp>
+#include <codegen/Crossing.hpp>
 #include <codegen/Exits.hpp>
 #include <codegen/Lowering.hpp>
 
@@ -141,7 +143,7 @@ Lowered Exits::withCleanup(Representation const& result,
     if (cleanup.pushIsNeeded)
     {
         cleanup.pushIsNeeded();
-        written = code.ifThen(run);
+        written = cleanup.otherwise ? code.ifElse({}, run, cleanup.otherwise) : code.ifThen(run);
     }
     else
     {
@@ -160,7 +162,11 @@ Lowered Exits::withCleanup(Representation const& result,
         code.emit(LocalGet, pending);
         code.constI32(static_cast<int32_t>(index) + 1);
         code.emit(I32Eq);
-        code.ifThen([&] { jumpTo(exit); });
+        code.ifThen([&] {
+            if (cleanup.behind)
+                cleanup.behind(exit.number);
+            jumpTo(exit);
+        });
     }
     value.push();
     return {};
@@ -253,6 +259,11 @@ Lowered Exits::duringTry(TryId number,
     return lowered;
 }
 
+uint32_t Exits::targetOf(std::optional<TryId> number) const
+{
+    return number ? _tries.at(*number).handler.number : FunctionTarget;
+}
+
 void Exits::leaveTry(TryId number)
 {
     auto const& [caught, handler] = _tries.at(number);
@@ -317,11 +328,11 @@ Lowered closeResource(Lowering& lowering, Target const& close, ExprKind resource
                                         .range = range,
                                         .children = { argument },
                                         .marks = {} });
-    return lowering.lower(call).transform([&] {
-        // Nobody else gets to see an error.
-        if (std::holds_alternative<ResultType>(tree.types()[signature.result]))
-            callRuntime(lowering, "print_error");
-    });
+    // Nobody else gets to see an error. The runtime prints it, which knows only collected values.
+    if (std::holds_alternative<ResultType>(tree.types()[signature.result]))
+        return (lowering.module().isCounted() ? lowerForIsland(lowering, call) : lowering.lower(call))
+            .transform([&] { callRuntime(lowering, "print_error"); });
+    return lowering.lower(call);
 }
 
 namespace
@@ -334,6 +345,18 @@ namespace
             return {};
         return [&lowering, flag = *resource.when] {
             lowering.storageOf(flag).read(lowering.code());
+        };
+    }
+
+    /// @return What releases a counted value that a block does not close; empty if it always does, or values
+    /// are
+    ///         collected.
+    [[nodiscard]] std::function<void()> releaseOf(Lowering& lowering, LocalCleanup const& resource)
+    {
+        if (!resource.when || !lowering.module().isCounted())
+            return {};
+        return [&lowering, local = resource.local] {
+            releaseLocal(lowering, local);
         };
     }
 
@@ -368,7 +391,9 @@ namespace
                           return closeResource(
                               lowering, resource->close, LocalExpr { resource->local }, expr.range);
                       },
-                  .pushIsNeeded = pushFlagOf(lowering, *resource) });
+                  .pushIsNeeded = pushFlagOf(lowering, *resource),
+                  .otherwise = releaseOf(lowering, *resource),
+                  .behind = {} });
         }
         return {};
     }
@@ -405,7 +430,9 @@ namespace
                               return closeResource(
                                   lowering, resource.close, LocalExpr { resource.local }, expr.range);
                           },
-                      .pushIsNeeded = pushFlagOf(lowering, resource) });
+                      .pushIsNeeded = pushFlagOf(lowering, resource),
+                      .otherwise = releaseOf(lowering, resource),
+                      .behind = {} });
             };
         }
         return body();
@@ -414,10 +441,12 @@ namespace
     Lowered lowerTryFinally(Lowering& lowering, Expr const& expr, TryFinallyExpr const& /*kind*/)
     {
         return representationOf(lowering.module(), expr.type).and_then([&](Representation const& result) {
-            return lowering.exits().withCleanup(
-                result,
-                [&] { return lowering.lowerAs(expr.children[0], result); },
-                { .run = [&] { return lowering.lower(expr.children[1]); }, .pushIsNeeded = {} });
+            return lowering.exits().withCleanup(result,
+                                                [&] { return lowering.lowerAs(expr.children[0], result); },
+                                                { .run = [&] { return lowering.lower(expr.children[1]); },
+                                                  .pushIsNeeded = {},
+                                                  .otherwise = {},
+                                                  .behind = {} });
         });
     }
 

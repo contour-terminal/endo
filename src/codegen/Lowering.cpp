@@ -14,6 +14,7 @@
 #include <utility>
 
 #include <codegen/Counted.hpp>
+#include <codegen/Crossing.hpp>
 #include <codegen/Lowering.hpp>
 #include <runtime/RuntimeModule.hpp>
 
@@ -167,17 +168,6 @@ wasm::FuncType signatureOf(CallTarget const& target)
 std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
                                                     typedtree::UsedFunction const& used)
 {
-    // The runtime takes and gives collected texts and values of any type, also if those of the program are
-    // counted.
-    auto const asCollected = [&](Representation const& representation) {
-        if (representation.layout == Layout::Slot)
-            return GenericRepresentation;
-        if (representation.runtimeType != CountedText)
-            return representation;
-        return Representation { .layout = Layout::Object,
-                                .value = refTo(module.runtimeType("string")),
-                                .runtimeType = "string" };
-    };
     auto target = CallTarget {};
     auto type = used.type;
     for ([[maybe_unused]] auto const index: std::views::iota(uint32_t { 0 }, used.arity))
@@ -186,11 +176,11 @@ std::expected<CallTarget, CompileError> signatureOf(ModuleContext& module,
         auto parameter = representationOf(module, curried.parameter);
         if (!parameter)
             return std::unexpected { std::move(parameter).error() };
-        target.parameters.push_back(asCollected(*parameter));
+        target.parameters.push_back(*std::move(parameter));
         type = curried.result;
     }
     return representationOf(module, type).transform([&](Representation const& result) {
-        target.result = asCollected(result);
+        target.result = result;
         return std::move(target);
     });
 }
@@ -229,8 +219,12 @@ ModuleContext::ModuleContext(typedtree::Tree const& tree,
     _builder { builder },
     _objects { *this },
     _functionValues { *this },
-    _lastUses { std::move(lastUses) }
+    _lastUses { std::move(lastUses) },
+    _mode { _lastUses ? ValueMode::Counted : ValueMode::Collected }
 {
+    if (_lastUses)
+        for (auto const& [exit, operands]: _lastUses->leftBehind)
+            _leftBehind.insert(operands.begin(), operands.end());
 }
 
 void ModuleContext::useHeap()
@@ -349,7 +343,12 @@ void ModuleContext::declareValue(typedtree::BindingId binding, Representation co
         place = _builder.addGlobal(wasm::GlobalType { .type = LocalStorage::slotType(representation),
                                                       .mutability = wasm::Mutability::Var },
                                    [&](ExpressionBuilder& initial) {
-                                       pushDefault(initial, LocalStorage::slotType(representation));
+                                       if (representation.layout == Layout::Counted)
+                                           initial.constI32(static_cast<int32_t>(UnsetCounted));
+                                       else if (representation.runtimeType == HostNumber)
+                                           initial.constI64(UnsetHostNumber);
+                                       else
+                                           pushDefault(initial, LocalStorage::slotType(representation));
                                    });
     _values.insert_or_assign(binding, LocalStorage { place, representation });
 }
@@ -422,6 +421,12 @@ std::optional<GlobalRef> LocalStorage::global() const noexcept
     return place != nullptr ? std::optional { *place } : std::nullopt;
 }
 
+std::optional<Local> LocalStorage::local() const noexcept
+{
+    auto const* const place = std::get_if<Local>(&_place);
+    return place != nullptr ? std::optional { *place } : std::nullopt;
+}
+
 void LocalStorage::read(FunctionBuilder& code) const
 {
     // What slotType() made nullable.
@@ -448,6 +453,20 @@ void LocalStorage::read(FunctionBuilder& code) const
 void LocalStorage::readIsSet(FunctionBuilder& code) const
 {
     auto const* const global = std::get_if<GlobalRef>(&_place);
+    if (global != nullptr && _representation.layout == Layout::Counted)
+    {
+        code.emit(wasm::Opcode::GlobalGet, *global);
+        code.constI32(static_cast<int32_t>(UnsetCounted));
+        code.emit(wasm::Opcode::I32Ne);
+        return;
+    }
+    if (global != nullptr && _representation.runtimeType == HostNumber)
+    {
+        code.emit(wasm::Opcode::GlobalGet, *global);
+        code.constI64(UnsetHostNumber);
+        code.emit(wasm::Opcode::I64Ne);
+        return;
+    }
     if (global == nullptr || _representation.value.kind != wasm::ValueKind::Ref)
         throw BuilderMisuse { "only a global with a reference tells whether it was written" };
     code.emit(wasm::Opcode::GlobalGet, *global);
@@ -528,13 +547,30 @@ InstructionRole roleOf(typedtree::ExprKind const& kind) noexcept
 
 Lowered Lowering::lower(typedtree::ExprId id)
 {
+    if (_module.mode() == ValueMode::Island)
+        return lowerForIsland(*this, id);
     if (!_module.isCounted())
         return lower(expr(id));
     releaseAtStart(*this, id);
     auto const outer = std::exchange(_current, id);
     auto lowered = lower(expr(id));
     _current = outer;
-    return lowered;
+    if (!lowered || !_module.canBeLeftBehind(id))
+        return lowered;
+    return representationOf(_module, expr(id).type).transform([&](Representation const& representation) {
+        hold(id, representation);
+    });
+}
+
+void Lowering::hold(typedtree::ExprId id, Representation const& representation)
+{
+    if (representation.layout != Layout::Counted && representation.layout != Layout::Slot)
+        return;
+    // Its local is used for nothing else, as the value can be in it for long.
+    _held.erase(id);
+    auto const place =
+        _held.emplace(id, std::pair { representation, _code.temporary(representation.value) }).first;
+    _code.emit(wasm::Opcode::LocalTee, place->second.second);
 }
 
 Lowered lowerCollected(std::size_t kind, Lowering& lowering, typedtree::Expr const& expr)

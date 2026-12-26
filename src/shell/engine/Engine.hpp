@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include <codegen/Compiler.hpp>
 #include <commands/Pipeline.hpp>
 #include <frontend/prompt/PromptTypes.hpp>
 #include <typedtree/Tree.hpp>
@@ -111,6 +112,8 @@ struct Surroundings
     core::tui::KeyBindings* bindings = nullptr;
     /// Shows the values of bare expressions; null if they are printed as text.
     runtime::ValueDisplay* display = nullptr;
+    /// Where programs keep their values.
+    codegen::ValueMemory memory = codegen::ValueMemory::Collected;
 };
 
 /// The session of a prompt. Belongs to the thread that made it.

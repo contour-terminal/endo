@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -16,8 +17,12 @@
 
 #include <codegen/Builtins.hpp>
 #include <codegen/Counted.hpp>
+#include <codegen/CountedSequences.hpp>
+#include <codegen/CountedValues.hpp>
+#include <codegen/Crossing.hpp>
 #include <codegen/LastUses.hpp>
 #include <codegen/Linking.hpp>
+#include <codegen/Loops.hpp>
 #include <codegen/Lowering.hpp>
 #include <codegen/Numbers.hpp>
 #include <codegen/Objects.hpp>
@@ -31,32 +36,6 @@ using enum wasm::Opcode;
 
 namespace
 {
-    /// Where the first slot of an object is, see heap.wat.
-    constexpr auto FirstSlot = uint32_t { 8 };
-    /// How many slots an object can have that say whether they hold values.
-    constexpr auto MostSlots = std::size_t { 16 };
-    /// Smaller values are constants without an object.
-    constexpr auto FirstAddress = uint32_t { 256 };
-    /// The parts of a cell of a list.
-    constexpr auto HeadSlot = std::size_t { 0 };
-    constexpr auto TailSlot = std::size_t { 1 };
-
-    constexpr auto CountedRepresentation =
-        Representation { .layout = Layout::Counted, .value = wasm::I32, .runtimeType = CountedType };
-
-    Representation representationFor(Lowering& lowering, TypeId type)
-    {
-        auto representation = representationOf(lowering.module(), type);
-        if (!representation)
-            throw NotCountedYet { representation.error().message };
-        return *std::move(representation);
-    }
-
-    Representation representationOfExpr(Lowering& lowering, ExprId id)
-    {
-        return representationFor(lowering, lowering.expr(id).type);
-    }
-
     LastUses const& usesOf(Lowering const& lowering)
     {
         return lowering.lastUses();
@@ -72,179 +51,12 @@ namespace
 
     // ---- The heap
 
-    void callHeap(Lowering& lowering, std::string_view name, bool hasResult)
-    {
-        auto& builder = lowering.module().builder();
-        auto type = wasm::FuncType { .params = { wasm::I32 }, .results = {} };
-        if (hasResult)
-            type.results.push_back(wasm::I32);
-        lowering.code().emit(Call, builder.importFunction("heap", name, builder.internType(type)));
-    }
-
-    /// Whether values of a type can have users to count.
-    bool canHaveUsers(Representation const& representation)
-    {
-        return representation.layout == Layout::Counted || representation.layout == Layout::Slot;
-    }
-
-    /// Calls a function of the heap for a value, if that has users to count.
-    void callForUsers(Lowering& lowering,
-                      std::string_view name,
-                      Representation const& representation,
-                      Local value)
-    {
-        auto& code = lowering.code();
-        if (representation.layout == Layout::Counted)
-        {
-            code.emit(LocalGet, value);
-            callHeap(lowering, name, false);
-        }
-        else if (representation.layout == Layout::Slot)
-        {
-            pushHasUsers(lowering, representation.variable);
-            code.ifThen([&] {
-                code.emit(LocalGet, value);
-                code.emit(I32WrapI64);
-                callHeap(lowering, name, false);
-            });
-        }
-    }
-
-    void release(Lowering& lowering, Representation const& representation, Local value)
-    {
-        callForUsers(lowering, "release", representation, value);
-    }
-
-    void keep(Lowering& lowering, Representation const& representation, Local value)
-    {
-        callForUsers(lowering, "keep", representation, value);
-    }
-
-    /// The same for one that is certainly in linear memory.
-    void release(Lowering& lowering, Local value)
-    {
-        release(lowering, CountedRepresentation, value);
-    }
-
-    void keep(Lowering& lowering, Local value)
-    {
-        keep(lowering, CountedRepresentation, value);
-    }
-
-    /// Calls keep() or release() for the value of a local of the source.
-    template <typename Change>
-    void changeUsers(Lowering& lowering, LocalId local, Change const& change)
-    {
-        auto const& storage = lowering.storageOf(local);
-        auto const& representation = storage.representation();
-        if (!canHaveUsers(representation))
-            return;
-        auto const value = lowering.code().temporary(representation.value);
-        storage.read(lowering.code());
-        lowering.code().emit(LocalSet, value);
-        change(representation, value);
-    }
-
-    void releaseLocal(Lowering& lowering, LocalId local)
-    {
-        changeUsers(lowering, local, [&](Representation const& representation, Local value) {
-            release(lowering, representation, value);
-        });
-    }
-
     void releaseLocals(Lowering& lowering, Locals const* locals)
     {
         if (locals == nullptr)
             return;
         for (auto const local: *locals)
             releaseLocal(lowering, local);
-    }
-
-    /// Reads or writes a slot, whose object is on the stack, for a write with the value behind it.
-    void accessSlot(Lowering& lowering, wasm::Opcode opcode, std::size_t slot)
-    {
-        lowering.module().useHeap();
-        lowering.code().emitAccess(opcode, FirstSlot + (static_cast<uint32_t>(slot) * 8));
-    }
-
-    /// Turns the slot of the object on the stack into its value.
-    void loadSlot(Lowering& lowering, Representation const& value, std::size_t slot)
-    {
-        auto& code = lowering.code();
-        switch (value.layout)
-        {
-            case Layout::Nothing: code.emit(Drop); return;
-            case Layout::Counted: accessSlot(lowering, I32Load, slot); return;
-            case Layout::Slot: accessSlot(lowering, I64Load, slot); return;
-            case Layout::Unboxed: break;
-            case Layout::Object:
-            case Layout::Generic:
-                throw NotCountedYet { "not supported yet: such a value inside of another one" };
-        }
-        if (value.value.kind == wasm::ValueKind::I32 || value.value.kind == wasm::ValueKind::F32)
-        {
-            accessSlot(lowering, I32Load, slot);
-            if (value.value.kind == wasm::ValueKind::F32)
-                code.emit(F32ReinterpretI32);
-            return;
-        }
-        accessSlot(lowering, I64Load, slot);
-        if (value.value.kind == wasm::ValueKind::F64)
-            code.emit(F64ReinterpretI64);
-    }
-
-    /// Stores the value on the stack into a slot of the object below it.
-    void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot)
-    {
-        auto& code = lowering.code();
-        if (value.layout == Layout::Counted)
-        {
-            accessSlot(lowering, I32Store, slot);
-            return;
-        }
-        changeRepresentation(lowering.module(), code, value, SlotRepresentation);
-        accessSlot(lowering, I64Store, slot);
-    }
-
-    /// Pushes a new object.
-    /// @param number Its number, such as that of a case.
-    /// @param values How its slots look. A slot can be Nothing, and then holds anything.
-    /// @param pushValue Pushes the value of a slot.
-    void pushObject(Lowering& lowering,
-                    std::size_t number,
-                    std::span<Representation const> values,
-                    std::function<void(std::size_t)> const& pushValue)
-    {
-        if (values.size() > MostSlots || number >= FirstAddress)
-            throw NotCountedYet { "not supported yet: a value with so many parts or cases" };
-        auto info = static_cast<uint32_t>(values.size()) | (static_cast<uint32_t>(number) << 24);
-        for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
-            info |= (values[slot].layout == Layout::Counted ? 0x100U : 0U) << slot;
-        auto& code = lowering.code();
-        auto const object = code.temporary(wasm::I32);
-        code.constI32(static_cast<int32_t>(info));
-        for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
-        {
-            if (values[slot].layout != Layout::Slot)
-                continue;
-            pushHasUsers(lowering, values[slot].variable);
-            code.constI32(static_cast<int32_t>(slot) + 8);
-            code.emit(I32Shl);
-            code.emit(I32Or);
-        }
-        callHeap(lowering, "make", true);
-        code.emit(LocalTee, object);
-        code.emit(I32Eqz);
-        code.ifThen([&] { code.emit(Unreachable); });
-        for (auto const slot: std::views::iota(std::size_t { 0 }, values.size()))
-        {
-            if (values[slot].layout == Layout::Nothing)
-                continue;
-            code.emit(LocalGet, object);
-            pushValue(slot);
-            storeSlot(lowering, values[slot], slot);
-        }
-        code.emit(LocalGet, object);
     }
 
     /// The operands of a node, each in a local of its own.
@@ -299,7 +111,11 @@ namespace
         auto& code = lowering.code();
         storage.read(code);
         auto const& representation = storage.representation();
-        if (!canHaveUsers(representation) || usesOf(lowering).uses.at(id) == LocalUse::Moves)
+        if (!canHaveUsers(representation))
+            return {};
+        // One that is not in the tree closes the local, and takes its value.
+        auto const use = usesOf(lowering).uses.find(id);
+        if (use == usesOf(lowering).uses.end() || use->second == LocalUse::Moves)
             return {};
         auto const value = code.temporary(representation.value);
         code.emit(LocalSet, value);
@@ -327,10 +143,30 @@ namespace
     Lowered lowerAssignTo(Lowering& lowering, Expr const& expr)
     {
         auto const& assign = std::get<AssignExpr>(expr.kind);
-        if (!std::holds_alternative<LocalRef>(assign.target)
-            && representationOfExpr(lowering, expr.children.front()).layout == Layout::Counted)
-            throw NotCountedYet { "not supported yet: a change of a top-level value" };
-        return givesValue<collectedRule<AssignExpr>>(lowering, expr);
+        auto const value = expr.children.front();
+        auto const representation = representationOfExpr(lowering, value);
+        if (std::holds_alternative<LocalRef>(assign.target) || !canHaveUsers(representation))
+            return givesValue<collectedRule<AssignExpr>>(lowering, expr);
+        // A top-level value always has something, which ends here.
+        auto& module = lowering.module();
+        auto const* const own = std::get_if<TopLevelRef>(&assign.target);
+        auto const storage = own != nullptr
+                                 ? std::expected<LocalStorage, CompileError> { module.value(own->binding) }
+                                 : importValue(module, std::get<ImportRef>(assign.target));
+        if (!storage)
+            return std::unexpected { storage.error() };
+        auto& code = lowering.code();
+        auto const old = code.temporary(representation.value);
+        return storage
+            ->write(code,
+                    [&] {
+                        return lowering.lower(value).transform([&] {
+                            // Only now, as the new value can depend on the old one.
+                            storage->read(code);
+                            code.emit(LocalSet, old);
+                        });
+                    })
+            .transform([&] { release(lowering, representation, old); });
     }
 
     /// Writes a call of a function of the file whose arguments are on the stack.
@@ -449,24 +285,6 @@ namespace
         return source.write(body).transform([&] { return code.ref(); });
     }
 
-    /// Pushes the number of some code, which gets it at its first use.
-    void pushNumberOf(Lowering& lowering, FunctionRef function)
-    {
-        auto& code = lowering.code();
-        auto& module = lowering.module();
-        auto const global = module.functionGlobal("number", function);
-        code.emit(GlobalGet, global);
-        code.emit(I32Eqz);
-        code.ifThen([&] {
-            code.emit(RefFunc, function);
-            code.emit(Call,
-                      module.countedFunction("register",
-                                             { .params = { wasm::FuncRef }, .results = { wasm::I32 } }));
-            code.emit(GlobalSet, global);
-        });
-        code.emit(GlobalGet, global);
-    }
-
     /// Pushes a new function value.
     Lowered pushFunction(Lowering& lowering, std::span<Kept const> kept, FunctionCode const& source)
     {
@@ -509,6 +327,103 @@ namespace
         });
     }
 
+    /// Pushes a function value for a function of the host or of the runtime, with its first arguments if it
+    /// has got some. Its code calls the function as the source would.
+    Lowered pushBuiltin(Lowering& lowering,
+                        Target const& target,
+                        std::span<TypeId const> typeArguments,
+                        Expr const& expr)
+    {
+        auto& module = lowering.module();
+        auto const& types = module.tree().types();
+        auto const* const used = module.tree().findUsedFunction(target);
+        if (used == nullptr || used->arity <= expr.children.size())
+            throw NotCountedYet { "not supported yet: such a built-in as a value" };
+        auto parameters = std::vector<TypeId> {};
+        for (auto const child: expr.children)
+            parameters.push_back(lowering.expr(child).type);
+        auto result = expr.type;
+        while (parameters.size() < used->arity)
+        {
+            auto const& curried = std::get<FunctionType>(types[result]);
+            parameters.push_back(curried.parameter);
+            result = curried.result;
+        }
+        if (arityOf(types, expr.type) != used->arity - expr.children.size())
+            throw NotCountedYet { "not supported yet: a function value that returns a function" };
+
+        auto const given = expr.children.size();
+        return evaluate(lowering, expr.children).and_then([&](Operands const& operands) {
+            auto kept = std::vector<Kept> {};
+            for (auto const& [representation, value]:
+                 std::views::zip(operands.representations, operands.values))
+                kept.push_back({ .representation = representation, .pushValue = [&] {
+                                    if (value)
+                                        lowering.code().emit(LocalGet, *value);
+                                } });
+            // Nothing else is in the code, so its locals have their positions as numbers.
+            auto const declare = [&](Lowering& body, std::size_t index, std::function<void()> const& push) {
+                return body
+                    .declareLocal(LocalId { static_cast<uint32_t>(index) },
+                                  {},
+                                  representationFor(body, parameters[index]))
+                    .write(body.code(), [&] {
+                        push();
+                        return Lowered {};
+                    });
+            };
+            return pushFunction(
+                lowering,
+                kept,
+                { .name = "builtin",
+                  .arity = parameters.size() - given,
+                  .range = expr.range,
+                  .take =
+                      [&](Lowering& body, std::size_t index, std::function<void()> const& push) {
+                          return declare(body, index, push).transform([&] {
+                              changeUsers(body,
+                                          LocalId { static_cast<uint32_t>(index) },
+                                          [&](Representation const& representation, Local value) {
+                                              keep(body, representation, value);
+                                          });
+                          });
+                      },
+                  .write = [&](Lowering& body) -> Lowered {
+                      auto& inner = body.code();
+                      auto arguments = std::vector<ExprId> {};
+                      for (auto const index: std::views::iota(std::size_t { 0 }, parameters.size()))
+                      {
+                          arguments.push_back(
+                              body.invent({ .kind = LocalExpr { LocalId { static_cast<uint32_t>(index) } },
+                                            .type = parameters[index],
+                                            .range = expr.range,
+                                            .children = {},
+                                            .marks = {} }));
+                          if (index < given)
+                              continue;
+                          auto const representation = representationFor(body, parameters[index]);
+                          auto declared = declare(body, index, [&] {
+                              if (representation.layout == Layout::Nothing)
+                                  return;
+                              inner.emit(LocalGet, inner.parameter(static_cast<uint32_t>(1 + index - given)));
+                              changeRepresentation(module, inner, SlotRepresentation, representation);
+                          });
+                          if (!declared)
+                              return declared;
+                      }
+                      auto const call =
+                          body.invent({ .kind = CallDirectExpr { .target = target,
+                                                                 .typeArguments = { typeArguments.begin(),
+                                                                                    typeArguments.end() } },
+                                        .type = result,
+                                        .range = expr.range,
+                                        .children = std::move(arguments),
+                                        .marks = {} });
+                      return body.lowerAs(call, SlotRepresentation);
+                  } });
+        });
+    }
+
     /// Pushes a function value for a function of the file, with its first arguments if it has got some.
     /// @param type The type of the function value.
     Lowered pushPartial(Lowering& lowering,
@@ -519,7 +434,7 @@ namespace
         auto& module = lowering.module();
         auto const found = functionOf(module, target);
         if (!found)
-            throw NotCountedYet { "not supported yet: a function of the runtime as a value" };
+            return pushBuiltin(lowering, target, typeArguments, expr);
         auto const& function = *found;
         auto const given = expr.children.size();
         auto const arity = function.parameters.size() - given;
@@ -602,25 +517,31 @@ namespace
         return pushPartial(lowering, partial.target, partial.typeArguments, expr);
     }
 
-    /// Pushes the function value of a lambda.
-    /// @param id The lambda.
-    /// @param itself The name by which it calls itself, if it has one.
-    Lowered pushLambda(Lowering& lowering, ExprId id, std::optional<LocalId> itself)
+    /// What pushBody() writes a function value of.
+    struct SourceBody
+    {
+        std::string_view name;             ///< Its name for debugging.
+        SourceRange range;                 ///< Where it stands.
+        std::span<Param const> params;     ///< Its parameters.
+        std::span<LocalId const> captures; ///< The locals from outside that it uses.
+        ExprId body {};                    ///< Its body.
+        std::optional<LocalId> itself;     ///< The name by which it calls itself, if it has one.
+        /// Writes the code instead, if the body is not what it computes. It leaves a slot.
+        std::function<Lowered(Lowering&)> write = nullptr;
+    };
+
+    /// Pushes the function value of a `lambda`, or one that computes a `lazy`, or a `seq`.
+    /// @param id The node, for what is known of its captures.
+    Lowered pushBody(Lowering& lowering, ExprId id, SourceBody const& source)
     {
         auto& module = lowering.module();
         auto& code = lowering.code();
-        auto const& expr = lowering.expr(id);
-        auto const& lambda = std::get<LambdaExpr>(expr.kind);
-        if (arityOf(module.tree().types(), expr.type) != lambda.params.size())
-            throw NotCountedYet { "not supported yet: a function value that returns a function" };
-        if (auto checked = requireChecked(lambda.notChecked, expr.range); !checked)
-            return checked;
 
         // It cannot keep itself, as it never ended then. Its code knows it anyway.
         auto captures = std::vector<LocalId> {};
         auto kept = std::vector<Kept> {};
         auto isRecursive = false;
-        for (auto const& [local, use]: std::views::zip(lambda.captures, usesOf(lowering).captures.at(id)))
+        for (auto const& [local, use]: std::views::zip(source.captures, usesOf(lowering).captures.at(id)))
         {
             if (use == LocalUse::Itself)
             {
@@ -659,9 +580,9 @@ namespace
         return pushFunction(
             lowering,
             kept,
-            { .name = "lambda",
-              .arity = lambda.params.size(),
-              .range = expr.range,
+            { .name = source.name,
+              .arity = source.params.size(),
+              .range = source.range,
               .take =
                   [&](Lowering& body, std::size_t index, std::function<void()> const& push) {
                       return declare(body, captures[index], {}, kept[index].representation, push)
@@ -669,7 +590,7 @@ namespace
                   },
               .write = [&](Lowering& body) -> Lowered {
                   auto& inner = body.code();
-                  for (auto const& [index, param]: std::views::enumerate(lambda.params))
+                  for (auto const& [index, param]: std::views::enumerate(source.params))
                   {
                       auto const representation = representationFor(lowering, param.type);
                       auto const slot = inner.parameter(static_cast<uint32_t>(index) + 1);
@@ -684,9 +605,30 @@ namespace
                   }
                   if (isRecursive)
                       body.countdown().count();
-                  return body.lowerAs(expr.children.front(), SlotRepresentation);
+                  return source.write ? source.write(body) : body.lowerAs(source.body, SlotRepresentation);
               },
-              .itself = isRecursive ? itself : std::nullopt });
+              .itself = isRecursive ? source.itself : std::nullopt });
+    }
+
+    /// Pushes the function value of a lambda.
+    /// @param id The lambda.
+    /// @param itself The name by which it calls itself, if it has one.
+    Lowered pushLambda(Lowering& lowering, ExprId id, std::optional<LocalId> itself)
+    {
+        auto const& expr = lowering.expr(id);
+        auto const& lambda = std::get<LambdaExpr>(expr.kind);
+        if (arityOf(lowering.module().tree().types(), expr.type) != lambda.params.size())
+            throw NotCountedYet { "not supported yet: a function value that returns a function" };
+        return requireChecked(lambda.notChecked, expr.range).and_then([&] {
+            return pushBody(lowering,
+                            id,
+                            { .name = "lambda",
+                              .range = expr.range,
+                              .params = lambda.params,
+                              .captures = lambda.captures,
+                              .body = expr.children.front(),
+                              .itself = itself });
+        });
     }
 
     Lowered lowerLambda(Lowering& lowering, Expr const& /*expr*/, LambdaExpr const& /*kind*/)
@@ -708,6 +650,17 @@ namespace
             });
     }
 
+    /// Gives the value on the stack another user, as the global that it comes from keeps it.
+    void keepPushed(Lowering& lowering, TypeId type)
+    {
+        if (representationFor(lowering, type).layout != Layout::Counted)
+            return;
+        auto const value = lowering.code().temporary(wasm::I32);
+        lowering.code().emit(LocalSet, value);
+        keep(lowering, value);
+        lowering.code().emit(LocalGet, value);
+    }
+
     Lowered lowerTopLevel(Lowering& lowering, Expr const& expr, TopLevelExpr const& topLevel)
     {
         auto& module = lowering.module();
@@ -717,13 +670,119 @@ namespace
             return pushPartial(lowering, topLevel.target, topLevel.typeArguments, expr);
         }
         return collectedRule<TopLevelExpr>(lowering, expr).transform([&] {
-            if (representationFor(lowering, expr.type).layout != Layout::Counted)
-                return;
-            // It lives as long as the program.
-            auto const value = lowering.code().temporary(wasm::I32);
-            lowering.code().emit(LocalSet, value);
-            keep(lowering, value);
-            lowering.code().emit(LocalGet, value);
+            keepPushed(lowering, expr.type);
+        });
+    }
+
+    /// Reads a value or a function of another module, such as one that an earlier line of the prompt defines.
+    Lowered lowerImport(Lowering& lowering, Expr const& expr, ImportExpr const& import)
+    {
+        auto const* const used = lowering.module().tree().findUsedFunction(import.target);
+        if (used != nullptr && used->arity > 0)
+            return pushPartial(lowering, import.target, import.typeArguments, expr);
+        return collectedRule<ImportExpr>(lowering, expr).transform([&] { keepPushed(lowering, expr.type); });
+    }
+
+    // ---- Refs and lazy values
+
+    /// The slots of a `lazy`, see `force` in counted.wat.
+    constexpr auto LazyBodySlot = std::size_t { 1 };
+    constexpr auto LazyValueSlot = std::size_t { 2 };
+
+    Lowered lowerLazy(Lowering& lowering, Expr const& expr, LazyExpr const& lazy)
+    {
+        auto& code = lowering.code();
+        auto const id = lowering.current();
+        auto const value = std::get<LazyType>(lowering.module().tree().types()[expr.type]).value;
+        auto const slots =
+            std::array { NumberOfCode, CountedRepresentation, representationFor(lowering, value) };
+        return pushBody(lowering,
+                        id,
+                        { .name = "lazy",
+                          .range = expr.range,
+                          .params = {},
+                          .captures = lazy.captures,
+                          .body = expr.children.front(),
+                          .itself = std::nullopt })
+            .transform([&] {
+                auto const body = code.temporary(wasm::I32);
+                code.emit(LocalSet, body);
+                pushObject(lowering, 0, slots, [&](std::size_t slot) {
+                    if (slot == LazyBodySlot)
+                    {
+                        code.emit(LocalGet, body);
+                        return;
+                    }
+                    code.constI64(0);
+                    changeRepresentation(lowering.module(), code, SlotRepresentation, slots.at(slot));
+                });
+            });
+    }
+
+    /// Replaces the object on the stack, which ends here, with the value of a slot.
+    void takeSlot(Lowering& lowering, Representation const& wanted, std::size_t slot)
+    {
+        auto& code = lowering.code();
+        auto const object = code.temporary(wasm::I32);
+        code.emit(LocalSet, object);
+        if (wanted.layout == Layout::Nothing)
+        {
+            release(lowering, object);
+            return;
+        }
+        auto const result = code.temporary(wanted.value);
+        code.emit(LocalGet, object);
+        loadSlot(lowering, wanted, slot);
+        code.emit(LocalSet, result);
+        // Before the object ends, which can end what is in it.
+        keep(lowering, wanted, result);
+        release(lowering, object);
+        code.emit(LocalGet, result);
+    }
+
+    Lowered lowerForce(Lowering& lowering, Expr const& expr)
+    {
+        return lowering.lower(expr.children.front()).transform([&] {
+            auto& code = lowering.code();
+            auto const lazy = code.temporary(wasm::I32);
+            code.emit(LocalTee, lazy);
+            code.emit(Call,
+                      lowering.module().countedFunction("force", { .params = { wasm::I32 }, .results = {} }));
+            code.emit(LocalGet, lazy);
+            takeSlot(lowering, representationFor(lowering, expr.type), LazyValueSlot);
+        });
+    }
+
+    Lowered lowerNewRef(Lowering& lowering, Expr const& expr, NewRefExpr const& /*kind*/)
+    {
+        return pushWithChildren(lowering, expr, 0);
+    }
+
+    Lowered lowerReadRef(Lowering& lowering, Expr const& expr, ReadRefExpr const& /*kind*/)
+    {
+        return lowering.lower(expr.children.front()).transform([&] {
+            takeSlot(lowering, representationFor(lowering, expr.type), 0);
+        });
+    }
+
+    Lowered lowerWriteRef(Lowering& lowering, Expr const& expr, WriteRefExpr const& /*kind*/)
+    {
+        return evaluate(lowering, expr.children).transform([&](Operands const& operands) {
+            auto const& ref = *operands.values[0];
+            auto const& representation = operands.representations[1];
+            if (representation.layout != Layout::Nothing)
+            {
+                auto& code = lowering.code();
+                auto const old = code.temporary(representation.value);
+                code.emit(LocalGet, ref);
+                loadSlot(lowering, representation, 0);
+                code.emit(LocalSet, old);
+                code.emit(LocalGet, ref);
+                code.emit(LocalGet, *operands.values[1]);
+                storeSlot(lowering, representation, 0);
+                release(lowering, representation, old);
+            }
+            release(lowering, ref);
         });
     }
 
@@ -744,7 +803,7 @@ namespace
             throw BuilderMisuse { "a type lacks one of its cases" };
         if (!expr.children.empty())
             return pushWithChildren(lowering, expr, form->caseNumber);
-        if (form->caseNumber >= FirstAddress)
+        if (form->caseNumber >= UnsetCounted)
             throw NotCountedYet { "not supported yet: a type with so many cases" };
         lowering.code().constI32(static_cast<int32_t>(form->caseNumber));
         return {};
@@ -963,6 +1022,16 @@ namespace
         });
     }
 
+    /// Replaces an object on the stack, which stays as it is, with the number of its case.
+    void pushCaseNumber(Lowering& lowering)
+    {
+        auto& code = lowering.code();
+        lowering.module().useHeap();
+        code.emitAccess(I32Load, 4);
+        code.constI32(24);
+        code.emit(I32ShrU);
+    }
+
     // ---- Records
 
     Lowered lowerRecord(Lowering& lowering, Expr const& expr, RecordExpr const& record)
@@ -1029,26 +1098,35 @@ namespace
     {
         auto const object = expr.children.front();
         auto const forms = formsOf(lowering.module(), lowering.expr(object).type);
-        if (forms.size() != 1)
-            throw NotCountedYet { "not supported yet: a field of a type with cases" };
         auto const wanted = representationFor(lowering, expr.type);
+        auto const position = [&](ObjectForm const& form) {
+            return form.positionOf(field.name);
+        };
+        auto const first = position(forms.front());
         return lowering.lower(object).transform([&] {
+            if (std::ranges::all_of(forms, [&](std::size_t each) { return each == first; }, position))
+            {
+                takeSlot(lowering, wanted, first);
+                return;
+            }
+            // Each case has the field, but not at the same place.
             auto& code = lowering.code();
             auto const value = code.temporary(wasm::I32);
             code.emit(LocalSet, value);
-            if (wanted.layout == Layout::Nothing)
-            {
-                release(lowering, value);
-                return;
-            }
-            auto const result = code.temporary(wanted.value);
-            code.emit(LocalGet, value);
-            loadSlot(lowering, wanted, forms.front().positionOf(field.name));
-            code.emit(LocalSet, result);
-            // Before the object ends, which can end what is in it.
-            keep(lowering, wanted, result);
-            release(lowering, value);
-            code.emit(LocalGet, result);
+            code.block(shapeOf(wanted), [&](Label done) {
+                for (auto const& form: forms)
+                    code.block({}, [&](Label other) {
+                        code.emit(LocalGet, value);
+                        pushCaseNumber(lowering);
+                        code.constI32(static_cast<int32_t>(form.caseNumber));
+                        code.emit(I32Ne);
+                        code.branchIf(other);
+                        code.emit(LocalGet, value);
+                        takeSlot(lowering, wanted, position(form));
+                        code.branch(done);
+                    });
+                code.emit(Unreachable);
+            });
         });
     }
 
@@ -1083,6 +1161,8 @@ namespace
                 });
             if (auto const* const literal = std::get_if<LiteralPattern>(&pattern.kind))
                 return matchLiteral(pattern, *literal, pushValue, fail);
+            if (std::holds_alternative<OrPattern>(pattern.kind))
+                return matchAny(pattern, pushValue, fail);
             if (std::holds_alternative<TuplePattern>(pattern.kind))
                 return matchSlots(pattern, pushValue, fail);
             if (auto const* const record = std::get_if<RecordPattern>(&pattern.kind))
@@ -1120,6 +1200,23 @@ namespace
             });
         }
 
+        /// Tries the alternatives of an `or`, which all bind the same locals, from left to right.
+        Lowered matchAny(Pattern const& pattern, PushValue const& pushValue, Label fail)
+        {
+            return _code.block({}, [&](Label found) {
+                auto const alternatives = std::span<PatternId const> { pattern.children };
+                for (auto const alternative: alternatives.first(alternatives.size() - 1))
+                {
+                    auto matched = _code.block({}, [&](Label other) {
+                        return match(alternative, pushValue, other).transform([&] { _code.branch(found); });
+                    });
+                    if (!matched)
+                        return matched;
+                }
+                return match(alternatives.back(), pushValue, fail);
+            });
+        }
+
         Lowered matchLiteral(Pattern const& pattern,
                              LiteralPattern const& literal,
                              PushValue const& pushValue,
@@ -1137,9 +1234,10 @@ namespace
                 return {};
             }
             auto const number = numberOf(_lowering, pattern.type);
-            if (!number)
-                throw NotCountedYet { "not supported yet: a pattern with a literal that is no number" };
-            pushValue();
+            auto const representation = representationFor(_lowering, pattern.type);
+            auto const isBool = std::holds_alternative<BoolExpr>(literal.value);
+            if (!number && !isBool && representation.runtimeType != CountedBigint)
+                throw NotCountedYet { "not supported yet: a pattern with such a literal" };
             auto const expr = Expr {
                 .kind = std::visit([](auto const& value) { return ExprKind { value }; }, literal.value),
                 .type = pattern.type,
@@ -1147,8 +1245,24 @@ namespace
                 .children = {},
                 .marks = {},
             };
+            auto const written = _code.temporary(representation.value);
             return _lowering.lower(expr).transform([&] {
-                emitComparison(_code, *number, CompareOp::Eq);
+                _code.emit(LocalSet, written);
+                if (representation.runtimeType == CountedBigint)
+                    pushDescription(_lowering, pattern.type);
+                for (auto const& push: { pushValue, PushValue { [&] { _code.emit(LocalGet, written); } } })
+                {
+                    push();
+                    if (representation.runtimeType == CountedBigint)
+                        changeRepresentation(_lowering.module(), _code, representation, SlotRepresentation);
+                }
+                if (number)
+                    emitComparison(_code, *number, CompareOp::Eq);
+                else if (isBool)
+                    _code.emit(I32Eq);
+                else
+                    compareSlots(_lowering, CompareOp::Eq);
+                release(_lowering, representation, written);
                 _code.emit(I32Eqz);
                 _code.branchIf(fail);
             });
@@ -1240,10 +1354,7 @@ namespace
                 _code.emit(I32LtU);
                 _code.branchIf(fail);
                 pushValue();
-                _lowering.module().useHeap();
-                _code.emitAccess(I32Load, 4);
-                _code.constI32(24);
-                _code.emit(I32ShrU);
+                pushCaseNumber(_lowering);
                 _code.constI32(static_cast<int32_t>(form->caseNumber));
                 _code.emit(I32Ne);
                 _code.branchIf(fail);
@@ -1275,8 +1386,11 @@ namespace
         }
     };
 
+    /// Writes what an arm does once it is chosen.
+    using WriteArm = std::function<Lowered(Arm const&)>;
+
     Lowered lowerArm(
-        Lowering& lowering, Subject const& subject, Arm const& arm, Representation const& result, Label done)
+        Lowering& lowering, Subject const& subject, Arm const& arm, WriteArm const& write, Label done)
     {
         auto& code = lowering.code();
         return code.block({}, [&](Label next) {
@@ -1313,13 +1427,73 @@ namespace
                 })
                 .and_then([&] {
                     subject.end(lowering);
-                    return lowering.lowerAs(arm.body, result);
+                    return write(arm);
                 })
                 .transform([&] { code.branch(done); });
         });
     }
 
-    Lowered lowerMatch(Lowering& lowering, Expr const& expr, MatchExpr const& match)
+    Lowered lowerArms(Lowering& lowering,
+                      Subject const& subject,
+                      std::span<Arm const> arms,
+                      WriteArm const& write,
+                      Label done)
+    {
+        for (auto const& arm: arms)
+            if (auto lowered = lowerArm(lowering, subject, arm, write, done); !lowered)
+                return lowered;
+        // A valid tree has an arm for every value.
+        lowering.code().emit(Unreachable);
+        return {};
+    }
+
+    /// Refuses a node with a `yield` inside that cannot go on there yet.
+    void requireNoPause(Lowering& lowering)
+    {
+        if (pausingIn(lowering, lowering.current()) != nullptr)
+            throw NotCountedYet { "not supported yet: a yield in a try" };
+    }
+
+    Lowered lowerTryWith(Lowering& lowering, Expr const& expr, TryWithExpr const& handled)
+    {
+        requireNoPause(lowering);
+        auto& code = lowering.code();
+        auto const result = representationFor(lowering, expr.type);
+        auto const catches = representationFor(lowering, handled.catches);
+        auto const caught = KeptValue { code, catches };
+        return code.block(shapeOf(result), [&](Label done) {
+            return code
+                .block({},
+                       [&](Label handler) {
+                           auto const body = [&] {
+                               return lowering.lowerAs(expr.children.front(), result);
+                           };
+                           return lowering.exits()
+                               .duringTry(handled.number, caught, handler, body)
+                               .transform([&] { code.branch(done); });
+                       })
+                .and_then([&] {
+                    auto subject = Subject { .representation = catches, .value = std::nullopt };
+                    if (catches.layout != Layout::Nothing)
+                    {
+                        subject.value.emplace(code.temporary(catches.value));
+                        caught.push();
+                        code.emit(LocalSet, *subject.value);
+                    }
+                    auto const write = [&](Arm const& arm) {
+                        return lowering.lowerAs(arm.body, result);
+                    };
+                    return lowerArms(lowering, subject, handled.arms, write, done);
+                });
+        });
+    }
+
+    /// Writes a `match` whose arms do something else than to compute a value.
+    /// @param result What they leave on the stack.
+    Lowered matchWith(Lowering& lowering,
+                      Expr const& expr,
+                      Representation const& result,
+                      WriteArm const& write)
     {
         auto& code = lowering.code();
         auto const id = expr.children.front();
@@ -1331,16 +1505,100 @@ namespace
                 subject.value.emplace(code.temporary(subject.representation.value));
                 code.emit(LocalSet, *subject.value);
             }
-            auto const result = representationFor(lowering, expr.type);
             return code.block(shapeOf(result), [&](Label done) {
-                for (auto const& arm: match.arms)
-                    if (auto lowered = lowerArm(lowering, subject, arm, result, done); !lowered)
-                        return lowered;
-                // A valid tree has an arm for every value.
-                code.emit(Unreachable);
+                return lowerArms(lowering, subject, armsOf(expr), write, done);
+            });
+        });
+    }
+
+    /// Writes a `match` with a `yield`: first which arm it is, and then the arms, as going on needs no
+    /// pattern.
+    Lowered matchPausing(Lowering& lowering, Expr const& expr, SequenceCode& sequence)
+    {
+        auto& code = lowering.code();
+        auto const chosen = code.temporary(wasm::I32);
+        auto passed = std::vector<Locals> {};
+        auto const choose = [&](std::size_t number) {
+            code.constI32(static_cast<int32_t>(number));
+            code.emit(LocalSet, chosen);
+        };
+        auto decided = sequence.whenRunning([&] {
+            return matchWith(lowering, expr, Representation {}, [&](Arm const& /*arm*/) {
+                choose(passed.size());
+                passed.push_back(lowering.takePassed());
                 return Lowered {};
             });
         });
+        if (!decided)
+            return decided;
+        for (auto const& [number, arm]: std::views::enumerate(armsOf(expr)))
+        {
+            sequence.pushGoesOnIn(arm.body);
+            code.ifThen([&] { choose(static_cast<std::size_t>(number)); });
+        }
+        for (auto const& [number, arm]: std::views::enumerate(armsOf(expr)))
+        {
+            code.emit(LocalGet, chosen);
+            code.constI32(static_cast<int32_t>(number));
+            code.emit(I32Eq);
+            lowering.passAtStart(std::move(passed.at(static_cast<std::size_t>(number))));
+            if (auto lowered = code.ifThen([&] { return lowering.lower(arm.body); }); !lowered)
+                return lowered;
+        }
+        return {};
+    }
+
+    Lowered lowerMatch(Lowering& lowering, Expr const& expr, MatchExpr const& /*kind*/)
+    {
+        if (auto* const sequence = pausingIn(lowering, lowering.current()))
+            return matchPausing(lowering, expr, *sequence);
+        auto const result = representationFor(lowering, expr.type);
+        return matchWith(
+            lowering, expr, result, [&](Arm const& arm) { return lowering.lowerAs(arm.body, result); });
+    }
+
+    Lowered lowerIf(Lowering& lowering, Expr const& expr)
+    {
+        auto* const sequence = pausingIn(lowering, lowering.current());
+        if (sequence == nullptr)
+            return collectedRule<IfExpr>(lowering, expr);
+        auto& code = lowering.code();
+        sequence->pushIsRunning();
+        return code
+            .ifElse(
+                wasm::I32,
+                [&] { return lowering.lower(expr.children[0]); },
+                [&] {
+                    sequence->pushGoesOnIn(expr.children[1]);
+                    return Lowered {};
+                })
+            .and_then([&] {
+                return code.ifElse(
+                    {},
+                    [&] { return lowering.lower(expr.children[1]); },
+                    [&] { return lowering.lower(expr.children[2]); });
+            });
+    }
+
+    Lowered lowerBlock(Lowering& lowering, Expr const& expr)
+    {
+        auto* const sequence = pausingIn(lowering, lowering.current());
+        if (sequence == nullptr)
+            return collectedRule<BlockExpr>(lowering, expr);
+        if (!std::get<BlockExpr>(expr.kind).cleanup.empty())
+            throw NotCountedYet { "not supported yet: a sequence that closes something" };
+        for (auto const statement: expr.children)
+        {
+            sequence->pushIsRunning();
+            if (sequence->canPauseIn(statement))
+            {
+                sequence->pushGoesOnIn(statement);
+                lowering.code().emit(I32Or);
+            }
+            if (auto lowered = lowering.code().ifThen([&] { return lowering.lower(statement); }); !lowered)
+                return lowered;
+        }
+        return {};
     }
 
     // ---- Paths
@@ -1390,25 +1648,372 @@ namespace
                || std::ranges::any_of(armsOf(expr), inArm);
     }
 
-    template <typename Loop>
-    Lowered lowerLoop(Lowering& lowering, Expr const& expr)
+    /// How a cell looks that a loop only looks at, while it keeps the list.
+    constexpr auto LentAddress = NumberOfCode;
+
+    /// Releases what a loop owned, whose local holds nothing afterwards.
+    void end(Lowering& lowering, Local value)
+    {
+        release(lowering, value);
+        lowering.code().constI32(0);
+        lowering.code().emit(LocalSet, value);
+    }
+
+    /// Writes a loop as one of WebAssembly.
+    /// @param enter Starts a round, or goes to the label it gets when there is none.
+    /// @param body The body.
+    Lowered writeLoop(Lowering& lowering, std::function<Lowered(Label finished)> const& enter, ExprId body)
+    {
+        auto const loop = lowering.current();
+        auto const* const skipped = find(usesOf(lowering).whenSkipped, loop);
+        auto& code = lowering.code();
+        return lowering.countdown().duringLoop([&] {
+            // A `break` has released what is not used behind the loop, so it goes past the release here.
+            return code.block({}, [&](Label end) {
+                return code
+                    .block({},
+                           [&](Label finished) {
+                               return code.loop({}, [&](Label start) {
+                                   return unlessGoingOn(lowering, loop, [&] { return enter(finished); })
+                                       .and_then([&] {
+                                           return lowering.lowerLoopBody({ .end = end, .next = start }, body);
+                                       })
+                                       .transform([&] { code.branch(start); });
+                               });
+                           })
+                    .transform([&] { releaseLocals(lowering, skipped); });
+            });
+        });
+    }
+
+    Lowered lowerWhile(Lowering& lowering, Expr const& expr, WhileExpr const& /*kind*/)
+    {
+        auto const enter = [&](Label finished) {
+            lowering.countdown().count();
+            return lowering.lower(expr.children[0]).transform([&] {
+                lowering.code().emit(I32Eqz);
+                lowering.code().branchIf(finished);
+            });
+        };
+        return writeLoop(lowering, enter, expr.children[1]);
+    }
+
+    Lowered lowerForList(Lowering& lowering, Expr const& expr, ForListExpr const& loop)
+    {
+        auto& code = lowering.code();
+        auto const id = expr.children[0];
+        auto const type =
+            std::get<ListType>(lowering.module().tree().types()[lowering.expr(id).type]).element;
+        auto const element = representationFor(lowering, type);
+        auto state = LoopState { lowering, lowering.current() };
+        auto const list = state.add(CountedRepresentation);
+        auto const rest = state.add(LentAddress);
+        auto const evaluate = [&] {
+            return lowering.lower(id).transform([&] {
+                // The loop keeps the whole list until its end, and only looks at the cells.
+                code.emit(LocalTee, list);
+                code.emit(LocalSet, rest);
+            });
+        };
+        return unlessGoingOn(lowering, lowering.current(), evaluate).and_then([&] {
+            auto const enter = [&](Label finished) {
+                code.emit(LocalGet, rest);
+                code.emit(I32Eqz);
+                code.branchIf(finished);
+                lowering.countdown().count();
+                return lowering.declareLocal(loop.local, loop.name, element)
+                    .write(code,
+                           [&] {
+                               if (element.layout == Layout::Nothing)
+                                   return Lowered {};
+                               code.emit(LocalGet, rest);
+                               loadSlot(lowering, element, HeadSlot);
+                               return Lowered {};
+                           })
+                    .transform([&] {
+                        changeUsers(
+                            lowering, loop.local, [&](Representation const& representation, Local value) {
+                                keep(lowering, representation, value);
+                            });
+                        code.emit(LocalGet, rest);
+                        accessSlot(lowering, I32Load, TailSlot);
+                        code.emit(LocalSet, rest);
+                    });
+            };
+            return writeLoop(lowering, enter, expr.children[1]).transform([&] { end(lowering, list); });
+        });
+    }
+
+    Lowered lowerForSeq(Lowering& lowering, Expr const& expr, ForSeqExpr const& loop)
+    {
+        auto& code = lowering.code();
+        auto const id = expr.children[0];
+        auto const type = std::get<SeqType>(lowering.module().tree().types()[lowering.expr(id).type]).element;
+        auto const element = representationFor(lowering, type);
+        auto state = LoopState { lowering, lowering.current() };
+        auto const frame = state.add(CountedRepresentation);
+        // A way out of the loop releases the frame, which has taken over the sequence.
+        auto const holdFrame = [&] {
+            auto const* const held = lowering.held(id);
+            if (held == nullptr)
+                return;
+            code.emit(LocalGet, frame);
+            code.emit(LocalSet, held->second);
+        };
+        auto const evaluate = [&] {
+            return lowering.lower(id).transform([&] {
+                startSequence(lowering);
+                code.emit(LocalSet, frame);
+                holdFrame();
+            });
+        };
+        return unlessGoingOn(lowering, lowering.current(), evaluate).and_then([&] {
+            auto const enter = [&](Label finished) {
+                advanceSequence(lowering, frame);
+                holdFrame();
+                code.emit(LocalGet, frame);
+                code.emit(I32Eqz);
+                code.branchIf(finished);
+                lowering.countdown().count();
+                return lowering.declareLocal(loop.local, loop.name, element).write(code, [&] {
+                    takeElement(lowering, frame, element);
+                    return Lowered {};
+                });
+            };
+            return writeLoop(lowering, enter, expr.children[1]).transform([&] { end(lowering, frame); });
+        });
+    }
+
+    /// Writes a loop over a range with a `yield`, from the parts that every loop over a range has.
+    Lowered rangePausing(Lowering& lowering, Expr const& expr)
     {
         auto const id = lowering.current();
-        auto const* const skipped = find(usesOf(lowering).whenSkipped, id);
+        auto& code = lowering.code();
+        auto const& rule = *loopRuleOf(expr);
+        auto const representations = rule.state(lowering, expr);
+        if (!representations)
+            return std::unexpected { representations.error() };
+        auto kept = LoopState { lowering, id };
+        auto state = std::vector<LocalStorage> {};
+        for (auto const& representation: *representations)
+            state.emplace_back(kept.add(representation), representation);
+        auto const loop = LoopParts { .lowering = lowering, .expr = expr, .state = state };
+        return unlessGoingOn(lowering, id, [&] { return rule.evaluate(loop); }).and_then([&] {
+            return code.block({}, [&](Label end) {
+                return unlessGoingOn(lowering,
+                                     id,
+                                     [&] {
+                                         rule.begin(loop, end);
+                                         return Lowered {};
+                                     })
+                    .and_then([&] {
+                        return code.loop({}, [&](Label start) {
+                            return unlessGoingOn(lowering, id, [&] { return rule.enter(loop, end); })
+                                .and_then([&] {
+                                    return code.block({}, [&](Label next) {
+                                        return lowering.lowerLoopBody({ .end = end, .next = next },
+                                                                      expr.children.back());
+                                    });
+                                })
+                                .transform([&] { rule.advance(loop, start); });
+                        });
+                    });
+            });
+        });
+    }
+
+    // ---- Sequences
+
+    Lowered lowerSeq(Lowering& lowering, Expr const& expr, SeqExpr const& seq)
+    {
+        auto const element = std::get<SeqType>(lowering.module().tree().types()[expr.type]).element;
+        auto const body = expr.children.front();
+        return pushBody(lowering,
+                        lowering.current(),
+                        { .name = "seq",
+                          .range = expr.range,
+                          .params = {},
+                          .captures = seq.captures,
+                          .body = body,
+                          .itself = std::nullopt,
+                          .write = [&](Lowering& start) {
+                              return pushCountedFrame(start, seq.captures, body, element).transform([&] {
+                                  changeRepresentation(start.module(),
+                                                       start.code(),
+                                                       CountedRepresentation,
+                                                       SlotRepresentation);
+                              });
+                          } });
+    }
+
+    /// Gives the value on the stack as the next element.
+    void give(SequenceCode& sequence, Lowering& lowering, ExprId id)
+    {
+        if (sequence.element().layout == Layout::Nothing)
+        {
+            sequence.pause(id, std::nullopt);
+            return;
+        }
+        auto const value = lowering.code().temporary(sequence.element().value);
+        lowering.code().emit(LocalSet, value);
+        sequence.pause(id, value.local());
+    }
+
+    Lowered lowerYield(Lowering& lowering, Expr const& expr, YieldExpr const& /*kind*/)
+    {
+        auto const id = lowering.current();
+        auto& sequence = *lowering.sequence();
+        return sequence
+            .whenRunning([&] {
+                return lowering.lowerAs(expr.children.front(), sequence.element()).transform([&] {
+                    give(sequence, lowering, id);
+                });
+            })
+            .transform([&] { sequence.goOn(); });
+    }
+
+    /// Writes a loop that gives an element in each round.
+    /// @param push Pushes the next element, or goes to the label it gets if there is none.
+    void giveAll(Lowering& lowering, ExprId id, std::function<void(Label none)> const& push)
+    {
+        auto& code = lowering.code();
+        auto& sequence = *lowering.sequence();
+        code.block({}, [&](Label none) {
+            code.loop({}, [&](Label start) {
+                sequence.pushIsRunning();
+                code.ifThen([&] {
+                    push(none);
+                    give(sequence, lowering, id);
+                });
+                sequence.goOn();
+                code.branch(start);
+            });
+        });
+    }
+
+    Lowered lowerYieldAll(Lowering& lowering, Expr const& expr, YieldAllExpr const& /*kind*/)
+    {
+        auto const id = lowering.current();
+        auto const child = expr.children.front();
+        auto& code = lowering.code();
+        auto& sequence = *lowering.sequence();
+        auto const& element = sequence.element();
+        auto state = LoopState { lowering, id };
+        if (std::holds_alternative<ListType>(lowering.module().tree().types()[lowering.expr(child).type]))
+        {
+            auto const list = state.add(CountedRepresentation);
+            auto const rest = state.add(LentAddress);
+            auto const evaluate = [&] {
+                return lowering.lower(child).transform([&] {
+                    code.emit(LocalTee, list);
+                    code.emit(LocalSet, rest);
+                });
+            };
+            return sequence.whenRunning(evaluate).transform([&] {
+                giveAll(lowering, id, [&](Label none) {
+                    code.emit(LocalGet, rest);
+                    code.emit(I32Eqz);
+                    code.branchIf(none);
+                    if (element.layout != Layout::Nothing)
+                    {
+                        auto const value = code.temporary(element.value);
+                        code.emit(LocalGet, rest);
+                        loadSlot(lowering, element, HeadSlot);
+                        code.emit(LocalSet, value);
+                        keep(lowering, element, value);
+                        code.emit(LocalGet, value);
+                    }
+                    code.emit(LocalGet, rest);
+                    accessSlot(lowering, I32Load, TailSlot);
+                    code.emit(LocalSet, rest);
+                });
+                end(lowering, list);
+            });
+        }
+        // Then sequences that go on with another one forever need no more memory.
+        if (sequence.isLast(id))
+            return sequence.whenRunning([&] {
+                return lowering.lower(child).transform([&] {
+                    startSequence(lowering);
+                    sequence.handOver();
+                });
+            });
+        auto const frame = state.add(CountedRepresentation);
+        auto const evaluate = [&] {
+            return lowering.lower(child).transform([&] {
+                startSequence(lowering);
+                code.emit(LocalSet, frame);
+            });
+        };
+        return sequence.whenRunning(evaluate).transform([&] {
+            giveAll(lowering, id, [&](Label none) {
+                advanceSequence(lowering, frame);
+                code.emit(LocalGet, frame);
+                code.emit(I32Eqz);
+                code.branchIf(none);
+                takeElement(lowering, frame, element);
+            });
+        });
+    }
+
+    Lowered lowerForRange(Lowering& lowering, Expr const& expr)
+    {
+        auto const* const skipped = find(usesOf(lowering).whenSkipped, lowering.current());
+        if (representationOfExpr(lowering, expr.children.front()).layout == Layout::Counted)
+            throw NotCountedYet { "not supported yet: a loop over a range of bigints" };
         // Both ways end at the same place, where nobody can tell which one it was.
         if (skipped != nullptr && canBreak(lowering.module().tree(), expr.children.back()))
             throw NotCountedYet { "not supported yet: a loop with 'break' and a value that ends with it" };
-        return collectedRule<Loop>(lowering, expr).transform([&] { releaseLocals(lowering, skipped); });
+        auto const isPausing = pausingIn(lowering, lowering.current()) != nullptr;
+        return (isPausing ? rangePausing(lowering, expr) : collectedRule<ForRangeExpr>(lowering, expr))
+            .transform([&] { releaseLocals(lowering, skipped); });
+    }
+
+    /// @return The number of the target of a way out.
+    template <typename Exit>
+    uint32_t targetOf(Lowering& lowering, Expr const& expr)
+    {
+        if constexpr (std::same_as<Exit, BreakExpr>)
+            return lowering.innermostLoop().end.number;
+        else if constexpr (std::same_as<Exit, ContinueExpr>)
+            return lowering.innermostLoop().next.number;
+        else
+            return lowering.exits().targetOf(std::get<ExitWithExpr>(expr.kind).target);
     }
 
     template <typename Exit>
     Lowered lowerExit(Lowering& lowering, Expr const& expr)
     {
-        auto const id = lowering.current();
-        for (auto const operand: usesOf(lowering).leftBehind.at(id))
-            if (canHaveUsers(representationOfExpr(lowering, operand)))
-                throw NotCountedYet { "not supported yet: a way out of an expression that has made values" };
+        for (auto const operand: usesOf(lowering).leftBehind.at(lowering.current()))
+        {
+            auto const representation = representationOfExpr(lowering, operand);
+            if (!canHaveUsers(representation))
+                continue;
+            auto const* const held = lowering.held(operand);
+            // An island has already copied and released it.
+            if (held != nullptr)
+                release(lowering, held->first, held->second);
+        }
+        // What the `finally` parts on the way have kept ends behind each of them.
+        for (auto const& [part, locals]: usesOf(lowering).afterExit.at(lowering.current()))
+            lowering.noteBehind(part, targetOf<Exit>(lowering, expr), locals);
         return collectedRule<Exit>(lowering, expr);
+    }
+
+    Lowered lowerTryFinally(Lowering& lowering, Expr const& expr)
+    {
+        requireNoPause(lowering);
+        auto const id = lowering.current();
+        auto const result = representationFor(lowering, expr.type);
+        return lowering.exits()
+            .withCleanup(
+                result,
+                [&] { return lowering.lowerAs(expr.children[0], result); },
+                { .run = [&] { return lowering.lower(expr.children[1]); },
+                  .pushIsNeeded = {},
+                  .otherwise = {},
+                  .behind = [&](uint32_t target) { releaseLocals(lowering, lowering.behind(id, target)); } })
+            .transform([&] { releaseLocals(lowering, find(usesOf(lowering).afterFinally, id)); });
     }
 
     // ---- Functions
@@ -1468,18 +2073,42 @@ namespace
 
     // ---- Calls
 
-    /// Refuses a call of a built-in that would get or give counted values that it does not know.
-    void requireKnownValues(Lowering& lowering, Expr const& expr, bool takesTexts)
+    /// Lets the code of today do it, with collected values; see Crossing.hpp.
+    template <typename Node>
+    Lowered lowerIsland(Lowering& lowering, Expr const& expr)
     {
-        auto const isOther = [&](TypeId type) {
-            if (std::holds_alternative<FunctionType>(lowering.module().tree().types()[type]))
-                return true;
-            auto const representation = representationFor(lowering, type);
-            return canHaveUsers(representation) && (!takesTexts || representation.runtimeType != CountedText);
+        return lowerAsIsland(lowering, expr, collectedRule<Node>);
+    }
+
+    Lowered lowerExitWith(Lowering& lowering, Expr const& expr)
+    {
+        // The runtime gets what the program ends with.
+        if (lowering.kind() == BodyKind::Main && !std::get<ExitWithExpr>(expr.kind).target)
+            return lowerIsland<ExitWithExpr>(lowering, expr);
+        return lowerExit<ExitWithExpr>(lowering, expr);
+    }
+
+    /// A built-in that is no call: a value, such as `args`, or a function.
+    Lowered lowerBuiltinValue(Lowering& lowering, Expr const& expr)
+    {
+        auto const& builtin = std::get<BuiltinExpr>(expr.kind);
+        if (std::holds_alternative<FunctionType>(lowering.module().tree().types()[expr.type]))
+            return pushPartial(lowering, builtin.target, builtin.typeArguments, expr);
+        return lowerIsland<BuiltinExpr>(lowering, expr);
+    }
+
+    /// Computes with numbers. Only the runtime knows how to do that with bigints.
+    template <typename Node>
+    Lowered lowerNumbers(Lowering& lowering, Expr const& expr)
+    {
+        auto const isBigint = [&](TypeId type) {
+            return representationFor(lowering, type).runtimeType == CountedBigint;
         };
-        if (isOther(expr.type)
-            || std::ranges::any_of(expr.children, isOther, [&](ExprId id) { return lowering.expr(id).type; }))
-            throw NotCountedYet { "not supported yet: a function of the library with such a value" };
+        if (isBigint(expr.type) || std::ranges::any_of(expr.children, isBigint, [&](ExprId id) {
+                return lowering.expr(id).type;
+            }))
+            return lowerIsland<Node>(lowering, expr);
+        return collectedRule<Node>(lowering, expr);
     }
 
     /// The built-in that makes a text of any value.
@@ -1531,6 +2160,8 @@ namespace
         {
             if (reference->name == "concat")
                 return lowerConcat(lowering, expr);
+            if (reference->name == "force")
+                return lowerForce(lowering, expr);
             if (reference->name == "byte_length")
                 return lowerByteLength(lowering, expr);
             auto const rows = std::span { ListFunctions };
@@ -1545,22 +2176,8 @@ namespace
             if (reference->name == IntegerText
                 && isInteger(lowering, lowering.expr(expr.children.front()).type))
                 return lowerIntegerText(lowering, expr);
-            auto const* const builtin = findBuiltin(reference->name);
-            // Those of the host and of the runtime module get collected texts; see signatureOf().
-            requireKnownValues(
-                lowering,
-                expr,
-                builtin != nullptr
-                    && (builtin->home == BuiltinHome::Host || builtin->home == BuiltinHome::RuntimeModule));
         }
-        return collectedRule<CallDirectExpr>(lowering, expr);
-    }
-
-    Lowered lowerBlock(Lowering& lowering, Expr const& expr, BlockExpr const& block)
-    {
-        if (!block.cleanup.empty())
-            throw NotCountedYet { "not supported yet: a value that is closed at the end" };
-        return collectedRule<BlockExpr>(lowering, expr);
+        return lowerIsland<CallDirectExpr>(lowering, expr);
     }
 
     /// What is not here yet is refused.
@@ -1586,6 +2203,10 @@ namespace
     constexpr auto Rules = std::array {
         rule<LocalExpr, lowerLocal>(),
         rule<StringExpr, lowerString>(),
+        rowFor<IntExpr, lowerNumbers<IntExpr>>(),
+        rowFor<ArithExpr, lowerNumbers<ArithExpr>>(),
+        rowFor<NegateExpr, lowerNumbers<NegateExpr>>(),
+        rowFor<ConvertExpr, lowerNumbers<ConvertExpr>>(),
         rowFor<LetExpr, givesValue<collectedRule<LetExpr>>>(),
         rowFor<AssignExpr, lowerAssignTo>(),
         rule<TopLevelExpr, lowerTopLevel>(),
@@ -1595,36 +2216,37 @@ namespace
         rule<RecordExpr, lowerRecord>(),
         rule<UpdateRecordExpr, lowerUpdateRecord>(),
         rule<FieldExpr, lowerField>(),
-        rule<BlockExpr, lowerBlock>(),
         rule<MatchExpr, lowerMatch>(),
         rule<AndExpr, lowerAnd>(),
         rule<OrExpr, lowerOr>(),
-        rowFor<WhileExpr, lowerLoop<WhileExpr>>(),
-        rowFor<ForRangeExpr, lowerLoop<ForRangeExpr>>(),
+        rule<WhileExpr, lowerWhile>(),
+        rule<ForListExpr, lowerForList>(),
+        rowFor<ForRangeExpr, lowerForRange>(),
         rowFor<BreakExpr, lowerExit<BreakExpr>>(),
         rowFor<ContinueExpr, lowerExit<ContinueExpr>>(),
         rule<LambdaExpr, lowerLambda>(),
+        rule<LazyExpr, lowerLazy>(),
+        rule<NewRefExpr, lowerNewRef>(),
+        rule<ReadRefExpr, lowerReadRef>(),
+        rule<WriteRefExpr, lowerWriteRef>(),
         rule<LetRecExpr, lowerLetRec>(),
         rule<PartialExpr, lowerPartial>(),
         rule<CallIndirectExpr, lowerCallIndirect>(),
         rowFor<CallDirectExpr, lowerCallDirect>(),
         rowFor<CompareExpr, lowerCompare>(),
-        refused<ImportExpr>(),
-        refused<BuiltinExpr>(),
-        refused<IndexExpr>(),
-        refused<NewRefExpr>(),
-        refused<ReadRefExpr>(),
-        refused<WriteRefExpr>(),
-        refused<ForListExpr>(),
-        refused<ForSeqExpr>(),
-        refused<LazyExpr>(),
-        refused<SeqExpr>(),
-        refused<YieldExpr>(),
-        refused<YieldAllExpr>(),
-        refused<TryWithExpr>(),
-        refused<TryFinallyExpr>(),
-        refused<ExitWithExpr>(),
-        refused<CommandExpr>(),
+        rule<ImportExpr, lowerImport>(),
+        rowFor<BuiltinExpr, lowerBuiltinValue>(),
+        rowFor<IndexExpr, lowerIsland<IndexExpr>>(),
+        rule<ForSeqExpr, lowerForSeq>(),
+        rule<SeqExpr, lowerSeq>(),
+        rule<YieldExpr, lowerYield>(),
+        rule<YieldAllExpr, lowerYieldAll>(),
+        rowFor<IfExpr, lowerIf>(),
+        rowFor<BlockExpr, lowerBlock>(),
+        rule<TryWithExpr, lowerTryWith>(),
+        rowFor<TryFinallyExpr, lowerTryFinally>(),
+        rowFor<ExitWithExpr, lowerExitWith>(),
+        rowFor<CommandExpr, lowerIsland<CommandExpr>>(),
     };
 } // namespace
 
@@ -1639,9 +2261,14 @@ void releaseAtStart(Lowering& lowering, ExprId path)
     auto const* const released = find(usesOf(lowering).atStart, path);
     if (released == nullptr)
         return;
-    for (auto const local: *released)
-        if (!passed.contains(local))
-            releaseLocal(lowering, local);
+    auto const written = unlessGoingOn(lowering, path, [&] {
+        for (auto const local: *released)
+            if (!passed.contains(local))
+                releaseLocal(lowering, local);
+        return Lowered {};
+    });
+    if (!written)
+        throw BuilderMisuse { "a release failed to be written" };
 }
 
 } // namespace endo::codegen

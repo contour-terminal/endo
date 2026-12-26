@@ -7,6 +7,7 @@
 
 #include "TestExecutor.hpp"
 #include "TestFileParser.hpp"
+#include <codegen/Compiler.hpp>
 #include <frontend/check/EffectRules.hpp>
 
 namespace endo::test
@@ -18,11 +19,13 @@ namespace endo::test
 /// The whole file is the program: the directives are comments, so messages name the lines of the file.
 /// @param testFile The test.
 /// @param effects Whether effects and endings are checked.
+/// @param memory Where the program keeps its values.
 /// @return The result. The test is skipped, with every reason, if the program or a directive is not supported
 ///         yet. If an error is expected, only the front end can give it, and only an error of the source
 ///         counts.
 [[nodiscard]] TestResult runOnIsoline(TestFile const& testFile,
-                                      frontend::EffectChecks effects = frontend::DefaultEffectChecks);
+                                      frontend::EffectChecks effects = frontend::DefaultEffectChecks,
+                                      codegen::ValueMemory memory = codegen::ValueMemory::Collected);
 
 /// @return Whether this build has an endo for tests with `# needs-endo`: not without its future runtime, and
 /// not on Windows, where nothing can stand in for it.

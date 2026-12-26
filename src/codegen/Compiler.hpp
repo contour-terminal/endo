@@ -22,6 +22,13 @@ enum class InterruptChecks : uint8_t
     Everywhere,
 };
 
+/// Where a program and its library keep their values.
+enum class ValueMemory : uint8_t
+{
+    Collected, ///< In the memory that WebAssembly collects.
+    Counted,   ///< In linear memory, with a count of their users; see Counted.hpp.
+};
+
 /// Compiles one tree into a module that exports its top-level statements as `main`.
 ///
 /// A tree in which typedtree::validate() finds an error is refused with the first one. A mistake of the
@@ -69,8 +76,11 @@ struct Question
 /// Compiles a file of the library that is written in Endo, for programs that use its functions.
 /// @param tree The tree of the file.
 /// @param proofs Which of its marks are proven.
+/// @param memory Where the programs that use it keep their values.
 /// @return The module, with the name that libraryModuleOf() gives; or why the tree cannot be compiled.
-[[nodiscard]] std::expected<CompiledModule, CompileError> compileLibrary(typedtree::Tree const& tree,
-                                                                         typedtree::ProofTable const& proofs);
+[[nodiscard]] std::expected<CompiledModule, CompileError> compileLibrary(
+    typedtree::Tree const& tree,
+    typedtree::ProofTable const& proofs,
+    ValueMemory memory = ValueMemory::Collected);
 
 } // namespace endo::codegen

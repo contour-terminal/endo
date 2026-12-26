@@ -32,7 +32,8 @@ namespace
 
     /// Compiles a module of the library. Its checks are left out: endo-precompile-library has proven them, or
     /// endo could not be built.
-    [[nodiscard]] std::expected<LibraryModule, std::string> compiled(std::string_view name)
+    [[nodiscard]] std::expected<LibraryModule, std::string> compiled(std::string_view name,
+                                                                     codegen::ValueMemory memory)
     {
         auto const& trees = libraryTrees();
         if (!trees)
@@ -43,7 +44,7 @@ namespace
         });
         if (tree == trees->end())
             return std::unexpected { std::format("there is no module '{}'", name) };
-        return codegen::compileLibrary(*tree, verifier::tableOfProven(*tree))
+        return codegen::compileLibrary(*tree, verifier::tableOfProven(*tree), memory)
             .transform([](codegen::CompiledModule module) -> LibraryModule {
                 return std::make_shared<runtime::SharedModule const>(std::move(module));
             })
@@ -56,7 +57,13 @@ namespace
 
 LibraryCompiler& LibraryCompiler::instance()
 {
-    static auto compiler = LibraryCompiler {};
+    static auto compiler = LibraryCompiler { codegen::ValueMemory::Collected };
+    return compiler;
+}
+
+LibraryCompiler& LibraryCompiler::counted()
+{
+    static auto compiler = LibraryCompiler { codegen::ValueMemory::Counted };
     return compiler;
 }
 
@@ -65,7 +72,7 @@ std::expected<LibraryModule, std::string> LibraryCompiler::find(std::string_view
     auto const lock = std::scoped_lock { _mutex };
     auto known = _modules.find(name);
     if (known == _modules.end())
-        known = _modules.emplace(std::string { name }, compiled(name)).first;
+        known = _modules.emplace(std::string { name }, compiled(name, _memory)).first;
     return known->second;
 }
 

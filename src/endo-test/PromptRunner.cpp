@@ -1,30 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "PromptRunner.hpp"
+#include <shell/ShellIntegration.hpp>
+#include <shell/TTY.hpp>
+#include <shell/engine/ProcessHost.hpp>
+#include <shell/interactive/PromptSession.hpp>
+#include <shell/interactive/TestPromptVariables.hpp>
 
+#include <core/platform/NativeFileSystem.hpp>
+#include <core/platform/WorkingDirectory.hpp>
+#include <core/platform/testing/TestProcessEnvironment.hpp>
+#include <core/testing/ScopedTempDir.hpp>
+#include <core/testing/ScopedWorkingDirectory.hpp>
 
-    #include <shell/ShellIntegration.hpp>
-    #include <shell/TTY.hpp>
-    #include <shell/engine/ProcessHost.hpp>
-    #include <shell/interactive/PromptSession.hpp>
-    #include <shell/interactive/TestPromptVariables.hpp>
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <format>
+#include <ranges>
+#include <string>
+#include <tuple>
+#include <vector>
 
-    #include <core/platform/NativeFileSystem.hpp>
-    #include <core/platform/WorkingDirectory.hpp>
-    #include <core/platform/testing/TestProcessEnvironment.hpp>
-    #include <core/testing/ScopedTempDir.hpp>
-    #include <core/testing/ScopedWorkingDirectory.hpp>
-
-    #include <algorithm>
-    #include <chrono>
-    #include <cstdint>
-    #include <format>
-    #include <ranges>
-    #include <string>
-    #include <tuple>
-    #include <vector>
-
-    #include "IsolineRunner.hpp"
-    #include "OutputCheck.hpp"
+#include "IsolineRunner.hpp"
+#include "OutputCheck.hpp"
 
 namespace endo::test
 {
@@ -92,7 +90,7 @@ namespace
         return outputMismatch(test, output);
     }
 
-    [[nodiscard]] TestResult runTest(TestFile const& test)
+    [[nodiscard]] TestResult runTest(TestFile const& test, codegen::ValueMemory memory)
     {
         auto const folder = core::testing::ScopedTempDir { "endo_test_prompt" };
         auto const work = folder / "work";
@@ -141,6 +139,7 @@ namespace
             .trustFolder = folder / "trusted-configs",
             .moduleFolders = { work },
             .endoProgram = endoProgram,
+            .memory = memory,
         });
         if (!session)
             return failed("No session: " + session.error());
@@ -171,7 +170,7 @@ namespace
     }
 } // namespace
 
-TestResult runAtPrompt(TestFile const& testFile)
+TestResult runAtPrompt(TestFile const& testFile, codegen::ValueMemory memory)
 {
     if (testFile.needsEndo && !hasTestedEndo())
         return { .testFile = &testFile,
@@ -179,7 +178,7 @@ TestResult runAtPrompt(TestFile const& testFile)
                  .skipReasons = { "no endo of this build can stand in PATH" },
                  .isForOtherSystem = true };
     auto const start = std::chrono::steady_clock::now();
-    auto result = runTest(testFile);
+    auto result = runTest(testFile, memory);
     result.testFile = &testFile;
     result.duration =
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
@@ -187,4 +186,3 @@ TestResult runAtPrompt(TestFile const& testFile)
 }
 
 } // namespace endo::test
-

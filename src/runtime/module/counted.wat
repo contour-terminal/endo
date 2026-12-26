@@ -18,11 +18,20 @@
 ;;                6  lists: 0, or an object with the first element in slot 0 and the rest of the list in slot 1
 ;;                7  tuples, records and unions, `option` and `result` among them. An object, whose highest 8 bits of
 ;;                   the second word are the number of the case; or for a case without fields only that number
-;;                8  function values: an object with the number of its code in slot 0, and what it keeps. They cannot be
-;;                   compared
+;;                8  what cannot be compared: a function value, which has the number of its code in slot 0 and then what
+;;                   it keeps; a `ref` with its content in slot 0; and a `lazy`, see `force`
+;;                9  bigints: as a text, whose bytes are 1 or 0 as an `i32`, for whether it is negative, and then its digits
+;;                   as `$bigint` in types.wat has them
 ;;   4          of a list the description of its elements; of kind 7 how many cases it has
 ;;   8 + 4 * c  of kind 7 the address of what describes case c: the number of its fields, and then the description of
 ;;              each field
+;;
+;; Generated code keeps more in front of a description, which nothing here reads:
+;;
+;;   -24, -20, -16, -12  the descriptions of its parts, such as its type arguments, or 0
+;;   -8         the number of the code that copies a value of the type into a collected one. It gets the description and
+;;              the value, which it only looks at
+;;   -4         the number of the code for the reverse
 ;;
 ;; Descriptions can go round in a circle, as those of a tree do.
 (module
@@ -35,6 +44,8 @@
   (import "heap" "objects" (global $objects (mut i32)))
   (import "runtime" "countdown" (global $countdown (mut i32)))
   (import "runtime" "check" (func $check))
+  (import "runtime" "era" (global $era (mut i32)))
+  (import "runtime" "failure" (tag $failure (param i32 i32)))
 
   ;; Counts for the next question for Ctrl-C, as in runtime.wat.
   (func $count
@@ -147,10 +158,43 @@
     (if (i32.eq (local.get $number) (i32.const -1)) (then (unreachable)))
     (local.get $number))
 
+  ;; Computes the value of a `lazy` unless that was done before. $lazy is lent. Its slots are: while it is computed, the
+  ;; number of the era; the function value that computes it, or 0 when it is done; and the value.
+  ;; If that ends with an exception, the next call tries again. A body that needs the value it computes is a failed check.
+  (func (export "force") (param $lazy i32)
+    (local $body i32) (local $exception exnref)
+    (local.set $body (i32.load offset=16 (local.get $lazy)))
+    (if (i32.eqz (local.get $body)) (then (return)))
+    (if (i32.eq (i32.load offset=8 (local.get $lazy)) (global.get $era))
+      ;; RuntimeCheck LazyNeedsItself
+      (then (throw $failure (i32.const -1) (i32.const 0))))
+    (i32.store offset=8 (local.get $lazy) (global.get $era))
+    (local.set $exception
+      (block $failed (result exnref)
+        (try_table (catch_all_ref $failed)
+          ;; The call takes over one user of the function value.
+          (call $keep (local.get $body))
+          (i64.store offset=24 (local.get $lazy)
+            (call_indirect $functions (type $code_of_lazy)
+              (local.get $body)
+              (i32.load offset=8 (local.get $body)))))
+        (i32.store offset=16 (local.get $lazy) (i32.const 0))
+        (call $release (local.get $body))
+        (return)))
+    (i32.store offset=8 (local.get $lazy) (i32.const 0))
+    (throw_ref (local.get $exception)))
+  (type $code_of_lazy (func (param i32) (result i64)))
+
   ;; The program keeps $value until its end, so nobody could have forgotten to release it.
   (func (export "forever") (param $value i32) (result i32)
     (global.set $objects (i32.sub (global.get $objects) (i32.const 1)))
     (local.get $value))
+
+  ;; The host keeps $value until the program ends, and takes over one user. One that somebody else keeps as well is
+  ;; counted there, or lives as long as the program already.
+  (func (export "handed_over") (param $value i32)
+    (if (i32.eq (i32.load (local.get $value)) (i32.const 1))
+      (then (global.set $objects (i32.sub (global.get $objects) (i32.const 1))))))
 
   ;; Whether the texts $left and $right have the same bytes: 1 or 0.
   (func (export "equal_texts") (param $left i32) (param $right i32) (result i32)
@@ -277,7 +321,8 @@
               (br $same)))
           (local.set $a (i32.wrap_i64 (local.get $left)))
           (local.set $b (i32.wrap_i64 (local.get $right)))
-          (if (i32.eq (local.get $kind) (i32.const 5))
+          ;; Two bigints are equal if their bytes are.
+          (if (i32.or (i32.eq (local.get $kind) (i32.const 5)) (i32.eq (local.get $kind) (i32.const 9)))
             (then
               (br_if $different (call $compare_texts (local.get $a) (local.get $b)))
               (br $same)))
@@ -340,10 +385,22 @@
     (i32.const 0))
 
   ;; How two values of a type with an order compare: 1 less, 2 equal, 4 greater, 0 none of them, as with nan. Both are
-  ;; lent. The type is of the kinds 1 to 5.
+  ;; lent. The type is of the kinds 1 to 5, or one of the records Size, TimeSpan and DateTime.
   (func (export "order") (param $type i32) (param $left i64) (param $right i64) (result i32)
     (local $kind i32) (local $a f64) (local $b f64)
     (local.set $kind (i32.load (local.get $type)))
+    ;; The only objects with an order are a Size, a TimeSpan and a DateTime. They go by their last field, an `i64`.
+    (if (i32.eq (local.get $kind) (i32.const 7))
+      (then
+        (local.set $kind (i32.const 1))
+        (local.set $left (call $last_slot (i32.wrap_i64 (local.get $left))))
+        (local.set $right (call $last_slot (i32.wrap_i64 (local.get $right))))))
+    (if (i32.eq (local.get $kind) (i32.const 9))
+      (then
+        (local.set $kind (i32.const 1))
+        (local.set $left
+          (i64.extend_i32_s (call $compare_bigints (i32.wrap_i64 (local.get $left)) (i32.wrap_i64 (local.get $right)))))
+        (local.set $right (i64.const 0))))
     (if (i32.eq (local.get $kind) (i32.const 5))
       (then
         (local.set $left
@@ -375,4 +432,66 @@
       (i32.or
         (i32.shl (i64.eq (local.get $left) (local.get $right)) (i32.const 1))
         (i32.shl (i64.gt_s (local.get $left) (local.get $right)) (i32.const 2)))))
+
+  ;; How two bigints compare: below 0, 0 or above 0.
+  (func $compare_bigints (param $left i32) (param $right i32) (result i32)
+    (local $sign i32) (local $at i32) (local $a i32) (local $b i32)
+    (local.set $a (i32.load offset=16 (local.get $left)))
+    (local.set $b (i32.load offset=16 (local.get $right)))
+    (if (i32.ne (local.get $a) (local.get $b)) (then (return (i32.sub (local.get $b) (local.get $a)))))
+    (local.set $sign (select (i32.const -1) (i32.const 1) (local.get $a)))
+    (local.set $at (i32.load offset=8 (local.get $left)))
+    (local.set $b (i32.load offset=8 (local.get $right)))
+    (if (i32.ne (local.get $at) (local.get $b))
+      (then (return (select (local.get $sign) (i32.sub (i32.const 0) (local.get $sign)) (i32.gt_u (local.get $at) (local.get $b))))))
+    ;; From the highest digit down to the first one, which is behind the sign.
+    (block $end
+      (loop $next
+        (local.set $at (i32.sub (local.get $at) (i32.const 4)))
+        (br_if $end (i32.eqz (local.get $at)))
+        (local.set $a (i32.load offset=16 (i32.add (local.get $left) (local.get $at))))
+        (local.set $b (i32.load offset=16 (i32.add (local.get $right) (local.get $at))))
+        (br_if $next (i32.eq (local.get $a) (local.get $b)))
+        (return
+          (select (local.get $sign) (i32.sub (i32.const 0) (local.get $sign)) (i32.gt_u (local.get $a) (local.get $b))))))
+    (i32.const 0))
+
+  ;; A counted copy of a collected bigint.
+  (func (export "from_bigint") (param $bigint (ref $bigint)) (result i32)
+    (local $copy i32) (local $index i32) (local $count i32) (local $digits (ref $magnitude))
+    (local.set $digits (struct.get $bigint $digits (local.get $bigint)))
+    (local.set $count (array.len (local.get $digits)))
+    (local.set $copy (call $new_text (i64.shl (i64.extend_i32_u (i32.add (local.get $count) (i32.const 1))) (i64.const 2))))
+    (i32.store offset=16 (local.get $copy) (struct.get $bigint $negative (local.get $bigint)))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eq (local.get $index) (local.get $count)))
+        (i32.store offset=20 (i32.add (local.get $copy) (i32.shl (local.get $index) (i32.const 2)))
+          (array.get $magnitude (local.get $digits) (local.get $index)))
+        (local.set $index (i32.add (local.get $index) (i32.const 1)))
+        (br $next)))
+    (local.get $copy))
+
+  ;; A collected copy of a counted bigint, which it takes over.
+  (func (export "to_bigint") (param $value i32) (result (ref $bigint))
+    (local $digits (ref $magnitude)) (local $index i32) (local $count i32) (local $negative i32)
+    (local.set $negative (i32.load offset=16 (local.get $value)))
+    (local.set $count (i32.sub (i32.shr_u (i32.load offset=8 (local.get $value)) (i32.const 2)) (i32.const 1)))
+    (local.set $digits (array.new_default $magnitude (local.get $count)))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eq (local.get $index) (local.get $count)))
+        (array.set $magnitude (local.get $digits) (local.get $index)
+          (i32.load offset=20 (i32.add (local.get $value) (i32.shl (local.get $index) (i32.const 2)))))
+        (local.set $index (i32.add (local.get $index) (i32.const 1)))
+        (br $next)))
+    (call $release (local.get $value))
+    (struct.new $bigint (local.get $negative) (local.get $digits)))
+
+  ;; The last slot of $object.
+  (func $last_slot (param $object i32) (result i64)
+    (i64.load
+      (i32.add
+        (local.get $object)
+        (i32.shl (i32.and (i32.load offset=4 (local.get $object)) (i32.const 0xff)) (i32.const 3)))))
 )

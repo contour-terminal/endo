@@ -54,6 +54,11 @@ struct Cleanup
     std::function<std::expected<void, CompileError>()> run;
     /// Pushes an `i32` that is 0 if there is nothing to clean up. Empty if there always is.
     std::function<void()> pushIsNeeded;
+    /// Writes what happens instead if there is nothing to clean up. Can be empty.
+    std::function<void()> otherwise;
+    /// Writes what each way out does behind the cleanup, before it goes on. Gets the number of its target.
+    /// Can be empty.
+    std::function<void(uint32_t target)> behind;
 };
 
 /// How the body of one function is left before its end, and what runs then: see "Cleanup" in runtime.wat.
@@ -99,6 +104,10 @@ class Exits
         KeptValue const& caught,
         Label handler,
         std::function<std::expected<void, CompileError>()> const& body);
+
+    /// @param number The number of a `tryWith`, whose body is being written; nothing for the function.
+    /// @return The number of the target of an `exitWith` that goes there.
+    [[nodiscard]] uint32_t targetOf(std::optional<typedtree::TryId> number) const;
 
     /// Leaves the body of a `tryWith` with the value on the stack.
     /// @param number The number of the `tryWith`, whose body is being written.

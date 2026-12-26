@@ -384,6 +384,157 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "let both (xs: list<str>): str =\n    let ys = \"0\" :: xs\n    let a = reverse ys\n    let b = "
              "map (fun s -> s) ys\n"
              "    $\"{join a} {join b} {join xs} {join (reverse a)}\"\nprintln (both [$\"a{1}\"; \"b\"])\n"),
+        // What only the runtime of today makes or knows, and what it gives back.
+        with("",
+             "println [(1, \"a\"); (2, $\"b{1}\")]\nprintln (Some [1.5])\nlet none (): option<i64> = "
+             "None\nprintln (none ())\n"
+             "println (sort [3KB; 1MB; 20B])\nprintln (3KB < 1MB)\nprintln (max 5s "
+             "1500ms)\n"),
+        with("",
+             "let f (xs: list<i64>): i64 = xs[1] + sum xs\nprintln (f [1 .. 4])\nprintln (split \",\" "
+             "\"a,b\")\nprintln (checkedAdd 1 2)\n"),
+        with("",
+             "type Shape = | Dot | Box of i64 * str\ntype Pair = { a: Shape; b: list<Shape> }\n"
+             "println { a = Dot; b = [Box (1, \"x\"); Dot] }\n"),
+        // Bigints, which are objects, too.
+        with(Generic,
+             "let rec power (n: i64): bigint = if n == 0 then bigint 1 else bigint 10 * power (n - 1)\n"
+             "println (power 30)\nprintln (sort [power 20; bigint 0 - power 21; bigint 3; bigint 0 - power "
+             "20; power 20 + bigint 1])\n"
+             "let f (x: bigint): str =\n    match x with\n    | 0 -> \"zero\"\n    | 100000000000000000000 "
+             "-> \"big\"\n    | y -> $\"{y + bigint 1}\"\n"
+             "println (f (power 20))\nprintln (f (power 1 - power 1))\nprintln (f (bigint 7))\n"
+             "println (show (has (power 25) [power 24; power 25]))\nprintln (Some (power 22), power 1 < "
+             "power 2)\n"),
+        with("",
+             "let f (b: bool): i64 =\n    match b with\n    | true -> 1\n    | false -> 2\nprintln (f "
+             "true)\nprintln (f false)\n"),
+        // Loops, also those that end early.
+        with(Generic,
+             "let f (xs: list<str>): str =\n    let mut all = \"\"\n    for x in xs do\n        if x == "
+             "\"skip\" then continue\n        if x == \"stop\" then break\n        all <- $\"{all}{x}\"\n    "
+             "all\nprintln (f [\"a\"; \"skip\"; $\"b{1}\"; \"stop\"; \"c\"])\nprintln (f [])\n"),
+        with(Generic,
+             "let f (xs: list<list<str>>) (last: str): i64 =\n    let mut n = 0\n    for inner in xs do\n    "
+             "    for x in inner do\n            if x == last then break\n            n <- n + byte_length "
+             "x\n    n\nprintln (f [[\"a\"; \"bb\"]; [$\"c{1}\"; \"bb\"; \"d\"]] \"bb\")\n"),
+        with(Generic,
+             "let f (n: i64) (text: str): i64 =\n    let xs = twice text\n    let mut i = 0\n    while i < n "
+             "do\n        if i == 3 then break\n        i <- i + 1\n    if i > 100 then i "
+             "else i + ignoreIt xs\nprintln (f 2 $\"a{1}\")\nprintln (f 0 \"b\")\nprintln (f 9 \"b\")\n"),
+        with(Generic,
+             "let f (n: i64) (text: str): i64 =\n    let mut i = 0\n    while i < n && byte_length text > 0 "
+             "do\n        i <- i + 1\n        if i == 2 then break\n    i\nprintln (f 5 $\"a{1}\")\nprintln "
+             "(f 1 $\"a{1}\")\n"),
+        // Patterns with several ways to match.
+        with(Generic,
+             "let f (x: result<str, (i64, str)>): str =\n    match x with\n    | Ok text | Error (_, text) "
+             "when byte_length text > 1 -> text\n    | Ok _ | Error (1, _) -> \"short\"\n    | _ -> "
+             "\"other\"\nprintln (f (Ok $\"ok{1}\"))\nprintln (f (Error (1, $\"no{1}\")))\nprintln (f (Error "
+             "(1, \"n\")))\nprintln (f (Error (2, \"n\")))\n"),
+        with(
+            Generic,
+            "let half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else Error $\"{n} is odd\"\n"
+            "let glue (a: str) (n: i64) (b: list<str>): str = $\"{a}{n}{join b}\"\n"
+            "let f (n: i64) (t: str): result<str, str> =\n    let g = fun (a: str) (n: i64) -> glue a n [a]\n"
+            "    Ok (glue $\"{t}1\" ((half n) ?) [g $\"{t}2\" ((half (n / 2)) ?); t])\n"
+            "let show (x: result<str, str>): str =\n    match x with\n    | Ok s -> s\n    | Error s -> s\n"
+            "println (show (f 8 $\"t{1}\"))\nprintln (show (f 6 $\"t{1}\"))\nprintln (show (f 5 $\"t{1}\"))\n"
+            "let h (n: i64): result<list<i64>, str> = Ok [sum [1; 2]; (half n) ?; sum [3; (half (n + 1)) "
+            "?]]\nprintln (h 1)\nprintln (h 2)\n"),
+        // Early exits.
+        with(Generic,
+             "let half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else Error $\"{n} is "
+             "odd\"\nlet f (n: i64) (text: str): result<str, str> =\n    let a = (half n) ?\n    let pair = "
+             "(text, $\"{a}{text}\")\n    let b = (half a) ?\n    Ok $\"{text}{b}{snd pair}\"\nlet show (x: "
+             "result<str, str>): str =\n    match x with\n    | Ok s -> s\n    | Error s -> s\nprintln (show "
+             "(f 8 $\"t{1}\"))\nprintln (show (f 6 $\"t{1}\"))\nprintln (show (f 5 $\"t{1}\"))\n"),
+        with(Generic,
+             "let half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else Error $\"{n} is "
+             "odd\"\nlet f (xs: list<i64>): str =\n    try\n        let mut all = \"\"\n        for x in xs "
+             "do all <- $\"{all}{(half x) ?}\"\n        all\n    with\n    | Error text -> $\"failed: "
+             "{text}\"\nprintln (f [2; 4])\nprintln (f [2; 3; 4])\n"),
+        // What runs at the end, whichever way that comes.
+        with(Generic,
+             "let half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else Error $\"{n} is "
+             "odd\"\nlet show2 (x: result<str, str>): str =\n    match x with\n    | Ok s -> s\n    | Error "
+             "s -> s\nlet f (n: i64) (text: str): result<str, str> =\n    let xs = twice text\n    let mut "
+             "log = \"\"\n    try\n        log <- $\"{text}{(half n) ?}\"\n        Ok $\"{log}{join xs}\"\n  "
+             "  finally\n        println $\"end {log} {join xs}\"\nprintln (show2 (f 4 $\"a{1}\"))\nprintln "
+             "(show2 (f 3 $\"a{1}\"))\n"),
+        with(Generic,
+             "let half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else Error $\"{n} is "
+             "odd\"\nlet f (xs: list<i64>) (text: str): str =\n    let mut all = \"\"\n    for x in xs do\n  "
+             "      let note = $\"{text}{x}\"\n        try\n            if x == 3 then continue\n            "
+             "if x == 5 then break\n            all <- $\"{all}{note}\"\n        finally\n            "
+             "println note\n    all\nprintln (f [1; 3; 4; 5; 6] $\"n{0}\")\n"),
+        with(Generic,
+             "own type Device closed by Device.close = { name: str }\nmodule Device =\n    let open (name: "
+             "str): Device = { name = name }\n    let close (device: own Device): unit = println $\"close "
+             "{device.name}\"\nlet half (n: i64): result<i64, str> = if n % 2 == 0 then Ok (n / 2) else "
+             "Error $\"{n} is odd\"\nlet show2 (x: result<str, str>): str =\n    match x with\n    | Ok s -> "
+             "s\n    | Error s -> s\nlet f (n: i64): result<str, str> =\n    let a = Device.open $\"a{n}\"\n "
+             "   let b = Device.open $\"b{n}\"\n    let h = (half n) ?\n    Ok "
+             "$\"{a.name}{b.name}{h}\"\nprintln (show2 (f 2))\nprintln (show2 (f 3))\nlet g (n: i64): unit "
+             "=\n    let a = Device.open $\"c{n}\"\n    if n > 1 then Device.close a\ng 1\ng 2\n"),
+        // Top-level values that change.
+        with(Generic,
+             "let mut t = [\"a\"]\nlet add (s: str): unit = t <- s :: t\nadd $\"b{1}\"\nt <- reverseOnto t "
+             "t\nprintln (join t)\n"
+             "let mut n = 1\nn <- n + 1\nprintln n\nfor i in 1 .. 3 do t <- [$\"{i}{join t}\"]\nprintln "
+             "(join t)\n"),
+        // Cells, and values that are computed when they are needed.
+        with(Generic,
+             "let f (text: str): str =\n    let cell = ref [text]\n    let add = fun (s: str) -> cell.value "
+             "<- s :: cell.value\n    add \"b\"\n    add $\"c{1}\"\n    let copy = cell\n    copy.value <- "
+             "twice $\"{join cell.value}!\"\n    join cell.value\nprintln (f $\"a{1}\")\nlet g (n: i64): i64 "
+             "=\n    let count = ref 0\n    for i in 1 .. n do count.value <- count.value + i\n    "
+             "count.value\nprintln (g 4)\n"),
+        with(Generic,
+             "let f (text: str) (b: bool): str =\n    let late = lazy $\"{text}{byte_length text}\"\n    let "
+             "other = lazy [text]\n    if b then $\"{force late}{force late}{join (force other)}\" else "
+             "text\nprintln (f $\"a{1}\" true)\nprintln (f $\"a{1}\" false)\nlet number = lazy (2 + "
+             "3)\nprintln (force number + force number)\n"),
+        with(Generic,
+             "type Shape = | Round of name: str * size: i64 | Flat of size: i64 * name: str\nlet sizeOf (s: "
+             "Shape): i64 = s.size\nlet nameOf (s: Shape): str = s.name\nlet a (n: i64): Shape = if n > 1 "
+             "then Round ($\"r{n}\", n) else Flat (n, $\"f{n}\")\nprintln $\"{sizeOf (a 1)} {nameOf (a 1)} "
+             "{sizeOf (a 5)} {nameOf (a 5)}\"\n"),
+        // Values of any type for the runtime.
+        with(Generic,
+             "each println [1; 2]\neach println [$\"a{1}\"; \"b\"]\neach println [Some 1.5; None]\nlet tell "
+             "(x: 'a): str = toText [(x, Some x)]\nprintln (tell 3)\nprintln (tell $\"t{1}\")\nprintln (tell "
+             "[i8 1; i8 2])\nprintln (tell ())\nprintln (tell (bigint 7))\nprintln (tell true)\nprintln "
+             "(tell 3KB)\n"),
+        with(Generic,
+             "type Tree<'a> = | Leaf | Node of Tree<'a> * 'a * Tree<'a>\ntype Pair<'a, 'b> = { one: 'a; two: "
+             "list<'b>; both: option<('a, 'b)> }\nlet show3 (x: 'a) (y: 'b): str = toText { one = x; two = "
+             "[y]; both = Some (x, y) }\nprintln (show3 1 \"a\")\nprintln (show3 (Node (Leaf, \"x\", Leaf)) "
+             "[2.5])\nlet many (x: 'a): unit = println (Node (Node (Leaf, x, Leaf), x, Leaf))\nmany 4\nmany "
+             "$\"m{4}\"\n"),
+        // Sequences.
+        with(Generic,
+             "let words (a: str) (n: i64): seq<str> = seq {\n    let first = $\"{a}{n}\"\n    yield first\n  "
+             "  for i in 1 .. n do\n        let here = $\"{i}{a}\"\n        if i % 2 == 0 then yield here "
+             "else yield $\"{here}{first}\"\n        yield $\"<{here}>\"\n    yield! [a; first]\n    yield "
+             "$\"end{n}\"\n}\nprintln (join (Seq.toList (words $\"x{1}\" 4)))\nprintln (join (Seq.take 3 "
+             "(words $\"y{2}\" 4)))\nlet f (n: i64): str =\n    let mut all = $\"{n}\"\n    for w in words "
+             "\"z\" n do\n        if byte_length w > 5 then break\n        all <- $\"{all}{w}\"\n    "
+             "all\nprintln (f 3)\nprintln (f 11)\n"),
+        with(Generic,
+             "let filterSome (xs: list<option<str>>): list<str> =\n    let mut found = []\n    for x in xs "
+             "do match x with | Some s -> found <- s :: found | None -> ()\n    found\nlet some (xs: "
+             "list<option<str>>): seq<str> = seq {\n    for x in xs do\n        match x with\n        | Some "
+             "s when byte_length s > 2 -> yield $\"{s}!\"\n        | Some s ->\n            yield s\n        "
+             "    yield $\"{s}{s}\"\n        | None -> ()\n    yield! xs |> filterSome\n}\nprintln (join "
+             "(Seq.toList (some [Some $\"a{1}\"; None; Some $\"b{22}\"])))\nprintln (join (Seq.take 2 (some "
+             "[Some $\"a{1}\"; None; Some $\"b{22}\"])))\n"),
+        with(Generic,
+             "let twiceAll (xs: seq<'a>): seq<'a> = seq {\n    for x in xs do\n        yield x\n        "
+             "yield x\n    yield! xs\n    ()\n}\nlet rec count (n: i64): seq<str> = seq {\n    yield "
+             "$\"n{n}\"\n    if n > 0 then yield! count (n - 1)\n}\nprintln (join (Seq.toList (twiceAll "
+             "(count 3))))\nprintln (join (Seq.take 5 (twiceAll (count 3))))\nprintln (byte_length (join "
+             "(Seq.toList (count 20000))))\nprintln (Seq.toList (twiceAll (seq { yield 1; yield 2 })))\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
@@ -460,14 +611,15 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
     CHECK_THAT(found.output, Catch::Matchers::Equals(expected.output));
     CHECK_THAT(found.output, !Catch::Matchers::StartsWith("not supported yet"));
     // Only the program itself keeps something: its top-level values.
-    CHECK((found.left == 0 || source.contains("\nlet t = ")));
+    CHECK((found.left == 0 || source.contains("\nlet t = ") || source.contains("let mut t = ")
+           || source.contains("let number = lazy")));
 }
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
-    CHECK_THAT(run("let f (xs: list<i64>): i64 = xs[0]\nprintln (f [1])\n", counted).output,
+    CHECK_THAT(run("let f (x: Lock<i64>): i64 = 1\nprintln 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
-    CHECK_THAT(run("let f (s: seq<i64>): i64 = 1\nprintln 1\n", counted).output,
+    CHECK_THAT(run("let f (s: Lock<i64>): i64 = 1\nprintln 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
 }
 

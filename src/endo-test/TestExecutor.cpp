@@ -9,7 +9,7 @@
 namespace endo::test
 {
 
-TestResult TestExecutor::run(TestFile const& testFile)
+TestResult TestExecutor::run(TestFile const& testFile, codegen::ValueMemory memory)
 {
     if (testFile.skipReason)
         return { .testFile = &testFile,
@@ -21,10 +21,10 @@ TestResult TestExecutor::run(TestFile const& testFile)
                  .failureMessage = std::format("There is no mode \"{}\"", *testFile.unknownMode) };
     switch (testFile.mode)
     {
-        case TestMode::Isoline: return runOnIsoline(testFile);
+        case TestMode::Isoline: return runOnIsoline(testFile, frontend::DefaultEffectChecks, memory);
         case TestMode::Prompt: break;
     }
-    return runAtPrompt(testFile);
+    return runAtPrompt(testFile, memory);
 }
 
 } // namespace endo::test

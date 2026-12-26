@@ -196,17 +196,25 @@ void readKept(Lowering& lowering, LocalStorage const& storage)
     auto& code = lowering.code();
     auto const& type = storage.representation().value;
     auto const global = storage.global();
+    auto& module = lowering.module();
+    auto const fail = [&] {
+        lowering.call(module.runtimeFunction("value_released"));
+        code.emit(Unreachable);
+    };
+    if (global && storage.representation().layout == Layout::Counted)
+    {
+        storage.readIsSet(code);
+        code.emit(I32Eqz);
+        code.ifThen(fail);
+        storage.read(code);
+        return;
+    }
     // A number holds no memory, so it is never released.
     if (!global || type.kind != wasm::ValueKind::Ref)
     {
         storage.read(code);
         return;
     }
-    auto& module = lowering.module();
-    auto const fail = [&] {
-        lowering.call(module.runtimeFunction("value_released"));
-        code.emit(Unreachable);
-    };
     if (type.nullable == wasm::Nullable::Yes)
     {
         // Null is the empty list, so there is an object that stands for a released value.

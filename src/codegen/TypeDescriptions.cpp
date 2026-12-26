@@ -14,6 +14,8 @@
 #include <vector>
 
 #include <codegen/Counted.hpp>
+#include <codegen/CountedValues.hpp>
+#include <codegen/Crossing.hpp>
 #include <codegen/Objects.hpp>
 #include <codegen/Representation.hpp>
 #include <codegen/TypeDescriptions.hpp>
@@ -38,7 +40,8 @@ namespace
         Text,
         List,
         WithCases,
-        Function,
+        Function, ///< Also of a `ref`, a `lazy` and a `seq`, which cannot be compared either.
+        Bigint,
     };
 
     /// `find` and `remember` in counted.wat take so many parts.
@@ -51,6 +54,7 @@ namespace
     struct Form
     {
         std::string name;                          ///< Tells it from others.
+        TypeId example {};                         ///< One of its types.
         Kind kind {};                              ///< The kind.
         std::vector<TypeId> parts;                 ///< The parts of the type, such as its type arguments.
         std::vector<std::vector<FieldType>> cases; ///< The fields of each case.
@@ -67,6 +71,8 @@ namespace
             return Kind::Unit;
         if (representation.runtimeType == CountedText)
             return Kind::Text;
+        if (representation.runtimeType == CountedBigint)
+            return Kind::Bigint;
         if (representation.value.kind == wasm::ValueKind::F32)
             return Kind::F32;
         if (representation.value.kind == wasm::ValueKind::F64)
@@ -86,17 +92,27 @@ namespace
         auto const& type = tree.types()[id];
         return std::visit(
             core::Overloaded {
-                [&](PrimitiveType const&) {
+                [&](PrimitiveType const& it) {
                     auto const representation = representationOf(module, id);
                     if (!representation)
                         refuse(type);
                     auto const kind = kindOf(*representation);
-                    return Form { .name = std::format("kind {}", std::to_underlying(kind)),
+                    // Copies tell also those apart that count and compare in the same way.
+                    return Form { .name = std::format("primitive {}", std::to_underlying(it.primitive)),
                                   .kind = kind,
                                   .parts = {},
                                   .cases = {} };
                 },
                 [](FunctionType const&) {
+                    return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
+                },
+                [](RefType const&) {
+                    return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
+                },
+                [](LazyType const&) {
+                    return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
+                },
+                [](SeqType const&) {
                     return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
                 },
                 [](ListType const& list) {
@@ -126,6 +142,9 @@ namespace
                                   .cases = { std::move(fields) } };
                 },
                 [&](NamedType const& named) {
+                    if (auto const known = representationOf(module, id);
+                        known && known->runtimeType == HostNumber)
+                        return Form { .name = named.name, .kind = Kind::Signed, .parts = {}, .cases = {} };
                     auto form = Form { .name = std::format("type {}.{}", named.module, named.name),
                                        .kind = Kind::WithCases,
                                        .parts = named.arguments,
@@ -143,6 +162,14 @@ namespace
                 [&](auto const&) -> Form { refuse(type); },
             },
             type);
+    }
+
+    /// The same with the type that it was made of.
+    Form formWithExample(ModuleContext& module, TypeId id)
+    {
+        auto form = formOf(module, id);
+        form.example = id;
+        return form;
     }
 
     FunctionRef helper(ModuleContext& module, std::string_view name, std::size_t parameters)
@@ -177,7 +204,22 @@ namespace
             _code.emit(LocalTee, type);
             _code.emit(I32Eqz);
             _code.ifThen([&] {
-                allocate(8 + (4 * _form.cases.size()), type);
+                // What is in front of it, see counted.wat.
+                auto const start = _code.temporary(wasm::I32);
+                allocate(DescriptionPrefix + 8 + (4 * _form.cases.size()), start);
+                for (auto const index: std::views::iota(std::size_t { 0 }, _form.parts.size()))
+                    store(start, 4 * index, [&] { _code.emit(LocalGet, _lowering.descriptions()[index]); });
+                auto const copies = copyFunctionsOf(_module, _form.example, _form.parts.size());
+                store(start, DescriptionPrefix - CollectCodeInFront, [&] {
+                    pushNumberOf(_lowering, copies.collect);
+                });
+                store(start, DescriptionPrefix - CountCodeInFront, [&] {
+                    pushNumberOf(_lowering, copies.count);
+                });
+                _code.emit(LocalGet, start);
+                _code.constI32(static_cast<int32_t>(DescriptionPrefix));
+                _code.emit(I32Add);
+                _code.emit(LocalSet, type);
                 // Noted before its fields, as those can have the same type.
                 _code.emit(GlobalGet, noted);
                 _code.emit(LocalGet, type);
@@ -298,7 +340,7 @@ namespace
     {
         auto const known = lowering.descriptions();
         if (variable >= known.size())
-            throw NotCountedYet { "not supported yet: a function value inside of generic code" };
+            throw NotCountedYet { "not supported yet: a top-level value for any type" };
         return known[variable];
     }
 } // namespace
@@ -313,7 +355,7 @@ void pushDescription(Lowering& lowering, TypeId type)
         code.emit(LocalGet, descriptionOf(lowering, variable->index));
         return;
     }
-    auto const form = formOf(module, type);
+    auto const form = formWithExample(module, type);
     if (form.parts.size() > MostParts)
         throw NotCountedYet { "not supported yet: generic code for a type with so many parts" };
     auto const make = [&] {
@@ -334,6 +376,11 @@ void pushDescription(Lowering& lowering, TypeId type)
         code.emit(GlobalSet, global);
     });
     code.emit(GlobalGet, global);
+}
+
+void pushDescriptionOf(Lowering& lowering, uint32_t variable)
+{
+    lowering.code().emit(LocalGet, descriptionOf(lowering, variable));
 }
 
 void pushHasUsers(Lowering& lowering, uint32_t variable)

@@ -96,6 +96,15 @@ struct SessionBinding
 /// source has a `#`.
 inline constexpr auto SessionCleanupName = std::string_view { "main#cleanup" };
 
+/// What a session with counted values exports a function as that lets go of what a value holds.
+/// @param exported What the value itself is exported as.
+/// @return The name.
+[[nodiscard]] inline std::string releaseNameOf(std::string_view exported)
+{
+    // No name in the source has a `#`.
+    return "#release:" + std::string { exported };
+}
+
 /// @param name What typedtree::exportNamesOf() says of a value or function.
 /// @return What a module exports it as; a function has other forms besides. `main` is what the program of a
 ///         module is exported as.
