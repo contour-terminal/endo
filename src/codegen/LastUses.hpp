@@ -67,6 +67,8 @@ struct LastUses
     std::map<typedtree::ExprId, Locals> whenRefused;
     /// Each `let` and `assign` whose value nobody uses. It is released at once.
     std::set<typedtree::ExprId> unused;
+    /// The names of each `letRec` that nobody uses. They are released at once.
+    std::map<typedtree::ExprId, Locals> unusedFunctions;
     /// Of each `break`, `continue` and `exitWith`: the operands computed so far that it leaves behind, the
     /// first one first.
     std::map<typedtree::ExprId, std::vector<typedtree::ExprId>> leftBehind;

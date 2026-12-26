@@ -221,15 +221,30 @@ class Machine
 
     void bind(ExprId id, LocalId local, Any value)
     {
+        if (_uses != nullptr && _uses->unused.contains(id))
+            drop(local, value);
+        else
+            give(local, std::move(value));
+    }
+
+    void give(LocalId local, Any value)
+    {
+        requireEmpty(local);
+        _locals.insert_or_assign(local, std::move(value));
+    }
+
+    /// Releases a value at once that nobody uses.
+    void drop(LocalId local, Any& value)
+    {
+        requireEmpty(local);
+        if (_mistake != Mistake::NoUnused)
+            release(value);
+    }
+
+    void requireEmpty(LocalId local) const
+    {
         if (_uses != nullptr && _locals.contains(local))
             throw Broken { "the old value is still there" };
-        if (_uses != nullptr && _uses->unused.contains(id))
-        {
-            if (_mistake != Mistake::NoUnused)
-                release(value);
-            return;
-        }
-        _locals.insert_or_assign(local, std::move(value));
     }
 
     static int64_t number(Any const& value)
@@ -335,6 +350,9 @@ class Machine
         throw Broken { "a kind that this test does not know" };
     }
 
+    /// A check that has failed.
+    Any walk(ExprId, Expr const&, UnreachableExpr const&) { throw Stop::Failed; }
+
     Any walk(ExprId, Expr const&, IntExpr const& value) { return { .number = std::stoll(value.value) }; }
 
     Any walk(ExprId, Expr const&, UnitExpr const&) { return {}; }
@@ -434,7 +452,10 @@ class Machine
         auto value = run(expr.children.front());
         if (_uses == nullptr)
             _locals.erase(name);
-        bind(id, name, std::move(value));
+        if (_uses != nullptr && _uses->unusedFunctions.at(id).contains(name))
+            drop(name, value);
+        else
+            give(name, std::move(value));
         return {};
     }
 
@@ -625,7 +646,7 @@ class Author
         if (depth <= 0)
             return small();
         auto const next = depth - 1;
-        switch (upTo(19))
+        switch (upTo(20))
         {
             case 0:
             case 1:
@@ -649,6 +670,10 @@ class Author
                                         : _test.add(ContinueExpr {}, _test.unit);
                 return small();
             case 13: return small();
+            case 18:
+                return _test.add(IfExpr {},
+                                 _test.i64,
+                                 { expr(next), expr(next), _test.add(UnreachableExpr {}, _test.i64) });
             default: return block(next);
         }
     }
@@ -1027,15 +1052,25 @@ TEST_CASE("LastUses: small functions, whose answer one can read", "[codegen][cou
         CHECK(uses->atStart.empty());
     }
 
-    SECTION("what is not supported is named")
+    SECTION("functions that call each other keep neither themselves nor the others")
     {
-        auto const both = test.add(
-            LetRecExpr { .names = { { .local = x, .name = "f" }, { .local = LocalId { 2 }, .name = "g" } } },
-            test.unit,
-            { test.nothing(), test.nothing() });
-        auto const uses = findLastUses(test.tree, test.block({ both, test.nothing() }), {});
-        REQUIRE_FALSE(uses.has_value());
-        CHECK(uses.error().expr == both);
+        auto const y = LocalId { 2 };
+        auto const outside = LocalId { 3 };
+        auto const lambda = [&](LocalId other) {
+            return test.add(
+                LambdaExpr { .params = {}, .captures = { other, outside } }, test.unit, { test.nothing() });
+        };
+        auto const first = lambda(y);
+        auto const second = lambda(x);
+        auto const both =
+            test.add(LetRecExpr { .names = { { .local = x, .name = "f" }, { .local = y, .name = "g" } } },
+                     test.unit,
+                     { first, second });
+        auto const uses = findLastUses(test.tree, test.block({ both, test.local(1, test.str) }), { outside });
+        REQUIRE(uses.has_value());
+        CHECK(uses->captures.at(first) == std::vector { LocalUse::Itself, LocalUse::Copies });
+        CHECK(uses->captures.at(second) == std::vector { LocalUse::Itself, LocalUse::Moves });
+        CHECK(uses->unusedFunctions.at(both) == Locals { y });
     }
 
     SECTION("a value that is lent to be changed leaves its local until it comes back")
@@ -1050,6 +1085,21 @@ TEST_CASE("LastUses: small functions, whose answer one can read", "[codegen][cou
         REQUIRE(uses.has_value());
         CHECK(uses->uses.at(given) == LocalUse::Moves);
         CHECK(uses->unused.empty());
+    }
+
+    SECTION("a check in a finally part does not end what the block around it closes")
+    {
+        // let x = …; try … finally (if … then () else fail); and then the block closes x
+        auto const fine = test.nothing();
+        auto const check =
+            test.add(IfExpr {}, test.unit, { test.flag(), fine, test.add(UnreachableExpr {}, test.unit) });
+        auto const guarded = test.add(TryFinallyExpr {}, test.unit, { test.nothing(), check });
+        auto const body = test.block({ test.let(1, test.text()), guarded },
+                                     { { .local = x, .close = BuiltinRef { "close" }, .when = {} } });
+        auto const uses = findLastUses(test.tree, body, {});
+        REQUIRE(uses.has_value());
+        CHECK(uses->atStart.empty());
+        CHECK(uses->afterFinally.empty());
     }
 
     SECTION("a sequence that nobody goes on with holds what it would use")

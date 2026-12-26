@@ -267,16 +267,13 @@ namespace
         }
 
         /// @param captures What a function value keeps.
-        /// @param itself Its own name, if it is recursive.
+        /// @param group If it is recursive, its own name and those of the functions that are defined with it.
         /// @return What is live before it is made.
-        Locals keep(ExprId id,
-                    std::vector<LocalId> const& captures,
-                    Locals live,
-                    std::optional<LocalId> itself = {})
+        Locals keep(ExprId id, std::vector<LocalId> const& captures, Locals live, Locals const& group = {})
         {
             auto uses = std::vector<LocalUse>(captures.size());
             for (auto const index: std::views::iota(std::size_t { 0 }, captures.size()) | std::views::reverse)
-                uses[index] = captures[index] == itself ? LocalUse::Itself : use(captures[index], live);
+                uses[index] = group.contains(captures[index]) ? LocalUse::Itself : use(captures[index], live);
             _result.captures.insert_or_assign(id, std::move(uses));
             return live;
         }
@@ -448,12 +445,12 @@ namespace
             auto params = Locals {};
             for (auto const& param: lambda.params)
                 params.insert(param.local);
-            auto const itself = std::exchange(_itself, std::nullopt);
+            auto const group = std::exchange(_group, {});
             // A call takes what the function value keeps into locals, so that the value can end before a tail
             // call.
             params.insert(lambda.captures.begin(), lambda.captures.end());
             inside(expr.children.front(), {}, params);
-            return keep(id, lambda.captures, live, itself);
+            return keep(id, lambda.captures, live, group);
         }
 
         Locals walk(ExprId id, Expr const& expr, LazyExpr const& lazy, Locals const& live)
@@ -465,14 +462,22 @@ namespace
 
         Locals walk(ExprId id, Expr const& expr, LetRecExpr const& functions, Locals const& live)
         {
-            // Functions that keep each other are a circle, which counting alone never releases.
-            if (functions.names.size() != 1)
-                return refuse(id);
-            auto const name = functions.names.front().local;
             auto result = live;
-            give(id, name, result);
-            _itself = name;
-            return before(expr.children.front(), result);
+            auto group = Locals {};
+            auto unused = Locals {};
+            for (auto const& name: functions.names)
+            {
+                group.insert(name.local);
+                if (result.erase(name.local) == 0)
+                    unused.insert(name.local);
+            }
+            _result.unusedFunctions.insert_or_assign(id, std::move(unused));
+            for (auto const lambda: expr.children | std::views::reverse)
+            {
+                _group = group;
+                result = before(lambda, result);
+            }
+            return result;
         }
 
         Locals walk(ExprId id, Expr const& expr, SeqExpr const& seq, Locals const& live)
@@ -499,11 +504,13 @@ namespace
         {
             // It runs on every way out, on each of which something else is live. So it keeps a value in each
             // local from outside that it reads or changes, and behind it, each way releases what it does not
-            // need.
+            // need. What the endings around it use is kept, too: a check in the part can fail, and then only
+            // they still run. Otherwise the way on would end it, as something that only the failure needs.
             auto const last = expr.children[1];
             auto names = Names {};
             namesIn(last, names);
-            auto const keeps = without(without(either(names.used, names.assigned), names.bound), _lent);
+            auto const own = without(without(either(names.used, names.assigned), names.bound), _lent);
+            auto const keeps = either(own, liveInFailure());
             auto part = Walk { _tree, _result, _lent };
             part._endings = _endings;
             auto const uses = part.before(last, keeps);
@@ -592,7 +599,7 @@ namespace
         std::vector<ExprId> _waiting;       ///< The operands that wait at this place.
         std::vector<Loop> _loops;           ///< The loops around this place, the innermost last.
         std::vector<Ending> _endings;       ///< What runs on the way out, the innermost last.
-        std::optional<LocalId> _itself;     ///< The name of the recursive function that comes next.
+        Locals _group;                      ///< The names of the recursive functions of which one comes next.
         std::map<TryId, Goal> _handlers;    ///< Those of each `tryWith` around it.
         std::optional<ExprId> _unsupported; ///< See unsupported().
     };

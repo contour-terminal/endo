@@ -95,10 +95,47 @@ right for every expression that computes something from its operands. It is slow
 rules of its own. A value whose type is not known crosses by functions that its description names. A function value gets
 into the runtime inside of one of today, and only where a table says that this is safe.
 
-`endo-test --counted` runs the test collection this way, the prompt and threads included. On 26 December, all but 2
-programs gave the right result, and none a wrong one. What is missing: a top-level value that fits any type, such as
-`let f = print _`, and to print an `Atomic`. For the switch (e8), a program that needs something like that can run with
-today's memory, until e9.
+`endo-test --counted` runs the test collection this way, the prompt and threads included. On 26 December, all
+programs of the collection gave the right result. What is still refused is rare, such as a record with more than 16
+fields: a script that has one is compiled for today's memory, until e9.
+
+The switch had two steps: **scripts first, then the prompt**, whose values all live in one kind of memory, so no single
+line can fall back. `--memory=collected` gives both today's memory. The debugger reads values out of today's memory and
+stays there until e9.
+
+Scripts have switched. Real programs, whole runs in ms, the fastest of 5 on one core:
+
+| Program | collected | counted | factor | memory in MB |
+|---|---|---|---|---|
+| 200,000 records, `map` and `filter` | 200 | 72 | 0.36 | 122, now 77 |
+| search tree with 200,000 inserts | 250 | 130 | 0.52 | 36, now 24 |
+| 1,000 functions in a list, called 1,000 times each | 26 | 19 | 0.71 | the same |
+| a `seq` of 1,000,000 numbers | 22 | 20 | 0.91 | the same |
+| 200,000 texts, sorted | 867 | 807 | 0.93 | 92, now 44 |
+| `fib 38` | 208 | 207 | 0.99 | the same |
+| 300,000 texts, split and joined | 663 | 729 | 1.10 | the same |
+| one line of output | 5.4 | 6.1 | 1.12 | the same |
+
+Counting is worse than a collector where many objects are made and dropped at once. 2,000,000 records, each with a list
+of 8 numbers that nobody uses, take 0.48 s in place of 0.33 s.
+
+A line typed at the prompt takes up to 1.4 ms longer, as more code is compiled for it: 1.73 s in place of 1.55 s for
+1,000 lines, and 11.4 s in place of 7.3 s for 4,000. Starting takes as long as before.
+
+What is refused: a type with more than 254 cases, and a function value with more than 12 arguments. A script then runs
+with today's memory; the prompt says so.
+
+### Values in a circle (f)
+
+Every circle leads through a `ref`, as nothing else changes. When a `ref` is made whose value could lead to another
+one, the heap puts it into a list; any other object costs nothing more. With twice as many objects or such cells as
+last time, and 8,192 at least, it looks at all that these cells reach, and takes the users among these objects off their
+counts. What has none left is only reached by itself: its cells are emptied, and counting frees the rest.
+
+So a program without such a `ref` never stops for it. One that has some stops for as long as it takes to go over what they
+reach. 1,000,000 circles of two records need 22 MB, with 0.80 s in place of 0.46 s.
+
+The tests look for circles after every 32 objects, with random graphs against a model, and with random programs.
 
 ### The prompt
 

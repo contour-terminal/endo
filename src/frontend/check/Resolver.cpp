@@ -20,6 +20,7 @@
 
 #include <frontend/catalogue/BuiltinCommands.hpp>
 #include <frontend/catalogue/ForeignCommands.hpp>
+#include <frontend/check/ClauseFinder.hpp>
 #include <frontend/check/FileNames.hpp>
 #include <frontend/check/LocalNames.hpp>
 #include <frontend/check/NameErrors.hpp>
@@ -66,15 +67,19 @@ namespace
     /// @return What a binding defines.
     [[nodiscard]] DefinitionKind kindOf(syntax::Binding const& binding, syntax::LetKind let)
     {
-        auto const isFunction = !binding.parameters.empty()
-                                || (let != syntax::LetKind::Mutable && lambdaIn(*binding.body) != nullptr
-                                    && std::holds_alternative<syntax::NamePattern>(binding.target->node));
+        auto const isFunction =
+            !binding.parameters.empty()
+            || (let != syntax::LetKind::Mutable
+                && (lambdaIn(*binding.body) != nullptr || wholePlaceholderLambda(binding) != nullptr)
+                && std::holds_alternative<syntax::NamePattern>(binding.target->node));
         return isFunction ? DefinitionKind::Function : DefinitionKind::Value;
     }
 
     /// @return The number of parameters of a function.
     [[nodiscard]] uint32_t arityOf(syntax::Binding const& binding)
     {
+        if (wholePlaceholderLambda(binding) != nullptr)
+            return 1;
         auto const* const lambda = binding.parameters.empty() ? lambdaIn(*binding.body) : nullptr;
         return static_cast<uint32_t>(lambda == nullptr ? binding.parameters.size()
                                                        : lambda->parameters.size());

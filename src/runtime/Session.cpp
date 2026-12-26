@@ -1439,9 +1439,14 @@ std::expected<Session::KeptEnding, std::string> Session::callKept(
 std::expected<void, std::string> Session::fillFreedObjects()
 {
     auto const* const heap = _state->connect(RuntimePart::Heap);
-    auto const fills = heap != nullptr ? heap->global("fills") : std::nullopt;
-    if (!fills || !_state->store->setGlobal(*fills, api::Value { api::I32 { 1 } }))
-        return std::unexpected { std::string { "freed values cannot be filled" } };
+    // After so few objects, it looks for circles.
+    for (auto const& [name, value]:
+         { std::pair { "fills", uint32_t { 1 } }, { "least", 32 }, { "limit", 32 } })
+    {
+        auto const global = heap != nullptr ? heap->global(name) : std::nullopt;
+        if (!global || !_state->store->setGlobal(*global, api::Value { api::I32 { value } }))
+            return std::unexpected { std::format("the '{}' of counted values cannot be set", name) };
+    }
     return {};
 }
 
@@ -1451,9 +1456,12 @@ std::expected<uint32_t, std::string> Session::countedObjects()
     if (found == _state->parts.end())
         return 0;
     auto const sweep = found->second.function("sweep");
+    auto const collect = found->second.function("collect");
     auto const objects = found->second.global("objects");
-    if (!sweep || !objects)
+    if (!sweep || !collect || !objects)
         return std::unexpected { std::string { "the module for counted values lacks something" } };
+    if (!_state->store->call(*collect, {}, {}))
+        return std::unexpected { std::string { "circles of counted values cannot be found" } };
     auto rest = std::array { api::Value { api::I32 { 1 } } };
     while (std::get<api::I32>(rest[0]).bits != 0)
         if (!_state->store->call(*sweep, std::array { api::Value { api::I32 { 100'000 } } }, rest))

@@ -86,12 +86,16 @@ namespace
     }
 
     /// Pushes an object whose slots are the children of a node.
-    Lowered pushWithChildren(Lowering& lowering, Expr const& expr, std::size_t number)
+    Lowered pushWithChildren(Lowering& lowering,
+                             Expr const& expr,
+                             std::size_t number,
+                             ObjectKind kind = ObjectKind::Usual)
     {
         return evaluate(lowering, expr.children).transform([&](Operands const& operands) {
-            pushObject(lowering, number, operands.representations, [&](std::size_t slot) {
+            auto const pushValue = [&](std::size_t slot) {
                 lowering.code().emit(LocalGet, *operands.values[slot]);
-            });
+            };
+            pushObject(lowering, number, operands.representations, pushValue, kind);
         });
     }
 
@@ -239,18 +243,27 @@ namespace
         std::function<Lowered(Lowering& body)> write;
         /// The local that holds the function value itself in its code, if it calls itself.
         std::optional<LocalId> itself = std::nullopt;
+        /// Runs when all is taken, while the function value still has it. Can be null.
+        std::function<Lowered(Lowering& body)> prepare = nullptr;
     };
+
+    /// Starts the code of a function value.
+    FunctionBuilder& startFunctionCode(ModuleContext& module, FunctionCode const& source)
+    {
+        auto& builder = module.builder();
+        auto& code = builder.addFunction(builder.internType(slotSignature(source.arity)), source.name);
+        code.at(source.range);
+        return code;
+    }
 
     /// Writes the code of a function value.
     std::expected<FunctionRef, CompileError> addFunctionCode(Lowering& lowering,
+                                                             FunctionBuilder& code,
                                                              std::span<Representation const> slots,
                                                              std::size_t keptCount,
                                                              FunctionCode const& source)
     {
         auto& module = lowering.module();
-        auto& builder = module.builder();
-        auto& code = builder.addFunction(builder.internType(slotSignature(source.arity)), source.name);
-        code.at(source.range);
         auto body = Lowering { module, code, SlotRepresentation };
         auto const self = code.parameter(0);
         auto const push = [&](std::size_t slot) {
@@ -277,6 +290,9 @@ namespace
             keep(body, self);
             body.bind(*source.itself, LocalStorage { self, CountedRepresentation });
         }
+        if (source.prepare)
+            if (auto prepared = source.prepare(body); !prepared)
+                return std::unexpected { std::move(prepared).error() };
         release(body, self);
         return source.write(body).transform([&] { return code.ref(); });
     }
@@ -291,38 +307,40 @@ namespace
             slots.push_back(each.representation);
         auto const descriptions = lowering.descriptions();
         slots.insert(slots.end(), descriptions.size(), AddressOfDescription);
-        return addFunctionCode(lowering, slots, kept.size(), source).transform([&](FunctionRef function) {
-            auto& code = lowering.code();
-            auto const make = [&] {
-                pushObject(lowering, source.arity, slots, [&](std::size_t slot) {
-                    if (slot == CodeSlot)
-                        pushNumberOf(lowering, function);
-                    else if (slot <= kept.size())
-                        kept[slot - 1].pushValue();
-                    else
-                        code.emit(LocalGet, descriptions[slot - 1 - kept.size()]);
+        auto& started = startFunctionCode(lowering.module(), source);
+        return addFunctionCode(lowering, started, slots, kept.size(), source)
+            .transform([&](FunctionRef function) {
+                auto& code = lowering.code();
+                auto const make = [&] {
+                    pushObject(lowering, source.arity, slots, [&](std::size_t slot) {
+                        if (slot == CodeSlot)
+                            pushNumberOf(lowering, function);
+                        else if (slot <= kept.size())
+                            kept[slot - 1].pushValue();
+                        else
+                            code.emit(LocalGet, descriptions[slot - 1 - kept.size()]);
+                    });
+                };
+                if (slots.size() > 1)
+                {
+                    make();
+                    return;
+                }
+                // One that keeps nothing is made only once.
+                auto const global = lowering.module().functionGlobal("value", function);
+                code.emit(GlobalGet, global);
+                code.emit(I32Eqz);
+                code.ifThen([&] {
+                    make();
+                    keepForever(lowering);
+                    code.emit(GlobalSet, global);
                 });
-            };
-            if (slots.size() > 1)
-            {
-                make();
-                return;
-            }
-            // One that keeps nothing is made only once.
-            auto const global = lowering.module().functionGlobal("value", function);
-            code.emit(GlobalGet, global);
-            code.emit(I32Eqz);
-            code.ifThen([&] {
-                make();
-                keepForever(lowering);
-                code.emit(GlobalSet, global);
+                auto const value = code.temporary(wasm::I32);
+                code.emit(GlobalGet, global);
+                code.emit(LocalSet, value);
+                keep(lowering, value);
+                code.emit(LocalGet, value);
             });
-            auto const value = code.temporary(wasm::I32);
-            code.emit(GlobalGet, global);
-            code.emit(LocalSet, value);
-            keep(lowering, value);
-            code.emit(LocalGet, value);
-        });
     }
 
     /// Pushes a function value for a function of the host or of the runtime, with its first arguments if it
@@ -511,6 +529,46 @@ namespace
         return pushPartial(lowering, partial.target, partial.typeArguments, expr);
     }
 
+    /// Declares a local in the code of a function value.
+    Lowered declareIn(Lowering& body,
+                      LocalId local,
+                      std::string_view name,
+                      Representation const& representation,
+                      std::function<void()> const& push)
+    {
+        return body.declareLocal(local, name, representation).write(body.code(), [&] {
+            push();
+            return Lowered {};
+        });
+    }
+
+    void keepLocal(Lowering& body, LocalId local)
+    {
+        changeUsers(body, local, [&](Representation const& representation, Local value) {
+            keep(body, representation, value);
+        });
+    }
+
+    /// Declares the parameters in the code of a function value, which gets them as slots.
+    Lowered declareParameters(Lowering& body, std::span<Param const> params)
+    {
+        auto& code = body.code();
+        for (auto const& [index, param]: std::views::enumerate(params))
+        {
+            auto const representation = representationFor(body, param.type);
+            auto const slot = code.parameter(static_cast<uint32_t>(index) + 1);
+            auto written = declareIn(body, param.local, param.name, representation, [&] {
+                if (representation.layout == Layout::Nothing)
+                    return;
+                code.emit(LocalGet, slot);
+                changeRepresentation(body.module(), code, SlotRepresentation, representation);
+            });
+            if (!written)
+                return written;
+        }
+        return {};
+    }
+
     /// What pushBody() writes a function value of.
     struct SourceBody
     {
@@ -528,7 +586,6 @@ namespace
     /// @param id The node, for what is known of its captures.
     Lowered pushBody(Lowering& lowering, ExprId id, SourceBody const& source)
     {
-        auto& module = lowering.module();
         auto& code = lowering.code();
 
         // It cannot keep itself, as it never ended then. Its code knows it anyway.
@@ -556,21 +613,6 @@ namespace
                  } });
         }
 
-        auto const declare = [](Lowering& body,
-                                LocalId local,
-                                std::string_view name,
-                                Representation const& representation,
-                                std::function<void()> const& push) {
-            return body.declareLocal(local, name, representation).write(body.code(), [&] {
-                push();
-                return Lowered {};
-            });
-        };
-        auto const keepLocal = [](Lowering& body, LocalId local) {
-            changeUsers(body, local, [&](Representation const& representation, Local value) {
-                keep(body, representation, value);
-            });
-        };
         return pushFunction(
             lowering,
             kept,
@@ -579,24 +621,12 @@ namespace
               .range = source.range,
               .take =
                   [&](Lowering& body, std::size_t index, std::function<void()> const& push) {
-                      return declare(body, captures[index], {}, kept[index].representation, push)
+                      return declareIn(body, captures[index], {}, kept[index].representation, push)
                           .transform([&] { keepLocal(body, captures[index]); });
                   },
               .write = [&](Lowering& body) -> Lowered {
-                  auto& inner = body.code();
-                  for (auto const& [index, param]: std::views::enumerate(source.params))
-                  {
-                      auto const representation = representationFor(lowering, param.type);
-                      auto const slot = inner.parameter(static_cast<uint32_t>(index) + 1);
-                      auto written = declare(body, param.local, param.name, representation, [&] {
-                          if (representation.layout == Layout::Nothing)
-                              return;
-                          inner.emit(LocalGet, slot);
-                          changeRepresentation(module, inner, SlotRepresentation, representation);
-                      });
-                      if (!written)
-                          return written;
-                  }
+                  if (auto declared = declareParameters(body, source.params); !declared)
+                      return declared;
                   if (isRecursive)
                       body.countdown().count();
                   return source.write ? source.write(body) : body.lowerAs(source.body, SlotRepresentation);
@@ -628,16 +658,187 @@ namespace
         return pushLambda(lowering, lowering.current(), std::nullopt);
     }
 
+    /// Local functions that call each other.
+    ///
+    /// If each kept the others, they would be a circle. So each keeps what any of them uses, and its code
+    /// makes those others anew that it uses, when it starts.
+    class FunctionGroup
+    {
+      public:
+        FunctionGroup(Lowering& lowering, Expr const& expr, LetRecExpr const& group):
+            _lowering { lowering }, _group { group }, _lambdas { expr.children }
+        {
+            for (auto const lambda: _lambdas)
+                for (auto const& [local, use]: capturesOf(lambda))
+                {
+                    if (use == LocalUse::Itself)
+                        continue;
+                    if (!std::ranges::contains(_kept, local))
+                        _kept.push_back(local);
+                    if (use == LocalUse::Moves)
+                        _ending.push_back(local);
+                }
+            _slots.push_back(NumberOfCode);
+            for (auto const local: _kept)
+                _slots.push_back(lowering.storageOf(local).representation());
+            _slots.insert(_slots.end(), lowering.descriptions().size(), AddressOfDescription);
+        }
+
+        /// Writes the code of all functions, and makes them.
+        [[nodiscard]] Lowered write()
+        {
+            for (auto const lambda: _lambdas)
+            {
+                auto const& source = sourceOf(lambda);
+                if (source.params.size() > MostArguments)
+                    throw NotCountedYet { "not supported yet: a function value with so many arguments" };
+                _codes.push_back(&startFunctionCode(_lowering.module(), codeOf(lambda)));
+            }
+            for (auto const& [lambda, code]: std::views::zip(_lambdas, _codes))
+                if (auto written = writeCode(lambda, *code); !written)
+                    return written;
+
+            auto const pushOutside = [&](std::size_t index) {
+                auto& code = _lowering.code();
+                auto const& storage = _lowering.storageOf(_kept[index]);
+                storage.read(code);
+                if (!canHaveUsers(storage.representation()))
+                    return;
+                auto const value = code.temporary(storage.representation().value);
+                code.emit(LocalSet, value);
+                keep(_lowering, storage.representation(), value);
+                code.emit(LocalGet, value);
+            };
+            for (auto const index: std::views::iota(std::size_t { 0 }, _lambdas.size()))
+                if (auto declared = declare(_lowering, index, pushOutside); !declared)
+                    return declared;
+            // Each of them has got a user of its own.
+            for (auto const local: _ending)
+                releaseLocal(_lowering, local);
+            return {};
+        }
+
+      private:
+        [[nodiscard]] LambdaExpr const& sourceOf(ExprId lambda) const
+        {
+            return std::get<LambdaExpr>(_lowering.expr(lambda).kind);
+        }
+
+        /// @return What a function uses from outside, and how.
+        [[nodiscard]] std::vector<std::pair<LocalId, LocalUse>> capturesOf(ExprId lambda) const
+        {
+            return std::views::zip(sourceOf(lambda).captures, usesOf(_lowering).captures.at(lambda))
+                   | std::ranges::to<std::vector<std::pair<LocalId, LocalUse>>>();
+        }
+
+        [[nodiscard]] FunctionCode codeOf(ExprId lambda) const
+        {
+            return { .name = "lambda",
+                     .arity = sourceOf(lambda).params.size(),
+                     .range = _lowering.expr(lambda).range,
+                     .take = {},
+                     .write = {} };
+        }
+
+        /// Makes one of the functions, and binds its name to it.
+        /// @param where The function under construction, with the same descriptions as the one around the
+        /// group.
+        /// @param pushKept Pushes what it keeps, with a user more.
+        Lowered declare(Lowering& where, std::size_t index, std::function<void(std::size_t)> const& pushKept)
+        {
+            auto const& name = _group.names[index];
+            return declareIn(where, name.local, name.name, CountedRepresentation, [&] {
+                pushObject(where, sourceOf(_lambdas[index]).params.size(), _slots, [&](std::size_t slot) {
+                    if (slot == CodeSlot)
+                        pushNumberOf(where, _codes[index]->ref());
+                    else if (slot <= _kept.size())
+                        pushKept(slot - 1);
+                    else
+                        where.code().emit(LocalGet, where.descriptions()[slot - 1 - _kept.size()]);
+                });
+            });
+        }
+
+        [[nodiscard]] Lowered writeCode(ExprId lambda, FunctionBuilder& code)
+        {
+            auto const& source = sourceOf(lambda);
+            if (auto checked = requireChecked(source.notChecked, _lowering.expr(lambda).range); !checked)
+                return checked;
+            auto const captures = capturesOf(lambda);
+            auto lent =
+                std::vector<std::optional<Temporary>>(_kept.size()); // while the function value has them
+            auto parts = codeOf(lambda);
+            parts.take =
+                [&](Lowering& body, std::size_t index, std::function<void()> const& push) -> Lowered {
+                auto const& representation = _slots[1 + index];
+                if (representation.layout != Layout::Nothing)
+                {
+                    lent[index].emplace(code.temporary(representation.value));
+                    push();
+                    code.emit(LocalSet, *lent[index]);
+                }
+                if (!std::ranges::contains(captures, _kept[index], &std::pair<LocalId, LocalUse>::first))
+                    return {};
+                return declareIn(body, _kept[index], {}, representation, [&] { pushLent(code, lent[index]); })
+                    .transform([&] { keepLocal(body, _kept[index]); });
+            };
+            parts.prepare = [&](Lowering& body) -> Lowered {
+                auto const pushKept = [&](std::size_t index) {
+                    if (lent[index] && canHaveUsers(_slots[1 + index]))
+                        keep(body, _slots[1 + index], *lent[index]);
+                    pushLent(code, lent[index]);
+                };
+                for (auto const index: std::views::iota(std::size_t { 0 }, _lambdas.size()))
+                    if (std::ranges::contains(
+                            captures, _group.names[index].local, &std::pair<LocalId, LocalUse>::first))
+                        if (auto declared = declare(body, index, pushKept); !declared)
+                            return declared;
+                return {};
+            };
+            parts.write = [&](Lowering& body) {
+                return declareParameters(body, source.params).and_then([&] {
+                    body.countdown().count();
+                    return body.lowerAs(_lowering.expr(lambda).children.front(), SlotRepresentation);
+                });
+            };
+            return addFunctionCode(_lowering, code, _slots, _kept.size(), parts).transform([](FunctionRef) {
+            });
+        }
+
+        static void pushLent(FunctionBuilder& code, std::optional<Temporary> const& value)
+        {
+            if (value)
+                code.emit(LocalGet, *value);
+        }
+
+        Lowering& _lowering;
+        LetRecExpr const& _group;
+        std::span<ExprId const> _lambdas;
+        std::vector<LocalId> _kept;           ///< What the functions use from outside of the group.
+        std::vector<LocalId> _ending;         ///< Those that nobody uses afterwards.
+        std::vector<Representation> _slots;   ///< How each of the functions looks.
+        std::vector<FunctionBuilder*> _codes; ///< The code of each.
+    };
+
+    Lowered pushFunctionGroup(Lowering& lowering, Expr const& expr, LetRecExpr const& group)
+    {
+        auto const id = lowering.current();
+        return FunctionGroup { lowering, expr, group }.write().transform([&] {
+            for (auto const local: usesOf(lowering).unusedFunctions.at(id))
+                releaseLocal(lowering, local);
+        });
+    }
+
     Lowered lowerLetRec(Lowering& lowering, Expr const& expr, LetRecExpr const& group)
     {
         if (group.names.size() != 1)
-            throw NotCountedYet { "not supported yet: local functions that call each other" };
+            return pushFunctionGroup(lowering, expr, group);
         auto const id = lowering.current();
         auto const& name = group.names.front();
         return lowering.declareLocal(name.local, name.name, CountedRepresentation)
             .write(lowering.code(), [&] { return pushLambda(lowering, expr.children.front(), name.local); })
             .transform([&] {
-                if (usesOf(lowering).unused.contains(id))
+                if (!usesOf(lowering).unusedFunctions.at(id).empty())
                     releaseLocal(lowering, name.local);
             });
     }
@@ -747,7 +948,10 @@ namespace
 
     Lowered lowerNewRef(Lowering& lowering, Expr const& expr, NewRefExpr const& /*kind*/)
     {
-        return pushWithChildren(lowering, expr, 0);
+        auto const& module = lowering.module();
+        auto const content = module.tree().expr(expr.children.front()).type;
+        return pushWithChildren(
+            lowering, expr, 0, canHoldCell(module, content) ? ObjectKind::Cell : ObjectKind::Usual);
     }
 
     Lowered lowerReadRef(Lowering& lowering, Expr const& expr, ReadRefExpr const& /*kind*/)
@@ -1044,17 +1248,20 @@ namespace
         });
     }
 
-    /// How the fields of a record look whose declaration has no type parameters.
+    /// How the fields of a record look.
     std::vector<Representation> fieldsOf(Lowering& lowering, TypeId type)
     {
         auto const& tree = lowering.module().tree();
         auto const& named = std::get<NamedType>(tree.types()[type]);
-        if (!named.arguments.empty())
-            throw NotCountedYet { "not supported yet: a changed copy of a record with type parameters" };
         auto const& declaration = *tree.findTypeDecl(named.module, named.name);
         return std::get<RecordDecl>(declaration.definition).fields
-               | std::views::transform(
-                   [&](Field const& field) { return representationFor(lowering, field.type); })
+               | std::views::transform([&](Field const& field) {
+                     // Only a field that is a type parameter looks as its argument does. Any other type looks
+                     // the same with all arguments.
+                     auto const* const parameter = std::get_if<TypeVariable>(&tree.types()[field.type]);
+                     return representationFor(
+                         lowering, parameter == nullptr ? field.type : named.arguments.at(parameter->index));
+                 })
                | std::ranges::to<std::vector>();
     }
 
@@ -1776,10 +1983,12 @@ namespace
         });
     }
 
-    /// Writes a loop over a range with a `yield`, from the parts that every loop over a range has.
-    Lowered rangePausing(Lowering& lowering, Expr const& expr)
+    /// Writes a loop over a range of its parts, for a sequence that pauses in it, or if a `break` must go
+    /// past what the end of the loop releases.
+    Lowered rangeOfParts(Lowering& lowering, Expr const& expr)
     {
         auto const id = lowering.current();
+        auto const* const skipped = find(usesOf(lowering).whenSkipped, id);
         auto& code = lowering.code();
         auto const& rule = *loopRuleOf(expr);
         auto const representations = rule.state(lowering, expr);
@@ -1790,26 +1999,32 @@ namespace
         for (auto const& representation: *representations)
             state.emplace_back(kept.add(representation), representation);
         auto const loop = LoopParts { .lowering = lowering, .expr = expr, .state = state };
+        auto const begin = [&](Label finished) {
+            return unlessGoingOn(lowering, id, [&] {
+                rule.begin(loop, finished);
+                return Lowered {};
+            });
+        };
+        auto const writeRound = [&](Label start, Label finished, Label end) {
+            return unlessGoingOn(lowering, id, [&] { return rule.enter(loop, finished); })
+                .and_then([&] {
+                    return code.block({}, [&](Label next) {
+                        return lowering.lowerLoopBody({ .end = end, .next = next }, expr.children.back());
+                    });
+                })
+                .transform([&] { rule.advance(loop, start); });
+        };
+        auto const writeRounds = [&](Label finished, Label end) {
+            return begin(finished).and_then([&] {
+                return lowering.countdown().duringLoop([&] {
+                    return code.loop({}, [&](Label start) { return writeRound(start, finished, end); });
+                });
+            });
+        };
         return unlessGoingOn(lowering, id, [&] { return rule.evaluate(loop); }).and_then([&] {
             return code.block({}, [&](Label end) {
-                return unlessGoingOn(lowering,
-                                     id,
-                                     [&] {
-                                         rule.begin(loop, end);
-                                         return Lowered {};
-                                     })
-                    .and_then([&] {
-                        return code.loop({}, [&](Label start) {
-                            return unlessGoingOn(lowering, id, [&] { return rule.enter(loop, end); })
-                                .and_then([&] {
-                                    return code.block({}, [&](Label next) {
-                                        return lowering.lowerLoopBody({ .end = end, .next = next },
-                                                                      expr.children.back());
-                                    });
-                                })
-                                .transform([&] { rule.advance(loop, start); });
-                        });
-                    });
+                return code.block({}, [&](Label finished) { return writeRounds(finished, end); })
+                    .transform([&] { releaseLocals(lowering, skipped); });
             });
         });
     }
@@ -1953,12 +2168,13 @@ namespace
         auto const* const skipped = find(usesOf(lowering).whenSkipped, lowering.current());
         if (representationOfExpr(lowering, expr.children.front()).layout == Layout::Counted)
             throw NotCountedYet { "not supported yet: a loop over a range of bigints" };
-        // Both ways end at the same place, where nobody can tell which one it was.
-        if (skipped != nullptr && canBreak(lowering.module().tree(), expr.children.back()))
-            throw NotCountedYet { "not supported yet: a loop with 'break' and a value that ends with it" };
-        auto const isPausing = pausingIn(lowering, lowering.current()) != nullptr;
-        return (isPausing ? rangePausing(lowering, expr) : collectedRule<ForRangeExpr>(lowering, expr))
-            .transform([&] { releaseLocals(lowering, skipped); });
+        auto const mustTellWaysApart =
+            skipped != nullptr && canBreak(lowering.module().tree(), expr.children.back());
+        if (mustTellWaysApart || pausingIn(lowering, lowering.current()) != nullptr)
+            return rangeOfParts(lowering, expr);
+        return collectedRule<ForRangeExpr>(lowering, expr).transform([&] {
+            releaseLocals(lowering, skipped);
+        });
     }
 
     /// @return The number of the target of a way out.

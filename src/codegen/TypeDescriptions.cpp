@@ -46,7 +46,7 @@ namespace
     };
 
     /// `find` and `remember` in counted.wat take so many parts.
-    constexpr auto MostParts = std::size_t { 8 };
+    constexpr auto MostParts = std::size_t { 16 };
 
     /// What describes a field: a part of the type, or a type of the declaration.
     using FieldType = std::variant<std::size_t, TypeId>;
@@ -223,6 +223,8 @@ namespace
             name, { .params = std::vector(parameters, wasm::I32), .results = { wasm::I32 } });
     }
 
+    FunctionRef makerFor(ModuleContext& module, Form const& form);
+
     /// Writes the function that makes the descriptions of a form.
     class MakerBody
     {
@@ -316,11 +318,14 @@ namespace
 
         void writeCase(Local type, std::size_t number)
         {
-            auto const& fields = _form.cases[number];
+            auto const isWhole = _form.cases[number].size() <= DirectSlots;
+            auto fields = _form.cases[number];
+            if (!isWhole)
+                fields.resize(DirectSlots);
             auto const place = _code.temporary(wasm::I32);
-            allocate(4 + (4 * fields.size()), place);
+            allocate(4 + (4 * (fields.size() + 1)), place);
             store(type, 8 + (4 * number), [&] { _code.emit(LocalGet, place); });
-            store(place, 0, [&] { _code.constI32(static_cast<int32_t>(fields.size())); });
+            store(place, 0, [&] { _code.constI32(static_cast<int32_t>(fields.size() + (isWhole ? 0 : 1))); });
             for (auto const index: std::views::iota(std::size_t { 0 }, fields.size()))
                 store(place, 4 + (4 * index), [&] {
                     if (auto const* const part = std::get_if<std::size_t>(&fields[index]))
@@ -328,6 +333,25 @@ namespace
                     else
                         pushDescription(_lowering, std::get<TypeId>(fields[index]));
                 });
+            if (!isWhole)
+                store(place, 4 + (4 * fields.size()), [&] { pushRest(number); });
+        }
+
+        /// Pushes the description of the object with the fields that are not in the object of a case, see
+        /// DirectSlots.
+        void pushRest(std::size_t number)
+        {
+            auto const& fields = _form.cases[number];
+            auto const rest = Form {
+                .name = std::format("{} case {} rest", _form.name, number),
+                .example = _form.example,
+                .kind = Kind::WithCases,
+                .parts = _form.parts,
+                .cases = { { fields.begin() + static_cast<std::ptrdiff_t>(DirectSlots), fields.end() } },
+            };
+            for (auto const part: _lowering.descriptions())
+                _code.emit(LocalGet, part);
+            _code.emit(Call, makerFor(_module, rest));
         }
 
         ModuleContext& _module;

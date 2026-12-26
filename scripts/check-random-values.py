@@ -21,9 +21,10 @@ from pathlib import Path
 HEAD = """# mode: check
 # expect: none of this
 
-uses console, diverge
+uses console, state, gc, diverge
 
 type R = { name: str; items: list<i64>; more: option<str> }
+gc type N = { tag: str; to: ref<option<N>>; load: list<str> }
 type U = | Empty | One of str | Two of left: list<str> * right: R
 
 let rec keepShort (taken: list<'a>) (left: i64) (xs: list<'a>): list<'a> =
@@ -32,16 +33,33 @@ let rec keepShort (taken: list<'a>) (left: i64) (xs: list<'a>): list<'a> =
     | first :: rest -> if left <= 0 then taken else keepShort (first :: taken) (left - 1) rest
 
 let short (xs: list<'a>): list<'a> = keepShort [] 6 xs
+let fresh (n: i64): N = { tag = $"n{n}"; to = ref None; load = [$"l{n}"; "m"] }
+let join2 (a: N) (b: N): N =
+    a.to <- Some b
+    b.to <- Some a
+    a
+let around (n: N): N =
+    n.to <- Some n
+    n
+let after (n: N): N = match n.to.value with | Some other -> other | None -> n
+let nameOf (n: N): str = n.tag
 let cut (text: str): str = if byte_length text > 60 then "cut" else text
 let small (n: i64): i64 = n % 1000
+let rec grow (text: str) (left: i64): str = if left <= 0 then text else grow (text + "abcdefg") (left - 1)
+# The heap has objects of its own for up to about 2,000 bytes.
+let wide (n: i64): str = grow "" (n % 320)
+let known = fresh 0
 """
 
 # With both sanitizers, one takes up to 15 s on a busy machine.
 SECONDS_FOR_ONE = 60
 
-TYPES = ["i64", "str", "bool", "list<i64>", "list<str>", "option<str>", "option<list<str>>", "(str, i64)", "R", "U",
+TYPES = ["N", "i64", "str", "bool", "list<i64>", "list<str>", "option<str>", "option<list<str>>", "(str, i64)", "R", "U",
          "list<R>", "list<option<str>>", "(list<str>, R)"]
 
+
+# What a text can show: an N leads to itself.
+SHOWN = [kind for kind in TYPES if kind != "N"]
 
 # Of each, an empty value whose type is known.
 EMPTY = {kind: f"no{number}" for number, kind in enumerate(each for each in TYPES if each[0] in "lo")}
@@ -59,6 +77,7 @@ class Writer:
         self.functions = functions
         self.names: list[tuple[str, str, bool]] = []  # name, type, whether it can change
         self.count = 0
+        self.is_pure = False  # in a `lazy` or `seq`, which cannot use a `ref`
 
     def new(self) -> str:
         self.count += 1
@@ -84,6 +103,8 @@ class Writer:
         """A value that needs no other name."""
         if kind == "R":
             return '{ name = "r"; items = [1]; more = Some "m" }'
+        if kind == "N":
+            return "known"
         if kind == "U":
             return self.source.choice(["Empty", '(One "u")'])
         if kind.startswith("("):
@@ -104,8 +125,9 @@ class Writer:
                 lambda: f"length ({inner(some.choice(['list<i64>', 'list<str>', 'list<R>']))})"])()
         if kind == "str":
             return some.choice([
-                lambda: f'cut $"{{{self.simple("str")}}}-{{{self.simple("i64")}}}"', lambda: f"cut (toText ({inner(some.choice(TYPES))}))",
-                lambda: f"({inner('R')}).name"])()
+                lambda: f'cut $"{{{self.simple("str")}}}-{{{self.simple("i64")}}}"', lambda: f"cut (toText ({inner(some.choice(SHOWN))}))",
+                lambda: f"wide ({inner('i64')} * 7)",
+                lambda: f"({inner('R')}).name" if self.is_pure else f"nameOf ({inner('N')})"])()
         if kind == "bool":
             wanted = some.choice(["i64", "str", "list<str>", "R", "option<str>", "U"])
             return f"({inner(wanted)}) == ({inner(wanted)})"
@@ -117,6 +139,9 @@ class Writer:
         if kind == "U":
             return some.choice([lambda: "Empty", lambda: f"One ({inner('str')})",
                                 lambda: f"Two ({inner('list<str>')}, {inner('R')})"])()
+        if kind == "N":
+            return some.choice([lambda: f"fresh ({inner('i64')})", lambda: f"after ({inner('N')})",
+                                lambda: f"join2 ({inner('N')}) ({inner('N')})", lambda: f"around ({inner('N')})"])()
         if kind.startswith("option"):
             return f"Some ({inner(element(kind))})" if some.random() < 0.75 else EMPTY[kind]
         if kind.startswith("("):
@@ -161,6 +186,14 @@ class Writer:
         self.names = before
         return lines
 
+    def pure(self, write) -> str:
+        """Writes something that has to end and cannot use a `ref`. Nothing says that of the functions."""
+        known, names, self.functions = self.functions, self.names, {}
+        self.names, self.is_pure = [each for each in names if each[1] != "N"], True
+        text = write()
+        self.functions, self.names, self.is_pure = known, names, False
+        return text
+
     def inside(self, write) -> str:
         """Writes something that keeps the names it uses, so none of them may change."""
         outside, self.names = self.names, [each for each in self.names if not each[2]]
@@ -191,7 +224,7 @@ class Writer:
         if what in (6, 7) and indent < 12:
             its = some.choice([each for each in TYPES if each.startswith("list")])
             if some.random() < 0.3:
-                values = f"seq {{ yield! {self.inside(lambda: self.expression(its, 2))} }}"
+                values = f"seq {{ yield! {self.inside(lambda: self.pure(lambda: self.expression(its, 2)))} }}"
             else:
                 values = self.expression(its, 2)
             outside = list(self.names)
@@ -219,18 +252,17 @@ class Writer:
             other = self.expression(kind, 2)
             return [f"{room}let {cell}: ref<{kind}> = ref ({value})", f"{room}{cell}.value <- {other}",
                     self.let(indent, kind, f"{cell}.value")]
+        if kind == "N":
+            kind = "R"  # what follows cannot use a `ref`
         if what == 11:
             late = self.new()
-            # It has to end, and nothing says that of the functions.
-            known, self.functions = self.functions, {}
-            value = self.inside(lambda: self.expression(kind, 2))
-            self.functions = known
+            value = self.inside(lambda: self.pure(lambda: self.expression(kind, 2)))
             line = f"{room}let {late}: lazy<{kind}> = lazy ({value})"
             return [line, self.let(indent, kind, f"force {late}")] if some.random() < 0.8 else [line]
         outside, self.names = self.names, [each for each in self.names if not each[2]]
         lines = [f"{room}let {self.new()}: seq<{kind}> = seq {{"]
         for _ in range(some.randrange(1, 4)):
-            lines.append(f"{room}    yield {self.expression(kind, 2)}")
+            lines.append(f"{room}    yield {self.pure(lambda: self.expression(kind, 2))}")
         lines.append(f"{room}}}")
         name = lines[0].split()[1].rstrip(":")
         self.names = outside
@@ -257,7 +289,7 @@ def program(seed: int) -> str:
     for number in range(4):
         writer = Writer(source, dict(functions))
         given = [source.choice(TYPES) for _ in range(source.randrange(1, 4))]
-        wanted = source.choice(TYPES)
+        wanted = source.choice(SHOWN)
         names = [writer.new() for _ in given]
         writer.names = [(name, kind, False) for name, kind in zip(names, given)]
         shown = " ".join(f"({name}: {kind})" for name, kind in zip(names, given))

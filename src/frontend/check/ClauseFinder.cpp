@@ -208,6 +208,17 @@ syntax::Expr const* wholeLambda(syntax::Binding const& definition)
                                                                                                : nullptr;
 }
 
+syntax::Expr const* wholePlaceholderLambda(syntax::Binding const& definition)
+{
+    auto const* body = definition.body.get();
+    while (auto const* const paren = std::get_if<syntax::Paren>(&body->node))
+        body = paren->inner.get();
+    auto const isWhole = definition.parameters.empty() && !definition.clauses.uses
+                         && definition.clauses.conditions.empty()
+                         && std::holds_alternative<syntax::PlaceholderLambda>(body->node);
+    return isWhole ? body : nullptr;
+}
+
 FunctionParts partsOf(syntax::Lambda const& function, syntax::Binding const* definition)
 {
     return { .parameters = function.parameters,

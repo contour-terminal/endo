@@ -142,6 +142,7 @@ namespace
             // Looked up once, so that no config can change it.
             .trustFolder = config.value_or(std::filesystem::path {}) / "endo" / "trusted-configs",
             .moduleFolders = options.moduleFolders,
+            .memory = options.memory,
         });
         if (!session)
         {
@@ -235,6 +236,7 @@ int runText(std::string const& text, std::vector<std::string> const& arguments, 
         .places = {},
         .trustFolder = {},
         .moduleFolders = options.moduleFolders,
+        .memory = options.memory,
     });
     if (!session)
     {

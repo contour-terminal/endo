@@ -634,6 +634,7 @@ namespace
             all.whenSkipped.merge(found->whenSkipped);
             all.whenRefused.merge(found->whenRefused);
             all.unused.merge(found->unused);
+            all.unusedFunctions.merge(found->unusedFunctions);
             all.leftBehind.merge(found->leftBehind);
             all.afterExit.merge(found->afterExit);
             all.afterFinally.merge(found->afterFinally);

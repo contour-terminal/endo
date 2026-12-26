@@ -113,7 +113,7 @@ struct Surroundings
     /// Shows the values of bare expressions; null if they are printed as text.
     runtime::ValueDisplay* display = nullptr;
     /// Where programs keep their values.
-    codegen::ValueMemory memory = codegen::ValueMemory::Collected;
+    codegen::ValueMemory memory = codegen::ValueMemory::Counted;
 };
 
 /// The session of a prompt. Belongs to the thread that made it.
