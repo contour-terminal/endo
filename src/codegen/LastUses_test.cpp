@@ -221,15 +221,30 @@ class Machine
 
     void bind(ExprId id, LocalId local, Any value)
     {
+        if (_uses != nullptr && _uses->unused.contains(id))
+            drop(local, value);
+        else
+            give(local, std::move(value));
+    }
+
+    void give(LocalId local, Any value)
+    {
+        requireEmpty(local);
+        _locals.insert_or_assign(local, std::move(value));
+    }
+
+    /// Releases a value at once that nobody uses.
+    void drop(LocalId local, Any& value)
+    {
+        requireEmpty(local);
+        if (_mistake != Mistake::NoUnused)
+            release(value);
+    }
+
+    void requireEmpty(LocalId local) const
+    {
         if (_uses != nullptr && _locals.contains(local))
             throw Broken { "the old value is still there" };
-        if (_uses != nullptr && _uses->unused.contains(id))
-        {
-            if (_mistake != Mistake::NoUnused)
-                release(value);
-            return;
-        }
-        _locals.insert_or_assign(local, std::move(value));
     }
 
     static int64_t number(Any const& value)
@@ -434,7 +449,10 @@ class Machine
         auto value = run(expr.children.front());
         if (_uses == nullptr)
             _locals.erase(name);
-        bind(id, name, std::move(value));
+        if (_uses != nullptr && _uses->unusedFunctions.at(id).contains(name))
+            drop(name, value);
+        else
+            give(name, std::move(value));
         return {};
     }
 
@@ -1027,15 +1045,25 @@ TEST_CASE("LastUses: small functions, whose answer one can read", "[codegen][cou
         CHECK(uses->atStart.empty());
     }
 
-    SECTION("what is not supported is named")
+    SECTION("functions that call each other keep neither themselves nor the others")
     {
-        auto const both = test.add(
-            LetRecExpr { .names = { { .local = x, .name = "f" }, { .local = LocalId { 2 }, .name = "g" } } },
-            test.unit,
-            { test.nothing(), test.nothing() });
-        auto const uses = findLastUses(test.tree, test.block({ both, test.nothing() }), {});
-        REQUIRE_FALSE(uses.has_value());
-        CHECK(uses.error().expr == both);
+        auto const y = LocalId { 2 };
+        auto const outside = LocalId { 3 };
+        auto const lambda = [&](LocalId other) {
+            return test.add(
+                LambdaExpr { .params = {}, .captures = { other, outside } }, test.unit, { test.nothing() });
+        };
+        auto const first = lambda(y);
+        auto const second = lambda(x);
+        auto const both =
+            test.add(LetRecExpr { .names = { { .local = x, .name = "f" }, { .local = y, .name = "g" } } },
+                     test.unit,
+                     { first, second });
+        auto const uses = findLastUses(test.tree, test.block({ both, test.local(1, test.str) }), { outside });
+        REQUIRE(uses.has_value());
+        CHECK(uses->captures.at(first) == std::vector { LocalUse::Itself, LocalUse::Copies });
+        CHECK(uses->captures.at(second) == std::vector { LocalUse::Itself, LocalUse::Moves });
+        CHECK(uses->unusedFunctions.at(both) == Locals { y });
     }
 
     SECTION("a value that is lent to be changed leaves its local until it comes back")

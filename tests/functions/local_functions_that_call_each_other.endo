@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Local functions that call each other, and keep values from outside
+# expect: true false
+# expect: ping 3, pong 2, ping 1, done
+# expect: [(1, "x"); (2, "x")]
+# expect: 100000
+# mode: check
+
+uses console, diverge
+
+let run (n: i64): bool =
+    let rec even (k: i64): bool =
+        if k <= 0 then true
+        else odd (k - 1)
+    and odd (k: i64): bool =
+        if k <= 0 then false
+        else even (k - 1)
+    even n
+
+println $"{run 10} {run 11}"
+
+let talk (first: str) (second: str) (n: i64): str =
+    let last = "done"
+    let rec ping (k: i64): str =
+        if k <= 0 then last
+        else $"{first} {k}, {pong (k - 1)}"
+    and pong (k: i64): str =
+        if k <= 0 then last
+        else $"{second} {k}, {ping (k - 1)}"
+    ping n
+
+println (talk "ping" "pong" 3)
+
+let pairs (x: 'a) (count: i64): list<(i64, 'a)>
+    uses diverge
+  =
+    let rec up (k: i64): list<(i64, 'a)>
+        uses diverge
+      =
+        if k > count then []
+        else also k
+    and also (k: i64): list<(i64, 'a)>
+        uses diverge
+      = (k, x) :: up (k + 1)
+    up 1
+
+println (pairs "x" 2)
+
+# Calls at the end need no stack.
+let long (n: i64): i64 =
+    let rec a (k: i64) (sum: i64): i64 =
+        if k <= 0 then sum
+        else b (k - 1) (sum + 1)
+    and b (k: i64) (sum: i64): i64 =
+        if k <= 0 then sum
+        else a (k - 1) (sum + 1)
+    a n 0
+
+println (long 100000)

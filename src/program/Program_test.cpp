@@ -561,17 +561,10 @@ TEST_CASE("Program.what_counted_values_cannot_do_yet_runs_with_collected_ones")
         });
     };
     // Once this can be counted, something else takes its place.
-    auto fields = std::string {};
-    auto values = std::string {};
-    for (auto const index: std::views::iota(0, 17))
-    {
-        fields += std::format("{}f{}: i64", index == 0 ? "" : "; ", index);
-        values += std::format("{}f{} = {}", index == 0 ? "" : "; ", index, index);
-    }
-    auto const missing = std::format("type Wide = {{ {} }}\nlet wide = {{ {} }}\n"
-                                     "println (map (fun (x: i64) -> x + wide.f16) [1])",
-                                     fields,
-                                     values);
+    auto cases = std::string {};
+    for (auto const index: std::views::iota(0, 300))
+        cases += std::format(" | C{}", index);
+    auto const missing = std::format("type Many ={}\nprintln (map (fun (x: Many) -> x) [C299])", cases);
     auto const refused = compiled(missing, counted);
     REQUIRE_FALSE(refused.has_value());
     CHECK(refused.error().kind == program::RejectionKind::NotSupported);

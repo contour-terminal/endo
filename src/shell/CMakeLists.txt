@@ -415,7 +415,7 @@ if(ENDO_TESTING)
         "engine-omits-proven-checks|tests/clauses/requires_proof.endo|0|^3\nNone\n$|read|--omit-proven-checks"
         "engine-counted|tests/clauses/requires_proof.endo|0|^3\nNone\n$|read|--memory=counted"
         "engine-collected|tests/clauses/requires_proof.endo|0|^3\nNone\n$|read|--memory=collected"
-        "engine-not-counted-yet|src/shell/engine/testdata/many-fields.endo|0|^18\n$|read|--memory=counted"
+        "engine-not-counted-yet|src/shell/engine/testdata/many-arguments.endo|0|^13\n$|read|--memory=counted"
         "engine-arguments|src/shell/engine/testdata/arguments.tree|0|first.*second one|read"
         "engine-errors-after-output|src/shell/engine/testdata/errors-after-output.tree|1|^a\n[^\n]*cannot set[^\n]*\nb\n[^\n]*3:9: check failed: division by zero|read"
         "engine-user-variable|src/shell/engine/testdata/user-variable.endo|0|^Ok \\(\\)\n$|read"
