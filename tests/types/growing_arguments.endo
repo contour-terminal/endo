@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a type cannot have itself inside with arguments that grow, also through another type
+# expect-error: the type 'Nested' has itself inside with larger and larger arguments
+# expect-error: the type 'There' has itself inside with larger and larger arguments
+# mode: check
+
+type Nested<'a> =
+    | End
+    | More of 'a * Nested<list<'a>>
+
+type There<'a> =
+    | Stop
+    | Go of Back<option<'a>>
+
+type Back<'b> =
+    | Home of There<'b>

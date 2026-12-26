@@ -199,6 +199,50 @@ void DeclaredTypes::findLimit(Unifier& unifier, TypeLimit limit)
     }
 }
 
+std::set<TypeName> DeclaredTypes::findGrowing(Unifier& unifier) const
+{
+    auto const isOpen = [&](TermId type) {
+        return unifier.kind(type) == TermKind::Variable || unifier.kind(type) == TermKind::Rigid;
+    };
+    auto const grows = [&](TermId argument) {
+        return !isOpen(argument) && std::ranges::any_of(unifier.partsFirst(argument), isOpen);
+    };
+    auto uses = std::map<TypeName, std::set<TypeName>> {};
+    auto growing = std::vector<std::pair<TypeName, TypeName>> {};
+    for (auto const& [name, contents]: _contents)
+        for (auto const& content: contents)
+            for (auto const part: unifier.partsFirst(unifier.part(content.type, 1)))
+            {
+                if (unifier.kind(part) != TermKind::Named)
+                    continue;
+                uses[name].insert(unifier.nameOf(part));
+                if (std::ranges::any_of(unifier.parts(part), grows))
+                    growing.emplace_back(name, unifier.nameOf(part));
+            }
+    // It has no end only if the way leads back to the type.
+    auto const reaches = [&](TypeName const& from, TypeName const& to) {
+        auto seen = std::set<TypeName> {};
+        auto todo = std::vector { from };
+        while (!todo.empty())
+        {
+            auto const name = std::move(todo.back());
+            todo.pop_back();
+            if (name == to)
+                return true;
+            if (!seen.insert(name).second)
+                continue;
+            if (auto const known = uses.find(name); known != uses.end())
+                todo.insert(todo.end(), known->second.begin(), known->second.end());
+        }
+        return false;
+    };
+    auto found = std::set<TypeName> {};
+    for (auto const& [name, part]: growing)
+        if (reaches(part, name))
+            found.insert(name);
+    return found;
+}
+
 bool DeclaredTypes::meets(TypeName const& type, TypeLimit limit) const
 {
     if (limit == TypeLimit::Ordered)

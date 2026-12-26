@@ -223,6 +223,8 @@ namespace
             name, { .params = std::vector(parameters, wasm::I32), .results = { wasm::I32 } });
     }
 
+    bool hasVariables(TypeTable const& types, TypeId id);
+
     FunctionRef makerFor(ModuleContext& module, Form const& form);
 
     /// Writes the function that makes the descriptions of a form.
@@ -422,11 +424,12 @@ namespace
         {
             // A type that has itself inside with other arguments, such as a list of itself, would have no
             // end.
-            auto const isVariable = [&](TypeId part) {
-                return std::holds_alternative<TypeVariable>(module.tree().types()[part]);
+            auto const grows = [&](TypeId part) {
+                return !std::holds_alternative<TypeVariable>(module.tree().types()[part])
+                       && hasVariables(module.tree().types(), part);
             };
             if (known->second.state == DescriptionMaker::State::Started
-                && !std::ranges::all_of(form.parts, isVariable))
+                && std::ranges::any_of(form.parts, grows))
                 throw NotCountedYet {
                     "not supported yet: a type that has itself inside with other arguments"
                 };
