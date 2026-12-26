@@ -130,6 +130,16 @@ class ModuleContext
     /// Imports the memory in which counted values are.
     void useHeap();
 
+    /// Imports a function of the module for counted values, counted.wat.
+    /// @param name What it is exported as.
+    /// @param type Its type.
+    [[nodiscard]] FunctionRef countedFunction(std::string_view name, wasm::FuncType const& type);
+
+    /// Finds the global that keeps a literal as a counted text once it was made, for all equal literals. It
+    /// starts as 0.
+    /// @param text The literal.
+    [[nodiscard]] GlobalRef countedLiteral(std::string const& text);
+
     /// @param mark A mark of the tree.
     /// @return Whether its check can be left out.
     [[nodiscard]] bool isProven(typedtree::MarkId mark) const;

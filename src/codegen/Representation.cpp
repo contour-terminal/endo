@@ -59,11 +59,34 @@ namespace
         auto const row = std::ranges::find(rows, primitive, &PrimitiveRow::primitive);
         if (row == rows.end())
             return notSupported(describeValues(typedtree::PrimitiveType { primitive }));
+        if (primitive == Primitive::Str && module.isCounted())
+            return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedText };
         return Representation {
             .layout = row->layout,
             .value = row->layout == Object ? refTo(module.runtimeType(row->runtimeType)) : row->number,
             .runtimeType = row->runtimeType,
         };
+    }
+
+    /// Turns the counted value on the stack, which ends here, into one for the runtime of today.
+    void toCollected(ModuleContext& module, FunctionBuilder& code, Representation const& from)
+    {
+        if (from.runtimeType != CountedText)
+            throw NotCountedYet { "not supported yet: a counted value in generic code" };
+        auto const signature =
+            wasm::FuncType { .params = { wasm::I32 }, .results = { refTo(module.runtimeType("string")) } };
+        code.emit(wasm::Opcode::Call, module.countedFunction("to_string", signature));
+    }
+
+    /// The reverse, for a value in any form.
+    void toCounted(ModuleContext& module, FunctionBuilder& code, Representation const& to)
+    {
+        if (to.runtimeType != CountedText)
+            throw NotCountedYet { "not supported yet: a counted value in generic code" };
+        auto const string = refTo(module.runtimeType("string"));
+        code.emit(wasm::Opcode::RefCast, string);
+        code.emit(wasm::Opcode::Call,
+                  module.countedFunction("from_string", { .params = { string }, .results = { wasm::I32 } }));
     }
 
     /// Turns the value on the stack into a GenericValue.
@@ -73,7 +96,7 @@ namespace
         {
             case Nothing: code.emit(wasm::Opcode::GlobalGet, module.runtimeGlobal("unit")); break;
             case Unboxed: code.emit(wasm::Opcode::StructNew, module.runtimeType(from.runtimeType)); break;
-            case Counted: throw NotCountedYet { "not supported yet: a counted value in generic code" };
+            case Counted: toCollected(module, code, from); break;
             case Object:
             case Generic: break;
         }
@@ -85,7 +108,7 @@ namespace
         switch (to.layout)
         {
             case Nothing: code.emit(wasm::Opcode::Drop); break;
-            case Counted: throw NotCountedYet { "not supported yet: a counted value in generic code" };
+            case Counted: toCounted(module, code, to); break;
             case Unboxed: {
                 auto const box = module.runtimeType(to.runtimeType);
                 code.emit(wasm::Opcode::RefCast, refTo(box));
@@ -137,7 +160,13 @@ namespace
     {
         auto const& types = module.tree().types();
         auto const& type = types[id];
-        if (std::holds_alternative<typedtree::ListType>(type)
+        // The host and the runtime make those, as collected values.
+        if (auto const* const named = std::get_if<typedtree::NamedType>(&type);
+            named != nullptr && named->module == BuiltinModule)
+            return notSupported(describeValues(type));
+        // All others are records and unions, as only the language declares types with a number of the host.
+        if (std::holds_alternative<typedtree::NamedType>(type)
+            || std::holds_alternative<typedtree::ListType>(type)
             || std::holds_alternative<typedtree::TupleType>(type) || hasCases(module, type))
             return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedType };
         if (!std::holds_alternative<typedtree::FunctionType>(type))
@@ -247,6 +276,16 @@ void changeRepresentation(ModuleContext& module,
 {
     if (from == to)
         return;
+    if (from.layout == Counted && to.runtimeType == "string")
+    {
+        toCollected(module, code, from);
+        return;
+    }
+    if (to.layout == Counted && from.runtimeType == "string")
+    {
+        toCounted(module, code, to);
+        return;
+    }
     if (from.layout != Generic && to.layout != Generic)
         throw BuilderMisuse { "a value was to become one of another type" };
     toGeneric(module, code, from);

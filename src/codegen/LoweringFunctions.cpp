@@ -100,7 +100,9 @@ namespace
         if (target.result.runtimeType == "string")
         {
             code.emit(RefCast, target.result.value);
-            return {};
+            return representationOf(module, expr.type).transform([&](Representation const& wanted) {
+                changeRepresentation(module, code, target.result, wanted);
+            });
         }
         lowering.call(module.runtimeFunction("decode"));
         changeRepresentation(module, code, GenericRepresentation, target.result);

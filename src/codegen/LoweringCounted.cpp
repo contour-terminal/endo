@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include <codegen/Builtins.hpp>
 #include <codegen/Counted.hpp>
 #include <codegen/LastUses.hpp>
 #include <codegen/Lowering.hpp>
@@ -364,6 +365,250 @@ namespace
         });
     }
 
+    // ---- Texts
+
+    /// Pushes a literal, which the module keeps, so that the caller only looks at it.
+    void pushLentLiteral(Lowering& lowering, std::string const& text)
+    {
+        auto& code = lowering.code();
+        auto const global = lowering.module().countedLiteral(text);
+        code.emit(GlobalGet, global);
+        code.emit(I32Eqz);
+        code.ifThen([&] {
+            pushLiteral(lowering, text);
+            auto const string = refTo(lowering.module().runtimeType("string"));
+            code.emit(Call,
+                      lowering.module().countedFunction("from_string",
+                                                        { .params = { string }, .results = { wasm::I32 } }));
+            code.emit(GlobalSet, global);
+        });
+        code.emit(GlobalGet, global);
+    }
+
+    Lowered lowerString(Lowering& lowering, Expr const& /*expr*/, StringExpr const& literal)
+    {
+        auto& code = lowering.code();
+        auto const value = code.temporary(wasm::I32);
+        pushLentLiteral(lowering, literal.value);
+        code.emit(LocalSet, value);
+        keep(lowering, value);
+        code.emit(LocalGet, value);
+        return {};
+    }
+
+    /// A part of a text: a literal, or a text that ends when the whole is built.
+    using TextPart = std::variant<std::string const*, Temporary>;
+
+    /// Evaluates the parts of nested calls of `concat`, from left to right.
+    Lowered lowerParts(Lowering& lowering, ExprId id, std::vector<TextPart>& parts)
+    {
+        auto const& expr = lowering.expr(id);
+        if (auto const* const literal = std::get_if<StringExpr>(&expr.kind))
+        {
+            if (!literal->value.empty())
+                parts.emplace_back(&literal->value);
+            return {};
+        }
+        if (auto const* const call = std::get_if<CallDirectExpr>(&expr.kind);
+            call != nullptr && call->target == Target { BuiltinRef { "concat" } })
+        {
+            for (auto const child: expr.children)
+                if (auto lowered = lowerParts(lowering, child, parts); !lowered)
+                    return lowered;
+            return {};
+        }
+        return lowering.lower(id).transform([&] {
+            auto part = lowering.code().temporary(wasm::I32);
+            lowering.code().emit(LocalSet, part);
+            parts.emplace_back(std::move(part));
+        });
+    }
+
+    /// One text is built of all parts, and the ones in between are not.
+    Lowered lowerConcat(Lowering& lowering, Expr const& expr)
+    {
+        auto parts = std::vector<TextPart> {};
+        for (auto const child: expr.children)
+            if (auto lowered = lowerParts(lowering, child, parts); !lowered)
+                return lowered;
+        auto& code = lowering.code();
+        auto& module = lowering.module();
+        auto const pushPart = [&](TextPart const& part) {
+            if (auto const* const literal = std::get_if<std::string const*>(&part))
+                pushLentLiteral(lowering, **literal);
+            else
+                code.emit(LocalGet, std::get<Temporary>(part));
+        };
+        code.constI64(0);
+        for (auto const& part: parts)
+        {
+            if (auto const* const literal = std::get_if<std::string const*>(&part))
+            {
+                code.constI64(static_cast<int64_t>((*literal)->size()));
+            }
+            else
+            {
+                pushPart(part);
+                accessSlot(lowering, I64Load, 0);
+            }
+            code.emit(I64Add);
+        }
+        code.emit(Call,
+                  module.countedFunction("new_text", { .params = { wasm::I64 }, .results = { wasm::I32 } }));
+        auto const whole = code.temporary(wasm::I32);
+        code.emit(LocalTee, whole);
+        code.constI32(static_cast<int32_t>(FirstSlot) + 8);
+        code.emit(I32Add);
+        for (auto const& part: parts)
+        {
+            pushPart(part);
+            code.emit(Call,
+                      module.countedFunction(
+                          "append", { .params = { wasm::I32, wasm::I32 }, .results = { wasm::I32 } }));
+        }
+        code.emit(Drop);
+        for (auto const& part: parts)
+            if (auto const* const text = std::get_if<Temporary>(&part))
+                release(lowering, *text);
+        code.emit(LocalGet, whole);
+        return {};
+    }
+
+    Lowered lowerByteLength(Lowering& lowering, Expr const& expr)
+    {
+        return lowering.lowerAll(expr.children).transform([&] {
+            auto& code = lowering.code();
+            auto const text = code.temporary(wasm::I32);
+            code.emit(LocalTee, text);
+            accessSlot(lowering, I64Load, 0);
+            release(lowering, text);
+        });
+    }
+
+    /// Replaces the two texts on the stack, which are only looked at, with whether the comparison holds.
+    void compareTexts(Lowering& lowering, CompareOp op)
+    {
+        auto& code = lowering.code();
+        auto const isEquality = op == CompareOp::Eq || op == CompareOp::Ne;
+        code.emit(Call,
+                  lowering.module().countedFunction(
+                      isEquality ? "equal_texts" : "compare_texts",
+                      { .params = { wasm::I32, wasm::I32 }, .results = { wasm::I32 } }));
+        if (op == CompareOp::Ne)
+            code.emit(I32Eqz);
+        if (isEquality)
+            return;
+        // Less, equal or greater is told by a number below, equal to or above 0.
+        code.constI32(0);
+        code.emit(machineInfo(Machine::SmallSigned).comparison.at(std::to_underlying(op)));
+    }
+
+    Lowered lowerCompare(Lowering& lowering, Expr const& expr)
+    {
+        auto const representation = representationOfExpr(lowering, expr.children.front());
+        if (representation.layout != Layout::Counted)
+            return collectedRule<CompareExpr>(lowering, expr);
+        if (representation.runtimeType != CountedText)
+            throw NotCountedYet { "not supported yet: a comparison of such values" };
+        return evaluate(lowering, expr.children).transform([&](Operands const& operands) {
+            for (auto const& value: operands.values)
+                lowering.code().emit(LocalGet, *value);
+            compareTexts(lowering, std::get<CompareExpr>(expr.kind).op);
+            for (auto const& value: operands.values)
+                release(lowering, *value);
+        });
+    }
+
+    // ---- Records
+
+    Lowered lowerRecord(Lowering& lowering, Expr const& expr, RecordExpr const& record)
+    {
+        auto const form = formsOf(lowering.module(), expr.type).front();
+        return evaluate(lowering, expr.children).transform([&](Operands const& operands) {
+            // The values are evaluated in the order written, and stored in that of the declaration.
+            auto written = std::vector<std::size_t>(form.fieldNames.size());
+            for (auto const index: std::views::iota(std::size_t { 0 }, record.fields.size()))
+                written.at(form.positionOf(record.fields[index])) = index;
+            auto const slots =
+                written
+                | std::views::transform([&](std::size_t index) { return operands.representations.at(index); })
+                | std::ranges::to<std::vector>();
+            pushObject(lowering, 0, slots, [&](std::size_t slot) {
+                lowering.code().emit(LocalGet, *operands.values[written[slot]]);
+            });
+        });
+    }
+
+    /// How the fields of a record look whose declaration has no type parameters.
+    std::vector<Representation> fieldsOf(Lowering& lowering, TypeId type)
+    {
+        auto const& tree = lowering.module().tree();
+        auto const& named = std::get<NamedType>(tree.types()[type]);
+        if (!named.arguments.empty())
+            throw NotCountedYet { "not supported yet: a changed copy of a record with type parameters" };
+        auto const& declaration = *tree.findTypeDecl(named.module, named.name);
+        return std::get<RecordDecl>(declaration.definition).fields
+               | std::views::transform(
+                   [&](Field const& field) { return representationFor(lowering, field.type); })
+               | std::ranges::to<std::vector>();
+    }
+
+    Lowered lowerUpdateRecord(Lowering& lowering, Expr const& expr, UpdateRecordExpr const& update)
+    {
+        auto const form = formsOf(lowering.module(), expr.type).front();
+        auto const slots = fieldsOf(lowering, expr.type);
+        return evaluate(lowering, expr.children).transform([&](Operands const& operands) {
+            auto& code = lowering.code();
+            auto const& original = *operands.values.front();
+            pushObject(lowering, 0, slots, [&](std::size_t slot) {
+                auto const changed = std::ranges::find(update.fields, form.fieldNames[slot]);
+                if (changed != update.fields.end())
+                {
+                    auto const index = std::ranges::distance(update.fields.begin(), changed);
+                    code.emit(LocalGet, *operands.values.at(static_cast<std::size_t>(index) + 1));
+                    return;
+                }
+                code.emit(LocalGet, original);
+                loadSlot(lowering, slots[slot], slot);
+                if (slots[slot].layout != Layout::Counted)
+                    return;
+                auto const value = code.temporary(wasm::I32);
+                code.emit(LocalSet, value);
+                keep(lowering, value);
+                code.emit(LocalGet, value);
+            });
+            release(lowering, original);
+        });
+    }
+
+    Lowered lowerField(Lowering& lowering, Expr const& expr, FieldExpr const& field)
+    {
+        auto const object = expr.children.front();
+        auto const forms = formsOf(lowering.module(), lowering.expr(object).type);
+        if (forms.size() != 1)
+            throw NotCountedYet { "not supported yet: a field of a type with cases" };
+        auto const wanted = representationFor(lowering, expr.type);
+        return lowering.lower(object).transform([&] {
+            auto& code = lowering.code();
+            auto const value = code.temporary(wasm::I32);
+            code.emit(LocalSet, value);
+            if (wanted.layout == Layout::Nothing)
+            {
+                release(lowering, value);
+                return;
+            }
+            auto const result = code.temporary(wanted.value);
+            code.emit(LocalGet, value);
+            loadSlot(lowering, wanted, forms.front().positionOf(field.name));
+            code.emit(LocalSet, result);
+            // Before the object ends, which can end what is in it.
+            if (wanted.layout == Layout::Counted)
+                keep(lowering, result);
+            release(lowering, value);
+            code.emit(LocalGet, result);
+        });
+    }
+
     // ---- Taking values apart
 
     using PushValue = std::function<void()>;
@@ -397,6 +642,14 @@ namespace
                 return matchLiteral(pattern, *literal, pushValue, fail);
             if (std::holds_alternative<TuplePattern>(pattern.kind))
                 return matchSlots(pattern, pushValue, fail);
+            if (auto const* const record = std::get_if<RecordPattern>(&pattern.kind))
+            {
+                auto const form = formsOf(_lowering.module(), pattern.type).front();
+                for (auto const& [child, name]: std::views::zip(pattern.children, record->fields))
+                    if (auto matched = matchSlot(child, pushValue, form.positionOf(name), fail); !matched)
+                        return matched;
+                return {};
+            }
             if (std::holds_alternative<ConsPattern>(pattern.kind))
                 return failIfConstant(pushValue, fail).and_then([&] {
                     return matchSlots(pattern, pushValue, fail);
@@ -431,6 +684,15 @@ namespace
         {
             if (std::holds_alternative<UnitExpr>(literal.value))
                 return {};
+            if (auto const* const text = std::get_if<StringExpr>(&literal.value))
+            {
+                pushValue();
+                pushLentLiteral(_lowering, text->value);
+                compareTexts(_lowering, CompareOp::Eq);
+                _code.emit(I32Eqz);
+                _code.branchIf(fail);
+                return {};
+            }
             auto const number = numberOf(_lowering, pattern.type);
             if (!number)
                 throw NotCountedYet { "not supported yet: a pattern with a literal that is no number" };
@@ -762,30 +1024,75 @@ namespace
         });
     }
 
-    Lowered lowerCallDirect(Lowering& lowering, Expr const& expr)
+    // ---- Calls
+
+    /// Refuses a call of a built-in that would get or give counted values that it does not know.
+    void requireKnownValues(Lowering& lowering, Expr const& expr, bool takesTexts)
     {
-        auto const& call = std::get<CallDirectExpr>(expr.kind);
-        if (!std::holds_alternative<TopLevelRef>(call.target))
-        {
-            // Those are made for collected values.
-            auto const isOther = [&](TypeId type) {
-                auto const& found = lowering.module().tree().types()[type];
-                return std::holds_alternative<FunctionType>(found)
-                       || representationFor(lowering, type).layout == Layout::Counted;
-            };
-            if (isOther(expr.type) || std::ranges::any_of(expr.children, isOther, [&](ExprId id) {
-                    return lowering.expr(id).type;
-                }))
-                throw NotCountedYet { "not supported yet: a function of the library with such a value" };
-        }
-        return collectedRule<CallDirectExpr>(lowering, expr);
+        auto const isOther = [&](TypeId type) {
+            if (std::holds_alternative<FunctionType>(lowering.module().tree().types()[type]))
+                return true;
+            auto const representation = representationFor(lowering, type);
+            return representation.layout == Layout::Counted
+                   && (!takesTexts || representation.runtimeType != CountedText);
+        };
+        if (isOther(expr.type)
+            || std::ranges::any_of(expr.children, isOther, [&](ExprId id) { return lowering.expr(id).type; }))
+            throw NotCountedYet { "not supported yet: a function of the library with such a value" };
     }
 
-    Lowered lowerCompare(Lowering& lowering, Expr const& expr)
+    /// The built-in that makes a text of any value.
+    constexpr auto IntegerText = std::string_view { "toText" };
+
+    bool isInteger(Lowering& lowering, TypeId type)
     {
-        if (representationOfExpr(lowering, expr.children.front()).layout == Layout::Counted)
-            throw NotCountedYet { "not supported yet: a comparison of such values" };
-        return collectedRule<CompareExpr>(lowering, expr);
+        auto const representation = representationFor(lowering, type);
+        return representation.runtimeType.starts_with("box_i")
+               || representation.runtimeType.starts_with("box_u");
+    }
+
+    /// Writes the digits into a counted text at once, without the runtime of today.
+    Lowered lowerIntegerText(Lowering& lowering, Expr const& expr)
+    {
+        auto const representation = representationOfExpr(lowering, expr.children.front());
+        return lowering.lower(expr.children.front()).transform([&] {
+            auto& code = lowering.code();
+            auto const isSigned = representation.runtimeType.starts_with("box_i");
+            if (representation.value.kind == wasm::ValueKind::I32)
+                code.emit(isSigned ? I64ExtendI32S : I64ExtendI32U);
+            code.constI32(isSigned ? 1 : 0);
+            code.emit(
+                Call,
+                lowering.module().countedFunction(
+                    "text_of_integer", { .params = { wasm::I64, wasm::I32 }, .results = { wasm::I32 } }));
+        });
+    }
+
+    Lowered lowerCallDirect(Lowering& lowering, Expr const& expr)
+    {
+        auto const& target = std::get<CallDirectExpr>(expr.kind).target;
+        if (auto const* const reference = std::get_if<BuiltinRef>(&target))
+        {
+            if (reference->name == "concat")
+                return lowerConcat(lowering, expr);
+            if (reference->name == "byte_length")
+                return lowerByteLength(lowering, expr);
+            if (reference->name == IntegerText
+                && isInteger(lowering, lowering.expr(expr.children.front()).type))
+                return lowerIntegerText(lowering, expr);
+            auto const* const builtin = findBuiltin(reference->name);
+            // Those of the host and of the runtime module get collected texts; see signatureOf().
+            requireKnownValues(
+                lowering,
+                expr,
+                builtin != nullptr
+                    && (builtin->home == BuiltinHome::Host || builtin->home == BuiltinHome::RuntimeModule));
+        }
+        else if (std::holds_alternative<ImportRef>(target))
+        {
+            requireKnownValues(lowering, expr, false);
+        }
+        return collectedRule<CallDirectExpr>(lowering, expr);
     }
 
     Lowered lowerBlock(Lowering& lowering, Expr const& expr, BlockExpr const& block)
@@ -817,12 +1124,16 @@ namespace
 
     constexpr auto Rules = std::array {
         rule<LocalExpr, lowerLocal>(),
+        rule<StringExpr, lowerString>(),
         rowFor<LetExpr, givesValue<collectedRule<LetExpr>>>(),
         rowFor<AssignExpr, lowerAssignTo>(),
         rule<TopLevelExpr, lowerTopLevel>(),
         rule<TupleExpr, lowerTuple>(),
         rule<CaseExpr, lowerCase>(),
         rule<ListExpr, lowerList>(),
+        rule<RecordExpr, lowerRecord>(),
+        rule<UpdateRecordExpr, lowerUpdateRecord>(),
+        rule<FieldExpr, lowerField>(),
         rule<BlockExpr, lowerBlock>(),
         rule<MatchExpr, lowerMatch>(),
         rule<AndExpr, lowerAnd>(),
@@ -845,9 +1156,6 @@ namespace
         refused<WriteRefExpr>(),
         refused<ForListExpr>(),
         refused<ForSeqExpr>(),
-        refused<RecordExpr>(),
-        refused<UpdateRecordExpr>(),
-        refused<FieldExpr>(),
         refused<LazyExpr>(),
         refused<SeqExpr>(),
         refused<YieldExpr>(),

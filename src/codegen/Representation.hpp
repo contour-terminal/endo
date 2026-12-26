@@ -51,6 +51,9 @@ inline constexpr auto GenericRepresentation =
 /// The runtimeType of all representations with the layout Counted, which has no type in runtime.wat.
 inline constexpr auto CountedType = std::string_view { "counted" };
 
+/// The same of a text.
+inline constexpr auto CountedText = std::string_view { "counted text" };
+
 /// Names the values of a type for messages.
 /// @param type The type.
 /// @return Such as "values of type list".
@@ -69,7 +72,7 @@ inline constexpr auto CountedType = std::string_view { "counted" };
 [[nodiscard]] BlockShape shapeOf(Representation const& representation) noexcept;
 
 /// Turns the value on the stack from one representation of its type into another. One of them has to be
-/// Generic, or both the same.
+/// Generic, or both the same, or one of them a counted text and the other a collected one.
 /// @param module The module under construction.
 /// @param code The function under construction.
 /// @param from How the value is.
