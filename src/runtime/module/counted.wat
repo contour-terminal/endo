@@ -30,7 +30,7 @@
 ;;
 ;; Generated code keeps more in front of a description, which nothing here reads:
 ;;
-;;   -32, -28, -24, -20  the descriptions of its parts, such as its type arguments, or 0
+;;   -48, -44 … -20  the descriptions of its parts, such as its type arguments, or 0
 ;;   -12        how elements of the type are in a buffer, see slot 2 in countedBuffers.wat
 ;;   -8         the number of the code that copies a value of the type into a collected one. It gets the description and
 ;;              the value, which it only looks at
@@ -123,33 +123,45 @@
     (i32.add (local.get $address) (i32.const 8)))
 
   ;; The description that `remember` has noted in the list $noted for the same parts, or 0.
-  (func (export "find") (param $noted i32) (param $a i32) (param $b i32) (param $c i32) (param $d i32) (result i32)
+  (func (export "find") (param $noted i32) (param $a i32) (param $b i32) (param $c i32) (param $d i32) (param $e i32) (param $f i32) (param $g i32) (param $h i32) (result i32)
     (block $end
       (loop $next
         (br_if $end (i32.eqz (local.get $noted)))
         (if
           (i32.and
             (i32.and
-              (i32.eq (i32.load offset=8 (local.get $noted)) (local.get $a))
-              (i32.eq (i32.load offset=12 (local.get $noted)) (local.get $b)))
             (i32.and
-              (i32.eq (i32.load offset=16 (local.get $noted)) (local.get $c))
-              (i32.eq (i32.load offset=20 (local.get $noted)) (local.get $d))))
+            (i32.and
+            (i32.and
+            (i32.and
+            (i32.and
+            (i32.eq (i32.load offset=8 (local.get $noted)) (local.get $a))
+            (i32.eq (i32.load offset=12 (local.get $noted)) (local.get $b)))
+            (i32.eq (i32.load offset=16 (local.get $noted)) (local.get $c)))
+            (i32.eq (i32.load offset=20 (local.get $noted)) (local.get $d)))
+            (i32.eq (i32.load offset=24 (local.get $noted)) (local.get $e)))
+            (i32.eq (i32.load offset=28 (local.get $noted)) (local.get $f)))
+            (i32.eq (i32.load offset=32 (local.get $noted)) (local.get $g)))
+            (i32.eq (i32.load offset=36 (local.get $noted)) (local.get $h)))
           (then (return (i32.load offset=4 (local.get $noted)))))
         (local.set $noted (i32.load (local.get $noted)))
         (br $next)))
     (i32.const 0))
 
   ;; Notes a description with its parts. The result is the longer list.
-  (func (export "remember") (param $noted i32) (param $type i32) (param $a i32) (param $b i32) (param $c i32) (param $d i32) (result i32)
+  (func (export "remember") (param $noted i32) (param $type i32) (param $a i32) (param $b i32) (param $c i32) (param $d i32) (param $e i32) (param $f i32) (param $g i32) (param $h i32) (result i32)
     (local $entry i32)
-    (local.set $entry (call $allocate (i32.const 24)))
+    (local.set $entry (call $allocate (i32.const 40)))
     (i32.store (local.get $entry) (local.get $noted))
     (i32.store offset=4 (local.get $entry) (local.get $type))
     (i32.store offset=8 (local.get $entry) (local.get $a))
     (i32.store offset=12 (local.get $entry) (local.get $b))
     (i32.store offset=16 (local.get $entry) (local.get $c))
     (i32.store offset=20 (local.get $entry) (local.get $d))
+    (i32.store offset=24 (local.get $entry) (local.get $e))
+    (i32.store offset=28 (local.get $entry) (local.get $f))
+    (i32.store offset=32 (local.get $entry) (local.get $g))
+    (i32.store offset=36 (local.get $entry) (local.get $h))
     (local.get $entry))
 
   ;; The code of all function values. The first place is empty, so that 0 is no code.
@@ -893,6 +905,31 @@
           (local.get $function) (local.get $g1) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6) (local.get $a7)
           (i32.load offset=8 (local.get $function)))))
     (unreachable))
+
+  ;; ---- Copies of `ref` cells, to show them
+  ;;
+  ;; A cell can be in its own content. So whoever copies a value notes each cell before its content, until the next value
+  ;; is copied.
+
+  (type $shown (struct (field $cell i32) (field $copy (ref $ref)) (field $before (ref null $shown))))
+  (global $shown_cells (mut (ref null $shown)) (ref.null $shown))
+
+  (func (export "forget_cells") (global.set $shown_cells (ref.null $shown)))
+
+  ;; The copy of $cell. The first time it is a new one, and the second result is 1: then the caller copies the content.
+  (func (export "shown_cell") (param $cell i32) (result (ref $ref) i32)
+    (local $entry (ref null $shown)) (local $copy (ref $ref))
+    (local.set $entry (global.get $shown_cells))
+    (block $new
+      (loop $next
+        (br_if $new (ref.is_null (local.get $entry)))
+        (if (i32.eq (struct.get $shown $cell (local.get $entry)) (local.get $cell))
+          (then (return (struct.get $shown $copy (local.get $entry)) (i32.const 0))))
+        (local.set $entry (struct.get $shown $before (local.get $entry)))
+        (br $next)))
+    (local.set $copy (struct.new $ref (ref.null eq) (i32.const 0)))
+    (global.set $shown_cells (struct.new $shown (local.get $cell) (local.get $copy) (global.get $shown_cells)))
+    (local.get $copy) (i32.const 1))
 
   ;; Computes the value of a `lazy` unless that was done before. $lazy is lent. Its slots are: while it is computed, the
   ;; number of the era; the function value that computes it, or 0 when it is done; and the value.

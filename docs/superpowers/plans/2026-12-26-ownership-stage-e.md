@@ -95,10 +95,10 @@ right for every expression that computes something from its operands. It is slow
 rules of its own. A value whose type is not known crosses by functions that its description names. A function value gets
 into the runtime inside of one of today, and only where a table says that this is safe.
 
-`endo-test --counted` runs the test collection this way, the prompt and threads included. On 26 December, all but 5
-programs gave the right result, and none a wrong one. What is missing: a `ref` or `lazy` for the runtime, such as to print
-it; a tuple of more than four types in generic code and for threads; a top-level value that fits any type; and an `Atomic`
-for the runtime.
+`endo-test --counted` runs the test collection this way, the prompt and threads included. On 26 December, all but 2
+programs gave the right result, and none a wrong one. What is missing: a top-level value that fits any type, such as
+`let f = print _`, and to print an `Atomic`. For the switch (e8), a program that needs something like that can run with
+today's memory, until e9.
 
 ### The prompt
 

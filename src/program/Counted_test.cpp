@@ -570,6 +570,14 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "Lock.read names (fun xs -> xs)\n    let again = Lock.read names (fun xs -> join xs)\n    "
              "Lock.change names (fun (xs: mut list<str>) -> xs <- [])\n    $\"{count}{join "
              "seen}{again}\"\nprintln (f 1)\n"),
+        // Showing cells, lazy values and functions.
+        with(Generic,
+             "gc type Node = { name: str; next: ref<option<Node>> }\nlet f (n: i64): unit =\n    let cell = "
+             "ref [$\"a{n}\"]\n    println cell\n    let late = lazy $\"b{n}\"\n    println late\n    "
+             "println (force late)\n    println (fun (x: i64) -> x)\n    let last = { name = $\"c{n}\"; next "
+             "= ref None }\n    let first = { name = $\"d{n}\"; next = ref (Some last) }\n    "
+             "last.next.value <- Some first\n    println first\n    last.next.value <- None\nprintln (toText "
+             "(1, \"a\", 2.5, true, [1], ()))\nf 1\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
@@ -652,7 +660,8 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
-    CHECK_THAT(run("println (ref 1)\n", counted).output, Catch::Matchers::StartsWith("not supported yet"));
+    CHECK_THAT(run("let f = print _\nf 1\n", counted).output,
+               Catch::Matchers::StartsWith("not supported yet"));
 }
 
 // Only if it is asked for by its name, in a release build on a quiet machine.

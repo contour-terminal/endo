@@ -46,7 +46,7 @@ namespace
     };
 
     /// `find` and `remember` in counted.wat take so many parts.
-    constexpr auto MostParts = std::size_t { 4 };
+    constexpr auto MostParts = std::size_t { 8 };
 
     /// What describes a field: a part of the type, or a type of the declaration.
     using FieldType = std::variant<std::size_t, TypeId>;
@@ -107,14 +107,16 @@ namespace
                 [](FunctionType const&) {
                     return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
                 },
-                [](RefType const&) {
-                    return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
+                [](RefType const& it) {
+                    return Form { .name = "ref", .kind = Kind::Function, .parts = { it.value }, .cases = {} };
                 },
-                [](LazyType const&) {
-                    return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
+                [](LazyType const& it) {
+                    return Form {
+                        .name = "lazy", .kind = Kind::Function, .parts = { it.value }, .cases = {}
+                    };
                 },
                 [](SeqType const&) {
-                    return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
+                    return Form { .name = "seq", .kind = Kind::Function, .parts = {}, .cases = {} };
                 },
                 [](ListType const& list) {
                     return Form {

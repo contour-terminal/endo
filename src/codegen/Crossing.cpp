@@ -34,6 +34,7 @@ enum class FunctionUse : uint8_t
 {
     DuringCall, ///< It calls them until it returns.
     Forever,    ///< It keeps them as long as the program runs.
+    Shown,      ///< It only shows them, also a `ref`, a `lazy` or a `seq`.
 };
 
 /// The function values that a call hands to the runtime.
@@ -61,6 +62,10 @@ namespace
         { .name = "httpServe", .use = FunctionUse::DuringCall },
         { .name = "Completion.register", .use = FunctionUse::Forever },
         { .name = "Prompt.setFunction", .use = FunctionUse::Forever },
+        { .name = "Prompt.show", .use = FunctionUse::Shown },
+        { .name = "print", .use = FunctionUse::Shown },
+        { .name = "println", .use = FunctionUse::Shown },
+        { .name = "toText", .use = FunctionUse::Shown },
     });
 
     /// @return What a node does with function values; nothing if it cannot get any.
@@ -151,6 +156,8 @@ namespace
                               [&](ResultType const& it) { return of(std::array { it.ok, it.error }); },
                               [&](TupleType const& it) { return of(it.elements); },
                               [&](NamedType const& it) { return of(it.arguments); },
+                              [&](RefType const& it) { return of(std::array { it.value }); },
+                              [&](LazyType const& it) { return of(std::array { it.value }); },
                               [](auto const&) { return std::vector<Bound> {}; },
                           },
                           types[type.id]);
@@ -219,9 +226,16 @@ namespace
                && (named->name == "Buffer" || named->name == "Atomic");
     }
 
+    /// Which way a value crosses.
+    enum class Direction : uint8_t
+    {
+        Collect, ///< To the runtime of today, which can show everything.
+        Count,   ///< Back. A function or a cell cannot, as it would be another one.
+    };
+
     /// Whether values of a type can cross.
     /// @param seen The declared types that are being looked at.
-    bool canCross(Tree const& tree, Bound const& type, std::set<std::string>& seen)
+    bool canCross(Tree const& tree, Bound const& type, Direction direction, std::set<std::string>& seen)
     {
         auto const bound = resolved(tree.types(), type);
         auto const& what = tree.types()[bound.id];
@@ -229,15 +243,21 @@ namespace
             return true;
         if (std::holds_alternative<FunctionType>(what) || std::holds_alternative<RefType>(what)
             || std::holds_alternative<LazyType>(what) || std::holds_alternative<SeqType>(what))
-            return false;
+        {
+            if (direction == Direction::Count)
+                return false;
+            return std::ranges::all_of(partsOf(tree.types(), bound), [&](Bound const& part) {
+                return canCross(tree, part, direction, seen);
+            });
+        }
         if (isBuffer(what))
             return false;
         if (auto const* const named = std::get_if<NamedType>(&what);
             named != nullptr && !seen.insert(std::format("{}.{}", named->module, named->name)).second)
             return true;
         return std::ranges::all_of(fieldsOf(tree, bound), [&](std::vector<Bound> const& fields) {
-            return std::ranges::all_of(fields,
-                                       [&](Bound const& field) { return canCross(tree, field, seen); });
+            return std::ranges::all_of(
+                fields, [&](Bound const& field) { return canCross(tree, field, direction, seen); });
         });
     }
 
@@ -261,6 +281,10 @@ namespace
                 [&](ResultType const&) { return withParts("result"); },
                 [&](TupleType const&) { return withParts("tuple"); },
                 [&](NamedType const& it) { return withParts(std::format("{}.{}", it.module, it.name)); },
+                [&](RefType const&) { return withParts("ref"); },
+                [&](LazyType const&) { return withParts("lazy"); },
+                [](SeqType const&) { return std::string { "seq" }; },
+                [](FunctionType const&) { return std::string { "fun" }; },
                 [&](auto const&) -> std::string {
                     throw NotCountedYet { std::format("not supported yet: {} for the runtime",
                                                       describeValues(types[bound.id])) };
@@ -359,9 +383,16 @@ namespace
                 return;
             }
             if (counted.layout == Layout::Counted && !isBytes(counted))
+            {
+                auto seen = std::set<std::string> {};
+                if (!canCross(_module.tree(), _type, Direction::Count, seen))
+                    throw NotCountedYet { "not supported yet: a function or a cell from the runtime" };
                 _code.emit(Call, function(Direction::Count));
+            }
             else
+            {
                 changeRepresentation(_module, _code, GenericRepresentation, counted);
+            }
         }
 
         /// The types of the functions that a description names.
@@ -376,7 +407,35 @@ namespace
         }
 
         /// Writes the whole copy here, of an object or a list.
-        void collectParts(Local value) { isList() ? collectList(value) : collectCases(value); }
+        void collectParts(Local value)
+        {
+            auto const& type = _module.tree().types()[_type.id];
+            if (isList())
+            {
+                collectList(value);
+            }
+            else if (std::holds_alternative<RefType>(type))
+            {
+                collectRef(value);
+            }
+            else if (std::holds_alternative<LazyType>(type))
+            {
+                collectLazy(value);
+            }
+            else if (std::holds_alternative<FunctionType>(type))
+            {
+                pushNoFunction();
+            }
+            else if (std::holds_alternative<SeqType>(type))
+            {
+                pushNoFunction();
+                _code.emit(StructNew, _module.runtimeType("seq"));
+            }
+            else
+            {
+                collectCases(value);
+            }
+        }
 
         void countParts(Local value) { isList() ? countList(value) : countCases(value); }
 
@@ -388,12 +447,6 @@ namespace
         }
 
       private:
-        enum class Direction : uint8_t
-        {
-            Collect,
-            Count,
-        };
-
         FunctionRef function(Direction direction)
         {
             auto const isCollecting = direction == Direction::Collect;
@@ -495,6 +548,78 @@ namespace
                  std::views::zip(formsOf(_module, _type.id), fieldsOf(_module.tree(), _type)))
                 all.push_back({ .form = form, .fields = std::move(types) });
             return all;
+        }
+
+        /// Pushes a function value that nobody calls, as it is only shown.
+        void pushNoFunction()
+        {
+            auto& known = _module.copiers();
+            auto found = known.find("no function");
+            if (found == known.end())
+            {
+                auto& code = _module.builder().addFunction(_module.runtimeType("code_0"), "shown");
+                code.at(SourceRange {});
+                code.emit(Unreachable);
+                found = known.emplace("no function", code.ref()).first;
+            }
+            _code.constI32(0);
+            _code.emit(RefFunc, found->second);
+            _code.emit(StructNew, _module.runtimeType("function"));
+        }
+
+        /// What copies the value in a cell or a `lazy`.
+        Copier ofContent() { return of(partsOf(_module.tree().types(), _type).front(), {}); }
+
+        void collectRef(Local value)
+        {
+            auto const type = _module.runtimeType("ref");
+            auto const isNew = _code.temporary(wasm::I32);
+            auto const copy = _code.temporary(refTo(type));
+            _code.emit(LocalGet, value);
+            _code.emit(Call,
+                       _module.countedFunction(
+                           "shown_cell", { .params = { wasm::I32 }, .results = { refTo(type), wasm::I32 } }));
+            _code.emit(LocalSet, isNew);
+            _code.emit(LocalSet, copy);
+            _code.emit(LocalGet, isNew);
+            _code.ifThen([&] {
+                auto content = ofContent();
+                _code.emit(LocalGet, copy);
+                content.collect([&] { pushSlotOf(value, content.representation(), 0); });
+                _code.emit(StructSet, type, uint32_t { 0 });
+            });
+            _code.emit(LocalGet, copy);
+        }
+
+        /// The slots of a `lazy` are described at `force` in counted.wat.
+        void collectLazy(Local value)
+        {
+            auto const type = _module.runtimeType("lazy");
+            auto content = ofContent();
+            _code.emit(LocalGet, value);
+            accessSlot(_lowering, I32Load, 1);
+            _code.ifElse(
+                refTo(type),
+                [&] {
+                    pushNoFunction();
+                    _code.emit(RefNull, GenericValue);
+                    _code.constI32(0);
+                    _code.emit(StructNew, type);
+                },
+                [&] {
+                    _code.emit(RefNull, refOrNullTo(_module.runtimeType("function")));
+                    content.collect([&] { pushSlotOf(value, content.representation(), 2); });
+                    _code.constI32(0);
+                    _code.emit(StructNew, type);
+                });
+        }
+
+        void pushSlotOf(Local object, Representation const& representation, std::size_t slot)
+        {
+            if (representation.layout == Layout::Nothing)
+                return;
+            _code.emit(LocalGet, object);
+            loadSlot(_lowering, representation, slot);
         }
 
         void collectList(Local value)
@@ -711,6 +836,7 @@ namespace
                                 wasm::FuncType const& signature,
                                 Bound const& type,
                                 std::size_t parts,
+                                Direction direction,
                                 std::function<void(Copier&, FunctionBuilder&, Local)> const& writeCopy)
     {
         auto& code = module.builder().addFunction(module.builder().internType(signature), name);
@@ -731,7 +857,7 @@ namespace
         body.setDescriptions(known | std::views::transform([](Temporary const& it) { return it.local(); })
                              | std::ranges::to<std::vector>());
         auto seen = std::set<std::string> {};
-        if (canCross(module.tree(), type, seen))
+        if (canCross(module.tree(), type, direction, seen))
         {
             auto copier = Copier { body, type, [&] { code.emit(LocalGet, description); } };
             writeCopy(copier, code, code.parameter(1));
@@ -994,7 +1120,7 @@ namespace
         auto& code = lowering.code();
         for (auto const& function: functions.given)
         {
-            if (functions.use == FunctionUse::DuringCall)
+            if (functions.use != FunctionUse::Forever)
             {
                 release(lowering, function);
                 continue;
@@ -1009,7 +1135,9 @@ namespace
     /// Replaces the counted value on the stack with a collected copy.
     void toCollected(Lowering& lowering, TypeId type)
     {
-        if (std::holds_alternative<FunctionType>(lowering.module().tree().types()[type]))
+        auto const* const functions = lowering.functionsForRuntime();
+        auto const isShown = functions != nullptr && functions->use == FunctionUse::Shown;
+        if (!isShown && std::holds_alternative<FunctionType>(lowering.module().tree().types()[type]))
         {
             wrapFunction(lowering, type);
             return;
@@ -1029,6 +1157,12 @@ namespace
             changeRepresentation(module, code, counted, collected);
             return;
         }
+        auto seen = std::set<std::string> {};
+        if (!isShown && !canCross(module.tree(), { .id = type, .around = nullptr }, Direction::Count, seen))
+            throw NotCountedYet { std::format("not supported yet: {} for the runtime",
+                                              describeValues(module.tree().types()[type])) };
+        if (isShown)
+            code.emit(Call, module.countedFunction("forget_cells", {}));
         auto const value = code.temporary(counted.value);
         code.emit(LocalSet, value);
         copierOf(lowering, type).collect([&] { code.emit(LocalGet, value); });
@@ -1128,6 +1262,7 @@ CopyFunctions copyFunctionsOf(ModuleContext& module, TypeId example, std::size_t
                                    Copier::slotToGeneric(),
                                    type,
                                    parts,
+                                   Direction::Collect,
                                    [&](Copier& copier, FunctionBuilder& code, Local value) {
                                        auto const counted = copier.representation();
                                        auto const known = code.temporary(
@@ -1151,6 +1286,7 @@ CopyFunctions copyFunctionsOf(ModuleContext& module, TypeId example, std::size_t
                                  Copier::genericToSlot(),
                                  type,
                                  parts,
+                                 Direction::Count,
                                  [&](Copier& copier, FunctionBuilder& code, Local value) {
                                      if (copier.hasParts())
                                          copier.countParts(value);
