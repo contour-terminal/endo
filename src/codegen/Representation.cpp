@@ -218,25 +218,31 @@ namespace
         auto const& type = types[id];
         // The host and the runtime make those, as collected values.
         if (auto const* const named = std::get_if<typedtree::NamedType>(&type);
-            named != nullptr && named->module == BuiltinModule)
+            named != nullptr
+            && (named->module == BuiltinModule
+                || std::ranges::any_of(named->arguments, [&](typedtree::TypeId part) {
+                       return std::holds_alternative<typedtree::FunctionType>(types[part]);
+                   })))
             return notSupported(describeValues(type));
         // All others are records and unions, as only the language declares types with a number of the host.
         if (std::holds_alternative<typedtree::NamedType>(type)
             || std::holds_alternative<typedtree::ListType>(type)
             || std::holds_alternative<typedtree::TupleType>(type) || hasCases(module, type))
             return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedType };
-        if (!std::holds_alternative<typedtree::FunctionType>(type))
-            return notSupported(describeValues(type));
-
-        // A function value gets all arguments at once. It cannot keep anything yet.
-        auto const signature = module.builder().internType(slotSignature(arityOf(types, id)));
-        return Representation { .layout = Object, .value = refTo(signature), .runtimeType = {} };
+        // A function value is an object with the number of its code and what it keeps; see
+        // LoweringCounted.cpp.
+        if (std::holds_alternative<typedtree::FunctionType>(type))
+            return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedType };
+        return notSupported(describeValues(type));
     }
 } // namespace
 
 wasm::FuncType slotSignature(std::size_t parameters)
 {
-    return { .params = std::vector(parameters, wasm::I64), .results = { wasm::I64 } };
+    auto signature =
+        wasm::FuncType { .params = std::vector(parameters + 1, wasm::I64), .results = { wasm::I64 } };
+    signature.params.front() = wasm::I32;
+    return signature;
 }
 
 std::size_t arityOf(typedtree::TypeTable const& types, typedtree::TypeId id)
@@ -350,10 +356,6 @@ void changeRepresentation(ModuleContext& module,
         fromSlot(code, to);
         return;
     }
-    if (from.layout == Object && to.layout == Object && module.isCounted())
-        throw NotCountedYet {
-            "not supported yet: a function value that gets its arguments in several steps"
-        };
     if (from.layout == Counted && to.runtimeType == "string")
     {
         toCollected(module, code, from);

@@ -100,12 +100,6 @@ Ran run(std::string source, Compile compile)
              .milliseconds = time.count() };
 }
 
-/// @return At most how many literals of texts a source has.
-uint32_t literalsIn(std::string_view source)
-{
-    return static_cast<uint32_t>(std::ranges::count(source, '"'));
-}
-
 constexpr auto Lists = std::string_view { R"(
 let rec turnOnto (behind: list<i64>) (xs: list<i64>): list<i64> =
     match xs with
@@ -308,6 +302,44 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "println (join (walk [] (sorted [\"c\"; \"a\"; $\"b{1}\"])))\n"
              "println (show (sorted [\"a\"] == sorted [$\"{\"a\"}\"]))\nprintln (show (sorted [\"a\"; \"b\"] "
              "== sorted [\"b\"; \"a\"]))\n"),
+        // Function values that keep something.
+        with(Generic,
+             "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
+             "println (sum (addAll 10 [1; 2]))\nprintln (sum (addAll 10 []))\n"),
+        with(Generic,
+             "let tag (p: str) (xs: list<str>): list<str> =\n    let f = fun (x: str) -> $\"{p}{x}{p}\"\n    "
+             "mapAll [] f (mapAll [] f xs)\n"
+             "println (join (tag $\"<{1}>\" [\"a\"; $\"b{2}\"]))\n"),
+        with(Generic,
+             "let compose (f: 'b -> 'c uses none) (g: 'a -> 'b uses none): 'a -> 'c = fun x -> f (g x)\n"
+             "let h (n: i64): i64 = (compose (fun (s: str) -> byte_length s) (fun (x: i64) -> $\"{x}!\")) "
+             "n\nprintln (h 123)\n"),
+        with(Generic,
+             "let has2 (wanted: 'a) (xs: list<'a>): list<'a> = filterAll [] (fun x -> x == wanted) xs\n"
+             "println (join (has2 $\"b{1}\" [\"a\"; \"b1\"; \"b1\"]))\nprintln (sum (has2 3 [3; 4; 3]))\n"),
+        with(Generic,
+             "let count (n: i64) (step: i64): i64 =\n    let rec go (left: i64) (sum: i64): i64 = if left == "
+             "0 then sum else go (left - 1) (sum + step)\n    go n 0\n"
+             "println (count 100000 3)\n"),
+        with(Generic,
+             "let repeat (text: str) (n: i64): list<str> =\n    let rec go (left: i64): list<str> = if left "
+             "== 0 then [] else $\"{text}{left}\" :: go (left - 1)\n"
+             "    if n < 0 then [] else go n\nprintln (join (repeat $\"r{1}\" 3))\nprintln (join (repeat "
+             "$\"r{1}\" (0 - 1)))\n"),
+        with(Generic,
+             "let addTo (a: i64) (b: i64): i64 = a + b\nlet wrap (a: str) (b: str) (c: str): str = "
+             "$\"{a}{b}{c}\"\n"
+             "println (sum (mapAll [] (addTo 5) [1; 2]))\nprintln (join (mapAll [] (wrap $\"({1}\" \"-\") "
+             "[\"x\"; $\"y{2}\"]))\n"),
+        with(Generic,
+             "let f (b: bool) (text: str): i64 =\n    let g = fun (x: i64) -> x + byte_length text\n    if b "
+             "then g 1 else 0\n"
+             "println (f true $\"a{1}\")\nprintln (f false $\"a{1}\")\n"),
+        with(Generic,
+             "let all (fs: list<(i64 -> i64)>) (x: i64): i64 =\n    match fs with\n    | f :: g :: _ -> f (g "
+             "x)\n    | _ -> 0\n"
+             "let make (n: i64): list<(i64 -> i64)> = [(fun (x: i64) -> x * n); (fun (x: i64) -> x + "
+             "n)]\nprintln (all (make 3) 4)\n"),
         // Records, options and results.
         with("",
              "type Point = { name: str; x: i64; tags: list<str> }\n"
@@ -344,15 +376,15 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
     auto const expected = run(source, collected);
     auto const found = run(source, counted);
     CHECK_THAT(found.output, Catch::Matchers::Equals(expected.output));
-    // A top-level value and a literal live as long as the program, and here there are only a few.
-    CHECK(found.left <= (source.contains("\nlet t = ") ? 15U : 0U) + literalsIn(source));
+    // Only the program itself keeps something: its top-level values.
+    CHECK((found.left == 0 || source.contains("\nlet t = ")));
 }
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
     CHECK_THAT(run("println (length [1; 2])\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
-    CHECK_THAT(run("let f (n: i64): i64 -> i64 = fun (x: i64) -> x + n\nprintln (f 1 2)\n", counted).output,
+    CHECK_THAT(run("let f (s: seq<i64>): i64 = 1\nprintln 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
 }
 
@@ -391,6 +423,12 @@ TEST_CASE("Counted.speed", "[.speed]")
                "    for i in 1 .. times do\n        let ys = filterAll [] (fun (x: i64) -> x % 2 == 0) xs\n"
                "        match ys with\n        | first :: _ -> sum <- sum + first\n        | [] -> ()\n    "
                "sum\n") },
+        { "map keeps",
+          with(Generic,
+               "let numbers (count: i64): list<i64> =\n    let mut xs: list<i64> = []\n"
+               "    for i in 1 .. count do xs <- (count - i + 1) :: xs\n    xs\n"
+               "let go (times: i64): i64 =\n    let mut xs = numbers 1000000\n"
+               "    for i in 1 .. times do xs <- mapAll [] (fun (x: i64) -> x + times) xs\n    sum xs\n") },
         { "texts",
           with(Texts,
                "let go (times: i64): i64 =\n    let mut sum = 0\n"

@@ -237,20 +237,27 @@ FunctionRef ModuleContext::countedFunction(std::string_view name, wasm::FuncType
     return _builder.importFunction("counted", name, _builder.internType(type));
 }
 
-GlobalRef ModuleContext::countedLiteral(std::string const& text)
+GlobalRef ModuleContext::zeroGlobal(std::string const& key)
 {
-    return remembered(_literalGlobals, std::format("{} {}", CountedText, text), [&] {
+    return remembered(_literalGlobals, key, [&] {
         return _builder.addGlobal(wasm::GlobalType { .type = wasm::I32, .mutability = wasm::Mutability::Var },
                                   [](ExpressionBuilder& initial) { initial.constI32(0); });
     });
 }
 
+GlobalRef ModuleContext::countedLiteral(std::string const& text)
+{
+    return zeroGlobal(std::format("{} {}", CountedText, text));
+}
+
 GlobalRef ModuleContext::descriptionGlobal(typedtree::TypeId type)
 {
-    return remembered(_literalGlobals, std::format("description {}", std::to_underlying(type)), [&] {
-        return _builder.addGlobal(wasm::GlobalType { .type = wasm::I32, .mutability = wasm::Mutability::Var },
-                                  [](ExpressionBuilder& initial) { initial.constI32(0); });
-    });
+    return zeroGlobal(std::format("description {}", std::to_underlying(type)));
+}
+
+GlobalRef ModuleContext::functionGlobal(std::string_view what, FunctionRef code)
+{
+    return zeroGlobal(std::format("function {} {}", what, std::to_underlying(code)));
 }
 
 bool ModuleContext::isProven(typedtree::MarkId mark) const

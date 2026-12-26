@@ -82,8 +82,8 @@ inline constexpr auto CountedText = std::string_view { "counted text" };
 /// @return The shape.
 [[nodiscard]] BlockShape shapeOf(Representation const& representation) noexcept;
 
-/// The type of a function value, if values are counted: a function that takes and gives slots, also for
-/// `unit`.
+/// The type of the code of a function value, if values are counted. It gets the function value, which ends
+/// with the call, and then its arguments as slots, also for `unit`. It gives a slot.
 /// @param parameters How many it takes.
 /// @return The type.
 [[nodiscard]] wasm::FuncType slotSignature(std::size_t parameters);

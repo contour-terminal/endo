@@ -449,7 +449,10 @@ namespace
             for (auto const& param: lambda.params)
                 params.insert(param.local);
             auto const itself = std::exchange(_itself, std::nullopt);
-            inside(expr.children.front(), lambda.captures, params);
+            // A call takes what the function value keeps into locals, so that the value can end before a tail
+            // call.
+            params.insert(lambda.captures.begin(), lambda.captures.end());
+            inside(expr.children.front(), {}, params);
             return keep(id, lambda.captures, live, itself);
         }
 

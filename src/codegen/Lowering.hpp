@@ -165,6 +165,11 @@ class ModuleContext
     /// @param type The type.
     [[nodiscard]] GlobalRef descriptionGlobal(typedtree::TypeId type);
 
+    /// Finds the global for something about the code of a function value, such as its number. It starts as 0.
+    /// @param what What it holds.
+    /// @param code The code.
+    [[nodiscard]] GlobalRef functionGlobal(std::string_view what, FunctionRef code);
+
     /// @return The functions that make descriptions, by what they describe; see TypeDescriptions.hpp.
     [[nodiscard]] DescriptionMakers& descriptionMakers() noexcept { return _descriptionMakers; }
 
@@ -295,6 +300,9 @@ class ModuleContext
     /// The references looked up so far, by name.
     template <typename Reference>
     using Known = std::map<std::string, Reference, std::less<>>;
+
+    /// Finds the global with a key, an `i32` that starts as 0.
+    [[nodiscard]] GlobalRef zeroGlobal(std::string const& key);
 
     typedtree::Tree const& _tree;
     typedtree::ProofTable const& _proofs;

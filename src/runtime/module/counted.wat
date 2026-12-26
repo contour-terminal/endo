@@ -18,6 +18,8 @@
 ;;                6  lists: 0, or an object with the first element in slot 0 and the rest of the list in slot 1
 ;;                7  tuples, records and unions, `option` and `result` among them. An object, whose highest 8 bits of
 ;;                   the second word are the number of the case; or for a case without fields only that number
+;;                8  function values: an object with the number of its code in slot 0, and what it keeps. They cannot be
+;;                   compared
 ;;   4          of a list the description of its elements; of kind 7 how many cases it has
 ;;   8 + 4 * c  of kind 7 the address of what describes case c: the number of its fields, and then the description of
 ;;              each field
@@ -96,6 +98,21 @@
     (i32.store offset=16 (local.get $entry) (local.get $c))
     (i32.store offset=20 (local.get $entry) (local.get $d))
     (local.get $entry))
+
+  ;; The code of all function values. The first place is empty, so that 0 is no code.
+  (table $functions (export "functions") 1 funcref)
+
+  ;; Gives $code a place in the table. The result is its number.
+  (func (export "register") (param $code funcref) (result i32)
+    (local $number i32)
+    (local.set $number (table.grow $functions (local.get $code) (i32.const 1)))
+    (if (i32.eq (local.get $number) (i32.const -1)) (then (unreachable)))
+    (local.get $number))
+
+  ;; The program keeps $value until its end, so nobody could have forgotten to release it.
+  (func (export "forever") (param $value i32) (result i32)
+    (global.set $objects (i32.sub (global.get $objects) (i32.const 1)))
+    (local.get $value))
 
   ;; Whether the texts $left and $right have the same bytes: 1 or 0.
   (func (export "equal_texts") (param $left i32) (param $right i32) (result i32)

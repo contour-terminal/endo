@@ -593,12 +593,12 @@ class Machine
         auto const& lambda = std::get<LambdaExpr>(code.kind);
         auto locals = std::map<LocalId, Any> { { lambda.params.front().local, values.back() } };
         for (auto const index: std::views::iota(std::size_t { 0 }, lambda.captures.size()))
-            locals.insert_or_assign(
-                lambda.captures[index],
-                lambda.captures[index] == function.object->itself ? function : function.object->parts[index]);
-        auto result = this->function(code.children.front(), std::move(locals));
+            locals.insert_or_assign(lambda.captures[index],
+                                    copy(lambda.captures[index] == function.object->itself
+                                             ? function
+                                             : function.object->parts[index]));
         release(function);
-        return result;
+        return this->function(code.children.front(), std::move(locals));
     }
 
     Tree const& _tree;

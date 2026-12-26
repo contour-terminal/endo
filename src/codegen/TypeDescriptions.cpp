@@ -38,6 +38,7 @@ namespace
         Text,
         List,
         WithCases,
+        Function,
     };
 
     /// `find` and `remember` in counted.wat take so many parts.
@@ -94,6 +95,9 @@ namespace
                                   .kind = kind,
                                   .parts = {},
                                   .cases = {} };
+                },
+                [](FunctionType const&) {
+                    return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
                 },
                 [](ListType const& list) {
                     return Form {
