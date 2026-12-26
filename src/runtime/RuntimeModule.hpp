@@ -56,6 +56,10 @@ namespace endo::runtime
 /// @return The module's bytes, valid for as long as the process runs.
 [[nodiscard]] std::span<std::byte const> countedModule() noexcept;
 
+/// What programs with a `Buffer` need if their values are counted: module/countedBuffers.wat. It imports
+/// from memoryModule() and heapModule().
+[[nodiscard]] std::span<std::byte const> countedBuffersModule() noexcept;
+
 /// What the build made of these modules as machine code.
 enum class Precompilation : uint8_t
 {

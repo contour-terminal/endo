@@ -96,7 +96,7 @@ rules of its own. A value whose type is not known crosses by functions that its 
 into the runtime inside of one of today, and only where a table says that this is safe.
 
 `endo-test --counted` runs the test collection this way, the prompt included. On 26 December, 2,050 programs gave the
-right result and none a wrong one; 51 were skipped. What is missing: threads, locks and `Atomic` (e7), buffers, and
+right result and none a wrong one; 51 were skipped. What is missing: threads, locks and `Atomic` (e7), and
 function values that get only some of their arguments.
 
 ### The prompt

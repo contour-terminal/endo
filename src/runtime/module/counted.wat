@@ -28,7 +28,8 @@
 ;;
 ;; Generated code keeps more in front of a description, which nothing here reads:
 ;;
-;;   -24, -20, -16, -12  the descriptions of its parts, such as its type arguments, or 0
+;;   -32, -28, -24, -20  the descriptions of its parts, such as its type arguments, or 0
+;;   -12        how elements of the type are in a buffer, see slot 2 in countedBuffers.wat
 ;;   -8         the number of the code that copies a value of the type into a collected one. It gets the description and
 ;;              the value, which it only looks at
 ;;   -4         the number of the code for the reverse

@@ -202,6 +202,12 @@ namespace
             tree.types()[type.id]);
     }
 
+    bool isBuffer(Type const& type)
+    {
+        auto const* const named = std::get_if<NamedType>(&type);
+        return named != nullptr && named->module == BuiltinModule && named->name == "Buffer";
+    }
+
     /// Whether values of a type can cross.
     /// @param seen The declared types that are being looked at.
     bool canCross(Tree const& tree, Bound const& type, std::set<std::string>& seen)
@@ -212,6 +218,8 @@ namespace
             return true;
         if (std::holds_alternative<FunctionType>(what) || std::holds_alternative<RefType>(what)
             || std::holds_alternative<LazyType>(what) || std::holds_alternative<SeqType>(what))
+            return false;
+        if (isBuffer(what))
             return false;
         if (auto const* const named = std::get_if<NamedType>(&what);
             named != nullptr && !seen.insert(std::format("{}.{}", named->module, named->name)).second)
@@ -226,6 +234,8 @@ namespace
     std::string nameOf(TypeTable const& types, Bound const& type)
     {
         auto const bound = resolved(types, type);
+        if (!bound.variable && isBuffer(types[bound.id]))
+            throw NotCountedYet { "not supported yet: values of type Buffer for the runtime" };
         auto const withParts = [&](std::string_view name) {
             auto text = std::format("{}<", name);
             for (auto const& part: partsOf(types, bound))

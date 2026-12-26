@@ -535,6 +535,18 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "$\"n{n}\"\n    if n > 0 then yield! count (n - 1)\n}\nprintln (join (Seq.toList (twiceAll "
              "(count 3))))\nprintln (join (Seq.take 5 (twiceAll (count 3))))\nprintln (byte_length (join "
              "(Seq.toList (count 20000))))\nprintln (Seq.toList (twiceAll (seq { yield 1; yield 2 })))\n"),
+        // Buffers.
+        with(Generic,
+             "let f (n: i64): str =\n    let mut words = Buffer.make 2 $\"a{n}\"\n    for i in 1 .. 20 do "
+             "Buffer.append (mut words) $\"b{i}\"\n    let _ = Buffer.set (mut words) 1 $\"c{n}\"\n    let _ "
+             "= Buffer.swap (mut words) 0 5\n    let last = Buffer.pop (mut words)\n    match last with\n    "
+             "| Some text -> $\"{text}{Buffer.length words}{join (Buffer.toList words)}\"\n    | None -> "
+             "\"none\"\nprintln (f 1)\nlet g (xs: list<'a>): list<'a> =\n    let mut all = Buffer.ofList "
+             "xs\n    match Buffer.get all 0 with\n    | Some x -> Buffer.append (mut all) x\n    | None -> "
+             "()\n    Buffer.toList all\nprintln (g [i8 -1; i8 2])\nprintln (g [f32 1.5; f32 2.5])\nprintln "
+             "(g "
+             "[$\"x{1}\"; \"y\"])\nprintln (g [true; false])\nprintln (g [[1]; [2]])\nprintln (g [u32 "
+             "4000000000])\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"

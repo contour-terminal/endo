@@ -2150,6 +2150,102 @@ namespace
         ListFunction { .name = "turned", .result = wasm::I32 },
     };
 
+    // ---- Buffers
+
+    /// A function of countedBuffers.wat.
+    struct BufferFunction
+    {
+        /// What it gives.
+        enum class Gives : uint8_t
+        {
+            Nothing, ///< Nothing.
+            Element, ///< An element, as a slot.
+            Value,   ///< A value that looks as its type says.
+        };
+
+        std::string_view name;   ///< The built-in.
+        std::string_view import; ///< Its name in the module.
+        /// The argument that is an element, which it takes over. It only looks at all the others.
+        std::optional<std::size_t> element;
+        bool makesBuffer = false; ///< Whether it also gets how the elements are, as it makes a buffer.
+        Gives gives = Gives::Nothing;
+    };
+
+    constexpr auto BufferFunctions = std::to_array<BufferFunction>({
+        { .name = "Buffer.address",
+          .import = "address",
+          .element = {},
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Buffer.append", .import = "append", .element = 1 },
+        { .name = "Buffer.extend", .import = "extend", .element = {} },
+        { .name = "Buffer.free", .import = "free", .element = {} },
+        { .name = "Buffer.itemAt",
+          .import = "item_at",
+          .element = {},
+          .gives = BufferFunction::Gives::Element },
+        { .name = "Buffer.length", .import = "length", .element = {}, .gives = BufferFunction::Gives::Value },
+        { .name = "Buffer.make",
+          .import = "make",
+          .element = 1,
+          .makesBuffer = true,
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Buffer.ofList",
+          .import = "of_list",
+          .element = {},
+          .makesBuffer = true,
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Buffer.putAt", .import = "put_at", .element = 2 },
+        { .name = "Buffer.reserve",
+          .import = "reserve",
+          .element = {},
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Buffer.shorten", .import = "shorten", .element = {} },
+        { .name = "Buffer.toList",
+          .import = "to_list",
+          .element = {},
+          .gives = BufferFunction::Gives::Value },
+    });
+
+    Lowered lowerBufferCall(Lowering& lowering,
+                            Expr const& expr,
+                            CallDirectExpr const& call,
+                            BufferFunction const& function)
+    {
+        return evaluate(lowering, expr.children).transform([&](Operands const& operands) {
+            auto& code = lowering.code();
+            auto& module = lowering.module();
+            auto type = wasm::FuncType {};
+            for (auto const& [index, value]: std::views::enumerate(operands.values))
+            {
+                auto const position = static_cast<std::size_t>(index);
+                auto const& representation = operands.representations[position];
+                if (value)
+                    code.emit(LocalGet, *value);
+                if (function.element == position)
+                    changeRepresentation(module, code, representation, SlotRepresentation);
+                type.params.push_back(function.element == position ? wasm::I64 : representation.value);
+            }
+            if (function.makesBuffer)
+            {
+                pushElements(lowering, call.typeArguments.front());
+                type.params.push_back(wasm::I32);
+            }
+            auto const result = representationFor(lowering, expr.type);
+            if (function.gives != BufferFunction::Gives::Nothing)
+                type.results.push_back(function.gives == BufferFunction::Gives::Element ? wasm::I64
+                                                                                        : result.value);
+            auto const target = module.builder().importFunction(
+                "counted_buffers", function.import, module.builder().internType(type));
+            lowering.countdown().call([&] { code.emit(Call, target); });
+            if (function.gives == BufferFunction::Gives::Element)
+                changeRepresentation(module, code, SlotRepresentation, result);
+            for (auto const& [index, value]: std::views::enumerate(operands.values))
+                if (auto const position = static_cast<std::size_t>(index);
+                    value && function.element != position)
+                    release(lowering, operands.representations[position], *value);
+        });
+    }
+
     Lowered lowerCallDirect(Lowering& lowering, Expr const& expr)
     {
         auto const& call = std::get<CallDirectExpr>(expr.kind);
@@ -2173,6 +2269,10 @@ namespace
                         lowering.module().countedFunction(
                             row->name, { .params = { wasm::I32 }, .results = { row->result } }));
                 });
+            auto const buffers = std::span { BufferFunctions };
+            if (auto const row = std::ranges::find(buffers, reference->name, &BufferFunction::name);
+                row != buffers.end())
+                return lowerBufferCall(lowering, expr, call, *row);
             if (reference->name == IntegerText
                 && isInteger(lowering, lowering.expr(expr.children.front()).type))
                 return lowerIntegerText(lowering, expr);

@@ -18,7 +18,8 @@ namespace endo::codegen
 {
 
 /// How many bytes are in front of a description, see counted.wat, and where in front of it something is.
-inline constexpr auto DescriptionPrefix = uint32_t { 24 };
+inline constexpr auto DescriptionPrefix = uint32_t { 32 };
+inline constexpr auto ElementsInFront = uint32_t { 12 };
 inline constexpr auto CollectCodeInFront = uint32_t { 8 };
 inline constexpr auto CountCodeInFront = uint32_t { 4 };
 
@@ -31,6 +32,11 @@ void pushDescription(Lowering& lowering, typedtree::TypeId type);
 /// @param lowering The function under construction.
 /// @param variable The number of the variable.
 void pushDescriptionOf(Lowering& lowering, uint32_t variable);
+
+/// Pushes how elements of a type are in a buffer, see slot 2 in countedBuffers.wat.
+/// @param lowering The function under construction.
+/// @param type The type of the elements.
+void pushElements(Lowering& lowering, typedtree::TypeId type);
 
 /// Pushes whether the values of a type variable have users to count, as an `i32`.
 /// @param lowering The function under construction.

@@ -142,6 +142,9 @@ namespace
                                   .cases = { std::move(fields) } };
                 },
                 [&](NamedType const& named) {
+                    // It cannot be compared either.
+                    if (named.module == BuiltinModule && named.name == "Buffer")
+                        return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
                     if (auto const known = representationOf(module, id);
                         known && known->runtimeType == HostNumber)
                         return Form { .name = named.name, .kind = Kind::Signed, .parts = {}, .cases = {} };
@@ -162,6 +165,45 @@ namespace
                 [&](auto const&) -> Form { refuse(type); },
             },
             type);
+    }
+
+    /// How a primitive type is in a buffer.
+    struct PrimitiveElements
+    {
+        Primitive primitive; ///< The type.
+        int32_t elements;    ///< The number, see slot 2 in countedBuffers.wat.
+    };
+
+    /// Those that are not here take 8 bytes and have users to count.
+    constexpr auto PrimitiveElementsRows = std::to_array<PrimitiveElements>({
+        { .primitive = Primitive::I8, .elements = 0b0100 },
+        { .primitive = Primitive::I16, .elements = 0b0101 },
+        { .primitive = Primitive::I32, .elements = 0b0110 },
+        { .primitive = Primitive::I64, .elements = 0b0111 },
+        { .primitive = Primitive::U8, .elements = 0b0000 },
+        { .primitive = Primitive::U16, .elements = 0b0001 },
+        { .primitive = Primitive::U32, .elements = 0b0010 },
+        { .primitive = Primitive::U64, .elements = 0b0011 },
+        { .primitive = Primitive::F32, .elements = 0b0010 },
+        { .primitive = Primitive::F64, .elements = 0b0011 },
+        { .primitive = Primitive::Bool, .elements = 0b0000 },
+        { .primitive = Primitive::Unit, .elements = 0b0000 },
+    });
+
+    /// @param type A type that is no variable.
+    /// @return How its values are in a buffer.
+    int32_t elementsOf(ModuleContext& module, TypeId type)
+    {
+        constexpr auto Number = int32_t { 0b0011 };
+        constexpr auto WithUsers = int32_t { 0b1011 };
+        if (auto const* const primitive = std::get_if<PrimitiveType>(&module.tree().types()[type]))
+        {
+            auto const rows = std::span { PrimitiveElementsRows };
+            auto const row = std::ranges::find(rows, primitive->primitive, &PrimitiveElements::primitive);
+            return row != rows.end() ? row->elements : WithUsers;
+        }
+        auto const known = representationOf(module, type);
+        return known && known->runtimeType == HostNumber ? Number : WithUsers;
     }
 
     /// The same with the type that it was made of.
@@ -215,6 +257,9 @@ namespace
                 });
                 store(start, DescriptionPrefix - CountCodeInFront, [&] {
                     pushNumberOf(_lowering, copies.count);
+                });
+                store(start, DescriptionPrefix - ElementsInFront, [&] {
+                    _code.constI32(elementsOf(_module, _form.example));
                 });
                 _code.emit(LocalGet, start);
                 _code.constI32(static_cast<int32_t>(DescriptionPrefix));
@@ -381,6 +426,22 @@ void pushDescription(Lowering& lowering, TypeId type)
 void pushDescriptionOf(Lowering& lowering, uint32_t variable)
 {
     lowering.code().emit(LocalGet, descriptionOf(lowering, variable));
+}
+
+void pushElements(Lowering& lowering, TypeId type)
+{
+    auto& code = lowering.code();
+    auto const* const variable = std::get_if<TypeVariable>(&lowering.module().tree().types()[type]);
+    if (variable == nullptr)
+    {
+        code.constI32(elementsOf(lowering.module(), type));
+        return;
+    }
+    code.emit(LocalGet, descriptionOf(lowering, variable->index));
+    code.constI32(static_cast<int32_t>(ElementsInFront));
+    code.emit(I32Sub);
+    lowering.module().useHeap();
+    code.emitAccess(I32Load, 0);
 }
 
 void pushHasUsers(Lowering& lowering, uint32_t variable)
