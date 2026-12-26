@@ -95,8 +95,10 @@ right for every expression that computes something from its operands. It is slow
 rules of its own. A value whose type is not known crosses by functions that its description names. A function value gets
 into the runtime inside of one of today, and only where a table says that this is safe.
 
-`endo-test --counted` runs the test collection this way, the prompt included. On 26 December, 2,050 programs gave the
-right result and none a wrong one; 51 were skipped. What is missing: threads, locks and `Atomic` (e7).
+`endo-test --counted` runs the test collection this way, the prompt and threads included. On 26 December, all but 5
+programs gave the right result, and none a wrong one. What is missing: a `ref` or `lazy` for the runtime, such as to print
+it; a tuple of more than four types in generic code and for threads; a top-level value that fits any type; and an `Atomic`
+for the runtime.
 
 ### The prompt
 
@@ -115,7 +117,9 @@ All threads share the linear memory, but each has a heap of its own: lists of fr
 2. **Then, sharing without a copy**, as the table above says, only if a measurement shows that the copy matters. It needs
    atomic counts for what several threads use.
 
-What a lock guards stays in the memory as well. Who holds the lock owns it.
+Step 1 is built. For the host, such a value is a number, so starting, waiting, stopping and the order of locks are the code
+of today. What a lock guards is such a copy, too. `Lock.read` copies it once more, as something of it can still be in use
+when another thread has the lock. If a call on a thread fails, the copies for it stay until the program ends.
 
 ## What would stop it
 

@@ -60,6 +60,10 @@ namespace endo::runtime
 /// from memoryModule() and heapModule().
 [[nodiscard]] std::span<std::byte const> countedBuffersModule() noexcept;
 
+/// What programs with threads need if their values are counted: module/countedThreads.wat. It imports from
+/// threadsModule(), countedModule() and heapModule().
+[[nodiscard]] std::span<std::byte const> countedThreadsModule() noexcept;
+
 /// What the build made of these modules as machine code.
 enum class Precompilation : uint8_t
 {

@@ -257,6 +257,13 @@ class ModuleContext
     /// @return The tables added, by number. They are gone afterwards.
     [[nodiscard]] std::vector<TableDescription> takeTables() noexcept { return std::move(_tables); }
 
+    /// @param key A name for it in the module.
+    /// @param initial Writes its value, the first time.
+    /// @return A constant global that is made once.
+    [[nodiscard]] GlobalRef sharedGlobal(std::string const& key,
+                                         wasm::GlobalType const& type,
+                                         std::function<void(ExpressionBuilder&)> const& initial);
+
     /// @return The number of a function that goes to other threads: 0 for the first one of the module.
     [[nodiscard]] uint32_t addThreadPlace() noexcept { return _threadPlaces++; }
 

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <codegen/Lowering.hpp>
+#include <codegen/ThreadPlaces.hpp>
 
 /// Calls that run functions on other threads, and locks: see "Copies for other threads" and "Threads" in
 /// threads.wat.
@@ -36,14 +37,6 @@ using enum wasm::Opcode;
 
 namespace
 {
-    /// What a function uses from outside.
-    struct Used
-    {
-        /// The locals of the function around it, with their types.
-        std::vector<std::pair<LocalId, TypeId>> locals;
-        std::set<BindingId> values; ///< The values of the top level, also those that other functions use.
-    };
-
     /// Finds what a function uses from outside.
     class UsedFinder
     {
@@ -254,7 +247,7 @@ namespace
         auto& module = lowering.module();
         auto const& tree = module.tree();
         auto const& expr = lowering.expr(function);
-        auto used = UsedFinder { tree }.of(expr);
+        auto used = usedFrom(tree, expr);
 
         auto kinds = Kinds { module };
         for (auto const& [local, type]: used.locals)
@@ -486,6 +479,11 @@ namespace
         { .name = "Thread.serve", .lower = lowerServe },
     });
 } // namespace
+
+Used usedFrom(Tree const& tree, Expr const& function)
+{
+    return UsedFinder { tree }.of(function);
+}
 
 std::span<BuiltinRule const> threadBuiltins() noexcept
 {

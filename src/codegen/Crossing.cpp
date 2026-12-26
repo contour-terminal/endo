@@ -156,6 +156,19 @@ namespace
                           types[type.id]);
     }
 
+    /// Whether a type variable is anywhere in a type.
+    bool hasTypeVariable(TypeTable const& types, TypeId type)
+    {
+        if (std::holds_alternative<TypeVariable>(types[type]))
+            return true;
+        if (auto const* const function = std::get_if<FunctionType>(&types[type]))
+            return hasTypeVariable(types, function->parameter) || hasTypeVariable(types, function->result);
+        if (auto const* const cell = std::get_if<RefType>(&types[type]))
+            return hasTypeVariable(types, cell->value);
+        return std::ranges::any_of(partsOf(types, { .id = type, .around = nullptr }),
+                                   [&](Bound const& part) { return hasTypeVariable(types, part.id); });
+    }
+
     /// Whether a type has a type variable of the function under construction inside.
     bool hasOpenParts(TypeTable const& types, Bound const& type)
     {
@@ -198,10 +211,12 @@ namespace
             tree.types()[type.id]);
     }
 
+    /// Whether the runtime of today has the values of a type in another way than the counted ones.
     bool isBuffer(Type const& type)
     {
         auto const* const named = std::get_if<NamedType>(&type);
-        return named != nullptr && named->module == BuiltinModule && named->name == "Buffer";
+        return named != nullptr && named->module == BuiltinModule
+               && (named->name == "Buffer" || named->name == "Atomic");
     }
 
     /// Whether values of a type can cross.
@@ -231,7 +246,7 @@ namespace
     {
         auto const bound = resolved(types, type);
         if (!bound.variable && isBuffer(types[bound.id]))
-            throw NotCountedYet { "not supported yet: values of type Buffer for the runtime" };
+            throw NotCountedYet { "not supported yet: a Buffer or Atomic for the runtime" };
         auto const withParts = [&](std::string_view name) {
             auto text = std::format("{}<", name);
             for (auto const& part: partsOf(types, bound))
@@ -307,6 +322,7 @@ namespace
             }
             if (counted.runtimeType == HostNumber)
             {
+                requireHostNumber();
                 auto const form =
                     opaqueForm(_module, std::get<NamedType>(_module.tree().types()[_type.id]).name);
                 pushGlobal(_module.objects().descriptor(form));
@@ -335,6 +351,7 @@ namespace
             push();
             if (counted.runtimeType == HostNumber)
             {
+                requireHostNumber();
                 auto const form =
                     opaqueForm(_module, std::get<NamedType>(_module.tree().types()[_type.id]).name);
                 _code.emit(RefCast, refTo(form.layout.type));
@@ -401,6 +418,12 @@ namespace
             else
                 copier.countParts(code.parameter(0));
             return code.ref();
+        }
+
+        void requireHostNumber() const
+        {
+            if (isBuffer(_module.tree().types()[_type.id]))
+                throw NotCountedYet { "not supported yet: a Buffer or Atomic for the runtime" };
         }
 
         void pushGlobal(std::expected<GlobalRef, CompileError> const& global)
@@ -721,11 +744,185 @@ namespace
         return code.ref();
     }
 
+    /// How the runtime of today has a slot.
+    constexpr auto SlotAsNumber =
+        Representation { .layout = Layout::Unboxed, .value = wasm::I64, .runtimeType = "box_i64" };
+
+    /// Pushes the argument of a function with counted values.
+    /// @param value Where the runtime has put it.
+    /// @return How it looks.
+    Representation pushArgument(Lowering& body, TypeId type, Local value, Bridge bridge)
+    {
+        auto& module = body.module();
+        auto& code = body.code();
+        auto const representation = representationFor(body, type);
+        auto const pushSlot = [&](Representation const& wanted) {
+            changeRepresentation(module, code, GenericRepresentation, SlotAsNumber);
+            changeRepresentation(module, code, SlotRepresentation, wanted);
+        };
+        switch (bridge)
+        {
+            case Bridge::Runtime: {
+                auto copier = copierOf(body, type);
+                copier.count([&] { code.emit(LocalGet, value); });
+                return copier.representation();
+            }
+            case Bridge::Thread:
+                // `Thread.both` gives the `unit` of the runtime, which is no slot.
+                if (representation.layout == Layout::Nothing)
+                    return representation;
+                code.emit(LocalGet, value);
+                pushSlot(representation);
+                return representation;
+            case Bridge::Next: return Representation {}; // `unit`
+            case Bridge::LockRead: {
+                if (representation.layout == Layout::Nothing)
+                    return representation;
+                auto const lent = code.temporary(representation.value);
+                code.emit(LocalGet, value);
+                pushSlot(representation);
+                code.emit(LocalSet, lent);
+                // The lock can go to another thread while something of it is still used here.
+                pushCopy(body, type, representation, lent.local());
+                changeRepresentation(module, code, SlotRepresentation, representation);
+                return representation;
+            }
+            case Bridge::LockChange: break;
+        }
+        auto const content =
+            std::array { representationFor(body, std::get<RefType>(module.tree().types()[type]).value) };
+        pushObject(body, 0, content, [&](std::size_t) {
+            auto const cell = module.runtimeType("ref");
+            code.emit(LocalGet, value);
+            code.emit(RefCast, refTo(cell));
+            code.emit(StructGet, cell, uint32_t { 0 });
+            pushSlot(content.front());
+        });
+        return representation;
+    }
+
+    /// Gives the object in a slot another user.
+    void keepSlot(Lowering& body, Local slot)
+    {
+        auto const object = body.code().temporary(wasm::I32);
+        body.code().emit(LocalGet, slot);
+        changeRepresentation(body.module(), body.code(), SlotRepresentation, CountedRepresentation);
+        body.code().emit(LocalSet, object);
+        keep(body, object);
+    }
+
+    /// Puts a copy of what a function has left in its cell into that of the runtime, and ends the cell.
+    /// @param type The type of the cell.
+    /// @param target The cell of the runtime.
+    /// @param slot The one of the function.
+    void giveBack(Lowering& body, TypeId type, Local target, Local slot)
+    {
+        auto& module = body.module();
+        auto& code = body.code();
+        auto const inside = std::get<RefType>(module.tree().types()[type]).value;
+        auto const representation = representationFor(body, inside);
+        auto const cell = code.temporary(wasm::I32);
+        code.emit(LocalGet, slot);
+        changeRepresentation(module, code, SlotRepresentation, CountedRepresentation);
+        code.emit(LocalSet, cell);
+        auto content = std::optional<Temporary> {};
+        if (representation.layout != Layout::Nothing)
+        {
+            content.emplace(code.temporary(representation.value));
+            code.emit(LocalGet, cell);
+            loadSlot(body, representation, 0);
+            code.emit(LocalSet, *content);
+        }
+        code.emit(LocalGet, target);
+        code.emit(RefCast, refTo(module.runtimeType("ref")));
+        pushCopy(body, inside, representation, content ? std::optional { content->local() } : std::nullopt);
+        changeRepresentation(module, code, SlotAsNumber, GenericRepresentation);
+        code.emit(StructSet, module.runtimeType("ref"), uint32_t { 0 });
+        release(body, cell);
+    }
+
+    /// Pushes an option of today: `Some` with a slot, or something else if there is no value.
+    void pushNext(Lowering& body, TypeId type, Local option)
+    {
+        auto& module = body.module();
+        auto& code = body.code();
+        auto const inside = std::get<OptionType>(module.tree().types()[type]).value;
+        auto const representation = representationFor(body, inside);
+        auto const some = [&] {
+            auto const scope = ModeScope { module, ValueMode::Island };
+            return formsOf(module, type).front();
+        }();
+        auto const descriptor = module.objects().descriptor(some);
+        if (!descriptor)
+            throw NotCountedYet { descriptor.error().message };
+        code.emit(LocalGet, option);
+        code.constI32(static_cast<int32_t>(FirstAddress));
+        code.emit(I32LtU);
+        code.ifElse(
+            GenericValue,
+            [&] { changeRepresentation(module, code, Representation {}, GenericRepresentation); },
+            [&] {
+                auto value = std::optional<Temporary> {};
+                if (representation.layout != Layout::Nothing)
+                {
+                    value.emplace(code.temporary(representation.value));
+                    code.emit(LocalGet, option);
+                    loadSlot(body, representation, 0);
+                    code.emit(LocalSet, *value);
+                }
+                code.emit(GlobalGet, *descriptor);
+                pushCopy(
+                    body, inside, representation, value ? std::optional { value->local() } : std::nullopt);
+                changeRepresentation(module, code, SlotAsNumber, GenericRepresentation);
+                code.emit(StructNew, some.layout.type);
+            });
+    }
+
+    /// Replaces the slot on the stack, which a function has given, with what the runtime gets.
+    void convertResult(Lowering& body, TypeId type, Bridge bridge)
+    {
+        auto& module = body.module();
+        auto& code = body.code();
+        if (bridge == Bridge::LockRead || bridge == Bridge::LockChange)
+        {
+            changeRepresentation(module, code, SlotAsNumber, GenericRepresentation);
+            return;
+        }
+        auto const counted = representationFor(body, type);
+        changeRepresentation(module, code, SlotRepresentation, counted);
+        auto result = std::optional<Temporary> {};
+        if (counted.layout != Layout::Nothing)
+        {
+            result.emplace(code.temporary(counted.value));
+            code.emit(LocalSet, *result);
+        }
+        if (bridge == Bridge::Thread)
+        {
+            pushCopy(body, type, counted, result ? std::optional { result->local() } : std::nullopt);
+            changeRepresentation(module, code, SlotAsNumber, GenericRepresentation);
+        }
+        else if (bridge == Bridge::Next)
+        {
+            pushNext(body, type, *result);
+        }
+        else if (!result)
+        {
+            changeRepresentation(module, code, counted, GenericRepresentation);
+        }
+        else
+        {
+            copierOf(body, type).collect([&] { code.emit(LocalGet, *result); });
+        }
+        if (result)
+            release(body, counted, *result);
+    }
+
     /// Writes the code of a function value of today that calls one with counted values.
     /// @param wrapper Its type: a function value with the other one and the descriptions behind the usual
     /// fields.
     /// @param descriptions How many descriptions there are.
-    FunctionRef addWrapperCode(ModuleContext& module, TypeId type, TypeRef wrapper, std::size_t descriptions)
+    FunctionRef addWrapperCode(
+        ModuleContext& module, TypeId type, TypeRef wrapper, std::size_t descriptions, Bridge bridge)
     {
         auto const& types = module.tree().types();
         auto const arity = arityOf(types, type);
@@ -758,28 +955,21 @@ namespace
         for (auto const index: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(arity)))
         {
             auto const& curried = std::get<FunctionType>(types[rest]);
-            auto copier = copierOf(body, curried.parameter);
-            copier.count([&] { code.emit(LocalGet, code.parameter(index + 1)); });
-            changeRepresentation(module, code, copier.representation(), SlotRepresentation);
+            auto const argument = pushArgument(body, curried.parameter, code.parameter(index + 1), bridge);
+            changeRepresentation(module, code, argument, SlotRepresentation);
             slots.push_back(code.temporary(wasm::I64));
             code.emit(LocalSet, slots.back());
-            given.emplace_back(copier.representation(), slots.back().local());
+            given.emplace_back(argument, slots.back().local());
             rest = curried.result;
         }
+        // The cell belongs to the call, and what is in it then goes back to the lock.
+        if (bridge == Bridge::LockChange)
+            keepSlot(body, slots.front());
         callFunctionValue(body, function, given, CallPosition::Inner);
 
-        auto copier = copierOf(body, rest);
-        auto const counted = copier.representation();
-        changeRepresentation(module, code, SlotRepresentation, counted);
-        if (counted.layout == Layout::Nothing)
-        {
-            changeRepresentation(module, code, counted, GenericRepresentation);
-            return code.ref();
-        }
-        auto const result = code.temporary(counted.value);
-        code.emit(LocalSet, result);
-        copier.collect([&] { code.emit(LocalGet, result); });
-        release(body, counted, result);
+        if (bridge == Bridge::LockChange)
+            giveBack(body, std::get<FunctionType>(types[type]).parameter, code.parameter(1), slots.front());
+        convertResult(body, rest, bridge);
         return code.ref();
     }
 
@@ -793,27 +983,9 @@ namespace
         auto const arity = arityOf(module.tree().types(), type);
         if (functions == nullptr || arity > MostSeparateArguments)
             throw NotCountedYet { "not supported yet: values of type fun for the runtime" };
-        auto const descriptions = lowering.descriptions();
-        auto const field = [](wasm::ValueType const& value) {
-            return wasm::FieldType { .storage = { .value = value }, .mutability = wasm::Mutability::Const };
-        };
-        // The first two are those of `$function`.
-        auto structure = wasm::StructType { .fields = { field(wasm::I32), field(wasm::NonNullFuncRef) } };
-        structure.fields.insert(structure.fields.end(), 1 + descriptions.size(), field(wasm::I32));
-        auto const wrapper = module.builder().internType(wasm::SubType {
-            .finality = wasm::Finality::Final,
-            .supertype = std::to_underlying(module.runtimeType("function")),
-            .composite = std::move(structure),
-        });
-        auto const written = addWrapperCode(module, type, wrapper, descriptions.size());
         auto& function = functions->given.emplace_back(code.temporary(wasm::I32));
         code.emit(LocalSet, function);
-        code.constI32(static_cast<int32_t>(arity));
-        code.emit(RefFunc, written);
-        code.emit(LocalGet, function);
-        for (auto const description: descriptions)
-            code.emit(LocalGet, description);
-        code.emit(StructNew, wrapper);
+        pushBridge(lowering, type, function, Bridge::Runtime);
     }
 
     /// Writes what becomes of the function values that a call has handed to the runtime, behind that call.
@@ -864,6 +1036,80 @@ namespace
         changeRepresentation(module, code, GenericRepresentation, collected);
     }
 } // namespace
+
+void pushBridge(Lowering& lowering, TypeId type, Local function, Bridge bridge)
+{
+    auto& module = lowering.module();
+    auto& code = lowering.code();
+    auto const descriptions = lowering.descriptions();
+    auto const field = [](wasm::ValueType const& value) {
+        return wasm::FieldType { .storage = { .value = value }, .mutability = wasm::Mutability::Const };
+    };
+    // The first two are those of `$function`.
+    auto structure = wasm::StructType { .fields = { field(wasm::I32), field(wasm::NonNullFuncRef) } };
+    structure.fields.insert(structure.fields.end(), 1 + descriptions.size(), field(wasm::I32));
+    auto const wrapper = module.builder().internType(wasm::SubType {
+        .finality = wasm::Finality::Final,
+        .supertype = std::to_underlying(module.runtimeType("function")),
+        .composite = std::move(structure),
+    });
+    auto const written = addWrapperCode(module, type, wrapper, descriptions.size(), bridge);
+    code.constI32(static_cast<int32_t>(arityOf(module.tree().types(), type)));
+    code.emit(RefFunc, written);
+    code.emit(LocalGet, function);
+    for (auto const description: descriptions)
+        code.emit(LocalGet, description);
+    code.emit(StructNew, wrapper);
+}
+
+void pushCopy(Lowering& lowering,
+              TypeId type,
+              Representation const& representation,
+              std::optional<Local> value)
+{
+    auto& code = lowering.code();
+    auto& module = lowering.module();
+    auto const pushSlot = [&] {
+        if (value)
+            code.emit(LocalGet, *value);
+        changeRepresentation(module, code, representation, SlotRepresentation);
+    };
+    if (!canHaveUsers(representation))
+    {
+        pushSlot();
+        return;
+    }
+    pushDescription(lowering, type);
+    pushSlot();
+    auto const copied =
+        module.countedFunction("copied", { .params = { wasm::I32, wasm::I64 }, .results = { wasm::I64 } });
+    lowering.countdown().call([&] { code.emit(Call, copied); });
+}
+
+void requireClosed(Lowering& lowering, TypeId type)
+{
+    if (hasTypeVariable(lowering.module().tree().types(), type))
+        throw NotCountedYet { "not supported yet: threads in generic code" };
+}
+
+void replaceWithCollected(Lowering& lowering, TypeId type)
+{
+    toCollected(lowering, type);
+}
+
+void replaceWithCounted(Lowering& lowering, TypeId type)
+{
+    auto& module = lowering.module();
+    auto& code = lowering.code();
+    auto const collected = [&] {
+        auto const scope = ModeScope { module, ValueMode::Island };
+        return representationFor(lowering, type);
+    }();
+    auto const value = code.temporary(GenericValue);
+    changeRepresentation(module, code, collected, GenericRepresentation);
+    code.emit(LocalSet, value);
+    copierOf(lowering, type).count([&] { code.emit(LocalGet, value); });
+}
 
 CopyFunctions copyFunctionsOf(ModuleContext& module, TypeId example, std::size_t parts)
 {

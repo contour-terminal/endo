@@ -26,6 +26,7 @@
 #include <codegen/Lowering.hpp>
 #include <codegen/Numbers.hpp>
 #include <codegen/Objects.hpp>
+#include <codegen/ThreadPlaces.hpp>
 #include <codegen/TypeDescriptions.hpp>
 
 namespace endo::codegen
@@ -2154,44 +2155,66 @@ namespace
 
         std::string_view name;   ///< The built-in.
         std::string_view import; ///< Its name in the module.
-        /// The argument that is an element, which it takes over. It only looks at all the others.
-        std::optional<std::size_t> element;
+        /// The arguments that are elements, which it takes over, the first one in the lowest bit. It only
+        /// looks at all the others.
+        uint8_t elements = 0;
         bool makesBuffer = false; ///< Whether it also gets how the elements are, as it makes a buffer.
         Gives gives = Gives::Nothing;
     };
 
     constexpr auto BufferFunctions = std::to_array<BufferFunction>({
+        { .name = "Atomic.change",
+          .import = "atomic_change",
+          .elements = 0,
+          .gives = BufferFunction::Gives::Element },
+        { .name = "Atomic.exchange",
+          .import = "atomic_exchange",
+          .elements = 0b010,
+          .gives = BufferFunction::Gives::Element },
+        { .name = "Atomic.get",
+          .import = "atomic_get",
+          .elements = 0,
+          .gives = BufferFunction::Gives::Element },
+        { .name = "Atomic.make",
+          .import = "atomic_make",
+          .elements = 0b001,
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Atomic.replace",
+          .import = "atomic_replace",
+          .elements = 0b110,
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Atomic.set", .import = "atomic_set", .elements = 0b010 },
         { .name = "Buffer.address",
           .import = "address",
-          .element = {},
+          .elements = 0,
           .gives = BufferFunction::Gives::Value },
-        { .name = "Buffer.append", .import = "append", .element = 1 },
-        { .name = "Buffer.extend", .import = "extend", .element = {} },
-        { .name = "Buffer.free", .import = "free", .element = {} },
+        { .name = "Buffer.append", .import = "append", .elements = 0b010 },
+        { .name = "Buffer.extend", .import = "extend", .elements = 0 },
+        { .name = "Buffer.free", .import = "free", .elements = 0 },
         { .name = "Buffer.itemAt",
           .import = "item_at",
-          .element = {},
+          .elements = 0,
           .gives = BufferFunction::Gives::Element },
-        { .name = "Buffer.length", .import = "length", .element = {}, .gives = BufferFunction::Gives::Value },
+        { .name = "Buffer.length", .import = "length", .elements = 0, .gives = BufferFunction::Gives::Value },
         { .name = "Buffer.make",
           .import = "make",
-          .element = 1,
+          .elements = 0b010,
           .makesBuffer = true,
           .gives = BufferFunction::Gives::Value },
         { .name = "Buffer.ofList",
           .import = "of_list",
-          .element = {},
+          .elements = 0,
           .makesBuffer = true,
           .gives = BufferFunction::Gives::Value },
-        { .name = "Buffer.putAt", .import = "put_at", .element = 2 },
+        { .name = "Buffer.putAt", .import = "put_at", .elements = 0b100 },
         { .name = "Buffer.reserve",
           .import = "reserve",
-          .element = {},
+          .elements = 0,
           .gives = BufferFunction::Gives::Value },
-        { .name = "Buffer.shorten", .import = "shorten", .element = {} },
+        { .name = "Buffer.shorten", .import = "shorten", .elements = 0 },
         { .name = "Buffer.toList",
           .import = "to_list",
-          .element = {},
+          .elements = 0,
           .gives = BufferFunction::Gives::Value },
     });
 
@@ -2200,6 +2223,9 @@ namespace
                             CallDirectExpr const& call,
                             BufferFunction const& function)
     {
+        auto const isElement = [&](std::size_t position) {
+            return ((function.elements >> position) & 1) != 0;
+        };
         return evaluate(lowering, expr.children).transform([&](Operands const& operands) {
             auto& code = lowering.code();
             auto& module = lowering.module();
@@ -2210,9 +2236,9 @@ namespace
                 auto const& representation = operands.representations[position];
                 if (value)
                     code.emit(LocalGet, *value);
-                if (function.element == position)
+                if (isElement(position))
                     changeRepresentation(module, code, representation, SlotRepresentation);
-                type.params.push_back(function.element == position ? wasm::I64 : representation.value);
+                type.params.push_back(isElement(position) ? wasm::I64 : representation.value);
             }
             if (function.makesBuffer)
             {
@@ -2229,8 +2255,7 @@ namespace
             if (function.gives == BufferFunction::Gives::Element)
                 changeRepresentation(module, code, SlotRepresentation, result);
             for (auto const& [index, value]: std::views::enumerate(operands.values))
-                if (auto const position = static_cast<std::size_t>(index);
-                    value && function.element != position)
+                if (auto const position = static_cast<std::size_t>(index); value && !isElement(position))
                     release(lowering, operands.representations[position], *value);
         });
     }
@@ -2258,6 +2283,8 @@ namespace
                         lowering.module().countedFunction(
                             row->name, { .params = { wasm::I32 }, .results = { row->result } }));
                 });
+            if (auto lowered = lowerCountedThreads(lowering, expr))
+                return *std::move(lowered);
             auto const buffers = std::span { BufferFunctions };
             if (auto const row = std::ranges::find(buffers, reference->name, &BufferFunction::name);
                 row != buffers.end())

@@ -24,6 +24,7 @@
   (import "heap" "make" (func $make (param i32) (result i32)))
   (import "heap" "keep" (func $keep (param i32)))
   (import "heap" "release" (func $release (param i32)))
+  (import "counted" "apply_1" (func $apply_1 (param i32 i64 i32) (result i64)))
   (import "runtime" "countdown" (global $countdown (mut i32)))
   (import "runtime" "check" (func $check))
 
@@ -253,4 +254,43 @@
 
   (func (export "address") (param $buffer i32) (result i64)
     (i64.load32_u offset=16 (local.get $buffer)))
+
+  ;; ---- Atomic
+  ;;
+  ;; The address of one slot, as a number, whatever the type is: only numbers and `bool` can be in it. Nobody owns it, so its
+  ;; memory is never given back.
+
+  (func (export "atomic_make") (param $value i64) (result i64)
+    (local $address i32)
+    (local.set $address (call $new_block (i64.const 1) (i32.const 3)))
+    (i64.atomic.store (local.get $address) (local.get $value))
+    (i64.extend_i32_u (local.get $address)))
+
+  (func (export "atomic_get") (param $atomic i64) (result i64)
+    (i64.atomic.load (i32.wrap_i64 (local.get $atomic))))
+
+  (func (export "atomic_set") (param $atomic i64) (param $value i64)
+    (i64.atomic.store (i32.wrap_i64 (local.get $atomic)) (local.get $value)))
+
+  (func (export "atomic_exchange") (param $atomic i64) (param $value i64) (result i64)
+    (i64.atomic.rmw.xchg (i32.wrap_i64 (local.get $atomic)) (local.get $value)))
+
+  (func (export "atomic_replace") (param $atomic i64) (param $old i64) (param $new i64) (result i32)
+    (i64.eq
+      (i64.atomic.rmw.cmpxchg (i32.wrap_i64 (local.get $atomic)) (local.get $old) (local.get $new))
+      (local.get $old)))
+
+  (func (export "atomic_change") (param $atomic i64) (param $function i32) (result i64)
+    (local $old i64) (local $new i64)
+    (loop $again
+      (call $count)
+      (local.set $old (i64.atomic.load (i32.wrap_i64 (local.get $atomic))))
+      ;; The call takes over one user.
+      (call $keep (local.get $function))
+      (local.set $new (call $apply_1 (local.get $function) (local.get $old) (i32.const 0)))
+      (br_if $again
+        (i64.ne
+          (i64.atomic.rmw.cmpxchg (i32.wrap_i64 (local.get $atomic)) (local.get $old) (local.get $new))
+          (local.get $old))))
+    (local.get $new))
 )

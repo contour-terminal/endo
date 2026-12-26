@@ -42,6 +42,7 @@ namespace
         WithCases,
         Function, ///< Also of a `ref`, a `lazy` and a `seq`, which cannot be compared either.
         Bigint,
+        Numbers, ///< An object without values, such as a buffer.
     };
 
     /// `find` and `remember` in counted.wat take so many parts.
@@ -144,7 +145,7 @@ namespace
                 [&](NamedType const& named) {
                     // It cannot be compared either.
                     if (named.module == BuiltinModule && named.name == "Buffer")
-                        return Form { .name = "function", .kind = Kind::Function, .parts = {}, .cases = {} };
+                        return Form { .name = "numbers", .kind = Kind::Numbers, .parts = {}, .cases = {} };
                     if (auto const known = representationOf(module, id);
                         known && known->runtimeType == HostNumber)
                         return Form { .name = named.name, .kind = Kind::Signed, .parts = {}, .cases = {} };

@@ -558,6 +558,18 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "later\n    println (both $\"r{n}\" \"s\")\n    let adders: list<(i64 -> i64)> = mapAll [] (fun "
              "a -> fun b -> a * 10 + b) [n; 2]\n    for add in adders do println (add 5)\ng 2\nprintln (join "
              "(mapAll [] (later \"t\") [\"u\"; \"v\"]))\n"),
+        // Threads and locks, which run here without any other thread.
+        with(Generic,
+             "let f (n: i64): str =\n    let kept = [$\"k{n}\"; \"x\"]\n    let all = Thread.map (fun s -> "
+             "$\"{s}{join kept}\") [$\"a{n}\"; $\"b{n}\"; \"c\"]\n    let (left, right) = Thread.both (fun "
+             "() -> kept) (fun () -> n + 1)\n    Thread.each (fun (s: str) -> ()) kept\n    $\"{join "
+             "all}{join left}{right}{join kept}\"\nprintln (f 1)\nprintln (f 2)\n"),
+        with(Generic,
+             "let f (n: i64): str =\n    let names = Lock.make [$\"a{n}\"]\n    let count = Lock.change "
+             "names (fun (xs: mut list<str>) ->\n        xs <- $\"b{n}\" :: xs\n        n)\n    let seen = "
+             "Lock.read names (fun xs -> xs)\n    let again = Lock.read names (fun xs -> join xs)\n    "
+             "Lock.change names (fun (xs: mut list<str>) -> xs <- [])\n    $\"{count}{join "
+             "seen}{again}\"\nprintln (f 1)\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
@@ -640,10 +652,7 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
-    CHECK_THAT(run("let f (x: Lock<i64>): i64 = 1\nprintln 1\n", counted).output,
-               Catch::Matchers::StartsWith("not supported yet"));
-    CHECK_THAT(run("let f (s: Lock<i64>): i64 = 1\nprintln 1\n", counted).output,
-               Catch::Matchers::StartsWith("not supported yet"));
+    CHECK_THAT(run("println (ref 1)\n", counted).output, Catch::Matchers::StartsWith("not supported yet"));
 }
 
 // Only if it is asked for by its name, in a release build on a quiet machine.
