@@ -6,9 +6,11 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include <codegen/DebugTables.hpp>
+#include <debugger/CountedReader.hpp>
 #include <debugger/ShortText.hpp>
 #include <isoline/api/Roots.hpp>
 #include <isoline/debug/PausedGuest.hpp>
@@ -31,12 +33,16 @@ struct TypeOfValue
     typedtree::TypeId id {};                      ///< The type in there.
 };
 
-/// A value that has parts to look at. It keeps the value alive, so it has to go before the program goes on.
-struct ValueWithParts
+/// A collected value that has parts to look at. It keeps the value alive, so it has to go before the program
+/// goes on.
+struct CollectedWithParts
 {
     std::shared_ptr<isoline::api::OwnedRoot> object; ///< Never null.
     std::optional<TypeOfValue> type;                 ///< Nothing if it is not known.
 };
+
+/// A value that has parts to look at. A counted one is only alive until the program goes on.
+using ValueWithParts = std::variant<CollectedWithParts, CountedValue>;
 
 /// A variable, or a part of a value.
 struct ShownValue
@@ -111,7 +117,16 @@ class Values
     /// @return The parts.
     [[nodiscard]] std::vector<ShownValue> parts(ValueWithParts const& value, uint32_t first, uint32_t count);
 
+    /// @param value A string.
+    /// @param most How many bytes are wanted at most.
+    /// @return Its start; nothing if it is none, or cannot be read.
+    [[nodiscard]] std::optional<std::string> stringOf(RawValue const& value, std::size_t most);
+
   private:
+    [[nodiscard]] std::vector<ShownValue> collectedParts(CollectedWithParts const& value,
+                                                         uint32_t first,
+                                                         uint32_t count);
+
     isoline::debug::PausedGuest* _guest; ///< Never null.
     runtime::DebugAccess const* _access; ///< Never null.
 };

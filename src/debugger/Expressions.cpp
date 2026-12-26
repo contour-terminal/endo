@@ -285,6 +285,14 @@ namespace
             return std::nullopt;
         return BindingId { static_cast<uint32_t>(found - bindings.begin()) };
     }
+
+    /// Whether a type has a type variable in it.
+    [[nodiscard]] bool hasVariable(TypeTable const& types, TypeId id)
+    {
+        return std::holds_alternative<TypeVariable>(types[id])
+               || std::ranges::any_of(partsOf(types[id]),
+                                      [&](TypeId part) { return hasVariable(types, part); });
+    }
 } // namespace
 
 std::filesystem::path identityOf(std::filesystem::path const& file)
@@ -397,7 +405,17 @@ ExpressionCompiler::Result ExpressionCompiler::make(ExpressionPlace const& where
         if (!comparison.isSame(name.id, param.type))
             return std::unexpected { std::format("the type of '{}' has no name in this file", name.name) };
 
-    auto question = codegen::compileQuestion(tree, *function);
+    // Code for counted values gets the types that variables stand for from its caller, and nobody knows them
+    // here.
+    if (tables.isCounted)
+        for (auto const& [name, param]: std::views::zip(*names, definition->params))
+            if (hasVariable(tree.types(), param.type))
+                return std::unexpected { std::format(
+                    "the type of '{}' is only known while the program runs, which is not supported yet",
+                    name.name) };
+
+    auto question = codegen::compileQuestion(
+        tree, *function, tables.isCounted ? codegen::ValueMemory::Counted : codegen::ValueMemory::Collected);
     if (!question)
         return std::unexpected { std::move(question).error().message };
 

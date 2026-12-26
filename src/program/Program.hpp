@@ -95,6 +95,7 @@ struct Libraries
 /// @param interrupts Where the program looks for Ctrl-C.
 /// @param proofs What has to be proven. What is not is a mistake, and then there is no program.
 /// @param interrupts Where the program asks for Ctrl-C. The library always does so only in long runs.
+/// @param end When variables let go of counted values.
 /// @return The program, or why there is none.
 [[nodiscard]] std::expected<Program, Rejection> compile(
     std::filesystem::path const& path,
@@ -103,7 +104,8 @@ struct Libraries
     Libraries libraries,
     frontend::EffectChecks effects = frontend::DefaultEffectChecks,
     codegen::InterruptChecks interrupts = codegen::InterruptChecks::InLongRuns,
-    ProofRequest const& proofs = {});
+    ProofRequest const& proofs = {},
+    codegen::ValueEnd end = codegen::ValueEnd::WithLastUse);
 
 /// Makes a program of compiled modules.
 /// @param modules The modules in the order in which they run.

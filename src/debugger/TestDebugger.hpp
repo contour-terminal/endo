@@ -152,6 +152,14 @@ inline constexpr auto File = std::string_view { "/work/program.endo" };
 inline constexpr auto OtherFile = std::string_view { "/work/other.endo" };
 #endif
 
+/// @return Where the programs of the tests keep their values: counted if the environment says so.
+[[nodiscard]] inline codegen::ValueMemory memoryOfTests()
+{
+    auto const variables = core::platform::nativeProcessEnvironment();
+    return variables->get("ENDO_TEST_MEMORY") == "counted" ? codegen::ValueMemory::Counted
+                                                           : codegen::ValueMemory::Collected;
+}
+
 /// What programs run on, and who hears of them.
 struct World
 {
@@ -171,8 +179,9 @@ struct World
                                           .files = files,
                                           .endoProgram = "endo",
                                           .stepsOfExpressions = stepsOfExpressions } };
-        return launcher.launch({ .program = file, .arguments = {}, .moduleFolders = {}, .stopAtStart = stop },
-                               events);
+        return launcher.launch(
+            { .program = file, .arguments = {}, .moduleFolders = {}, .stopAtStart = stop, .memory = memory },
+            events);
     }
 
     core::platform::testing::InMemoryFileSystem files;
@@ -180,6 +189,7 @@ struct World
         core::platform::nativeProcessEnvironment();
     std::unique_ptr<core::platform::WorkingDirectory> directory = core::platform::nativeWorkingDirectory();
     Listener events;
+    codegen::ValueMemory memory = memoryOfTests();
     uint64_t stepsOfExpressions = 300'000; ///< Few, as the engine is slow with its checks on.
 };
 

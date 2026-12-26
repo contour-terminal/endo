@@ -75,8 +75,16 @@ class CountedReader
     /// @param memory The memory of the program. Must outlive this object.
     explicit CountedReader(IValueMemory& memory) noexcept: _memory { &memory } {}
 
+    /// @return The type as Endo writes it, as far as it is known what its variables stand for.
+    [[nodiscard]] static std::string typeOf(TypeInScope const& type);
+
     /// @return The value as `println` shows it, but strings in quotes, and not longer than MaxValueLength.
     [[nodiscard]] std::string textOf(CountedValue const& value);
+
+    /// @param address Where a string is.
+    /// @param most How many bytes are wanted at most.
+    /// @return Its start, as it is; nothing if it cannot be read.
+    [[nodiscard]] std::optional<std::string> stringAt(uint32_t address, std::size_t most);
 
     /// @param value A value.
     /// @param first The first part wanted, counted from 0.

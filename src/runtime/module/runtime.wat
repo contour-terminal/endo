@@ -163,7 +163,7 @@
   ;; longer one that came before all cleanup. 0 while the program runs normally.
   (global $cleanup_started (mut i32) (i32.const 0))
   ;; 1 while a debugger evaluates something in the paused program: see `begin_look`.
-  (global $looking (mut i32) (i32.const 0))
+  (global $looking (export "looking") (mut i32) (i32.const 0))
   ;; What `begin_look` has set aside.
   (global $kept_countdown (mut i32) (i32.const 0))
   (global $kept_cleaning (mut i32) (i32.const 0))

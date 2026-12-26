@@ -7,6 +7,7 @@
 #include <utility>
 
 #include <codegen/Compiler.hpp>
+#include <codegen/CountedValues.hpp>
 #include <debugger/DebuggedProgram.hpp>
 #include <frontend/check/Modules.hpp>
 #include <isoline/api/Roots.hpp>
@@ -79,13 +80,19 @@ std::expected<std::unique_ptr<IDebugSession>, std::vector<std::string>> DebugLau
     auto sources = std::make_unique<KeptSources>(_surroundings.files, options.moduleFolders);
     sources->keep(path, *source);
     // Who ends a stopped program does not want the next line to run.
+    auto& collected = program::EmbeddedLibrary::instance();
+    auto const libraries = options.memory == codegen::ValueMemory::Counted
+                               ? program::Libraries { program::EmbeddedLibrary::counted(), collected }
+                               : program::Libraries { collected };
+    // A variable is shown until its block ends, also if nobody uses it any more.
     auto program = program::compile(path,
                                     *std::move(source),
                                     *sources,
-                                    program::EmbeddedLibrary::instance(),
+                                    libraries,
                                     frontend::DefaultEffectChecks,
                                     codegen::InterruptChecks::Everywhere,
-                                    { .choice = {}, .solver = verifier::openInstalledSolver });
+                                    { .choice = {}, .solver = verifier::openInstalledSolver },
+                                    codegen::ValueEnd::WithItsName);
     if (!program)
         return std::unexpected { program.error().diagnostics | std::views::transform(program::toLine)
                                  | std::ranges::to<std::vector>() };
@@ -93,7 +100,8 @@ std::expected<std::unique_ptr<IDebugSession>, std::vector<std::string>> DebugLau
     sources->close();
 
     // An expression can use a part of the library that the program does not.
-    auto library = program::wholeLibrary(program::EmbeddedLibrary::instance());
+    auto const isCounted = program->modules.back().debug.isCounted;
+    auto library = program::wholeLibrary(isCounted ? program::EmbeddedLibrary::counted() : collected);
     if (!library)
         return refused(std::move(library).error());
     program->library = *std::move(library);
@@ -380,6 +388,9 @@ std::expected<Variable, std::string> DebuggedProgram::evaluate(uint32_t frame, s
         auto const scope = isoline::api::RootScope { guest.store() };
         auto& what = **compiled;
         answer = compute(guest, index, what).transform([&](RawValue const& value) {
+            // Its parts can be looked at until the program goes on.
+            if (codegen::isCountedType(what.runtimeType))
+                _results.push_back(value);
             return asVariable(
                 Values { guest, *_access }.show(std::string { expression },
                                                 { .tables = &what.module->compiled().debug, .id = what.type },
@@ -513,8 +524,8 @@ std::optional<Stop> DebuggedProgram::reach(debug::PausedGuest& guest, CountedChe
     if (check.messages.empty())
         return stop({});
     auto const text = computeFor(check.messages).and_then([&](RawValue const& value) {
-        auto const* const reference = value ? std::get_if<isoline::api::Ref>(&*value) : nullptr;
-        auto written = reference != nullptr ? runtime::readText(guest.store(), *reference) : std::nullopt;
+        auto written = Values { guest, *_access }.stringOf(value, MaxMessageLength);
+        release(guest, value);
         return written ? std::expected<std::string, std::string> { *std::move(written) }
                        : std::unexpected { std::string { "it is no text" } };
     });
@@ -540,14 +551,18 @@ std::expected<RawValue, std::string> DebuggedProgram::compute(debug::PausedGuest
     };
 
     auto arguments = std::vector<isoline::api::Value> {};
+    auto shared = std::vector<isoline::api::Value> {}; // the function takes over counted ones
     for (auto const& [variable, value]: expression.arguments)
     {
         auto const raw = variable != nullptr ? values.valueOf(frame, tables, *variable)
                                              : values.valueOf(stands.instance, tables, *value, main);
         if (!raw)
             return missing(variable != nullptr ? variable->name : value->name);
-        if (*raw)
-            arguments.push_back(**raw);
+        if (!*raw)
+            continue;
+        arguments.push_back(**raw);
+        if (codegen::isCountedType(variable != nullptr ? variable->runtimeType : value->runtimeType))
+            shared.push_back(**raw);
     }
     if (!expression.instance)
     {
@@ -570,6 +585,10 @@ std::expected<RawValue, std::string> DebuggedProgram::compute(debug::PausedGuest
     auto const function = expression.instance->function(codegen::QuestionName);
     if (!function)
         return std::unexpected { std::string { "it cannot be called" } };
+    auto const heap = shared.empty() ? std::nullopt : _access->heap();
+    for (auto const& argument: shared)
+        if (!heap || !guest.call(heap->keep, std::span { &argument, 1 }, {}, BudgetAround))
+            return std::unexpected { std::string { "it cannot be called" } };
     auto results = std::vector<isoline::api::Value>(expression.hasResult ? 1 : 0);
     auto problem = std::string {};
     _session->undisturbed(PatienceForExpressions, [&] {
@@ -666,6 +685,8 @@ debug::Resume DebuggedProgram::show(debug::PausedGuest& guest, Stop const& stop)
         break;
     }
     forgetVariables();
+    for (auto const& result: std::exchange(_results, {}))
+        release(guest, result);
     _phase = Phase::Running;
     applyBreakpoints();
     if (_isEndWanted)
@@ -774,6 +795,14 @@ VariablesId DebuggedProgram::remember(VariablesGroup group)
 {
     _groups.push_back(std::move(group));
     return static_cast<VariablesId>(_firstGroup + static_cast<uint32_t>(_groups.size()) - 1);
+}
+
+void DebuggedProgram::release(debug::PausedGuest& guest, RawValue const& value) const
+{
+    if (!value || !std::holds_alternative<isoline::api::I32>(*value))
+        return;
+    if (auto const heap = _access->heap())
+        std::ignore = guest.call(heap->release, std::span { &*value, 1 }, {}, BudgetAround);
 }
 
 void DebuggedProgram::forgetVariables()

@@ -1350,7 +1350,20 @@ DebugAccess Session::debugAccess() const
              .countdown = runtime.global("countdown").value(),
              .askEverywhere = runtime.global("ask_everywhere").value(),
              .beginLook = runtime.function("begin_look").value(),
-             .endLook = runtime.function("end_look").value() };
+             .endLook = runtime.function("end_look").value(),
+             .readMemory =
+                 [state = _state.get()](uint32_t address, std::span<std::byte> into) {
+                     auto const shared = state->memory->get(state->engine);
+                     return shared && shared->read(address, into).has_value();
+                 },
+             .heap = [state = _state.get()]() -> std::optional<HeapFunctions> {
+                 auto const* const heap = state->connect(RuntimePart::Heap);
+                 auto const keep = heap != nullptr ? heap->function("keep") : std::nullopt;
+                 auto const release = heap != nullptr ? heap->function("release") : std::nullopt;
+                 if (!keep || !release)
+                     return std::nullopt;
+                 return HeapFunctions { .keep = *keep, .release = *release };
+             } };
 }
 
 std::expected<api::Instance, std::string> Session::instantiateBeside(SharedModule const& module)

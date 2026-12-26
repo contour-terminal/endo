@@ -460,6 +460,7 @@ namespace
         auto const& tree = module.tree();
         auto& builder = module.builder();
         auto tables = DebugTables { .types = tree.types(), .variables = {}, .values = {}, .main = 0 };
+        tables.isCounted = module.isCounted();
 
         // The code of an owner is written in one go.
         auto known = std::map<typedtree::LocalId, SourceLocal> {};
@@ -673,14 +674,14 @@ std::expected<CompiledModule, CompileError> compile(typedtree::Tree const& tree,
 
 std::expected<CompiledModule, CompileError> compileCounted(typedtree::Tree const& tree,
                                                            typedtree::ProofTable const& proofs,
-                                                           ValueEnd end)
+                                                           ValueEnd end,
+                                                           InterruptChecks interrupts)
 {
     // The search for last uses relies on a valid tree, too.
     return requireValid(tree)
         .and_then([&] { return lastUsesOf(tree, end); })
         .and_then([&](LastUses lastUses) {
-            return compileWith(
-                tree, proofs, InterruptChecks::InLongRuns, [](ModuleContext&) {}, std::move(lastUses));
+            return compileWith(tree, proofs, interrupts, [](ModuleContext&) {}, std::move(lastUses));
         });
 }
 
@@ -690,25 +691,36 @@ std::string questionValueName(typedtree::BindingId binding)
 }
 
 std::expected<Question, CompileError> compileQuestion(typedtree::Tree const& tree,
-                                                      typedtree::BindingId function)
+                                                      typedtree::BindingId function,
+                                                      ValueMemory memory)
 {
     auto result = Representation {};
-    return compileWith(tree,
-                       {},
-                       InterruptChecks::InLongRuns,
-                       [&](ModuleContext& module) {
-                           auto const& target = module.function(function);
-                           module.builder().exportAs(QuestionName, target.function);
-                           result = target.result;
-                           for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))
-                           {
-                               auto const id = typedtree::BindingId { static_cast<uint32_t>(index) };
-                               if (!std::holds_alternative<typedtree::Value>(binding.definition))
-                                   continue;
-                               if (auto const global = module.value(id).global())
-                                   module.builder().exportAs(questionValueName(id), *global);
-                           }
-                       })
+    auto lastUses = std::optional<LastUses> {};
+    if (memory == ValueMemory::Counted)
+    {
+        auto found = requireValid(tree).and_then([&] { return lastUsesOf(tree, ValueEnd::WithLastUse); });
+        if (!found)
+            return std::unexpected { std::move(found).error() };
+        lastUses = *std::move(found);
+    }
+    return compileWith(
+               tree,
+               {},
+               InterruptChecks::InLongRuns,
+               [&](ModuleContext& module) {
+                   auto const& target = module.function(function);
+                   module.builder().exportAs(QuestionName, target.function);
+                   result = target.result;
+                   for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))
+                   {
+                       auto const id = typedtree::BindingId { static_cast<uint32_t>(index) };
+                       if (!std::holds_alternative<typedtree::Value>(binding.definition))
+                           continue;
+                       if (auto const global = module.value(id).global())
+                           module.builder().exportAs(questionValueName(id), *global);
+                   }
+               },
+               std::move(lastUses))
         .transform([&](CompiledModule module) {
             return Question { .module = std::move(module),
                               .runtimeType = std::string { result.runtimeType },

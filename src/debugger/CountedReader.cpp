@@ -12,6 +12,7 @@
 
 #include <codegen/CountedValues.hpp>
 #include <debugger/CountedReader.hpp>
+#include <frontend/check/Scheme.hpp>
 #include <runtime/FloatFunctions.hpp>
 #include <typedtree/TextScalars.hpp>
 
@@ -46,6 +47,43 @@ namespace
             type = std::move(next);
         }
         return type;
+    }
+
+    /// Puts what the variables of a type stand for in their place.
+    /// @param table Gets what it lacks for that.
+    TypeId closed(typedtree::TypeTable& table, TypeInScope const& type)
+    {
+        auto const known = resolved(type);
+        if (!known)
+            return type.id;
+        auto const part = [&](TypeId id) {
+            return closed(table, { .tables = known->tables, .id = id, .variables = known->variables });
+        };
+        auto const parts = [&](std::vector<TypeId> const& ids) {
+            return ids | std::views::transform(part) | std::ranges::to<std::vector>();
+        };
+        auto what = known->tables->types[known->id];
+        std::visit(core::Overloaded {
+                       [](typedtree::PrimitiveType&) {},
+                       [](typedtree::TypeVariable&) {},
+                       [&](typedtree::FunctionType& it) {
+                           it.parameter = part(it.parameter);
+                           it.result = part(it.result);
+                       },
+                       [&](typedtree::ListType& it) { it.element = part(it.element); },
+                       [&](typedtree::OptionType& it) { it.value = part(it.value); },
+                       [&](typedtree::ResultType& it) {
+                           it.ok = part(it.ok);
+                           it.error = part(it.error);
+                       },
+                       [&](typedtree::TupleType& it) { it.elements = parts(it.elements); },
+                       [&](typedtree::RefType& it) { it.value = part(it.value); },
+                       [&](typedtree::LazyType& it) { it.value = part(it.value); },
+                       [&](typedtree::SeqType& it) { it.element = part(it.element); },
+                       [&](typedtree::NamedType& it) { it.arguments = parts(it.arguments); },
+                   },
+                   what);
+        return table.intern(std::move(what));
     }
 
     [[nodiscard]] uint32_t addressIn(uint64_t slot) noexcept
@@ -91,6 +129,9 @@ std::optional<uint32_t> CountedReader::word(uint32_t address)
 
 std::optional<uint64_t> CountedReader::slotOf(uint32_t object, std::size_t slot)
 {
+    // Smaller ones are constants without an object.
+    if (object < FirstAddress)
+        return std::nullopt;
     // A value with many parts has the next ones in another object.
     for (; slot >= DirectSlots; slot -= DirectSlots)
     {
@@ -274,20 +315,27 @@ bool CountedReader::writePrimitive(ShortText& text, Primitive primitive, uint64_
 bool CountedReader::writeString(ShortText& text, uint32_t object)
 {
     // A character has at most four bytes.
-    constexpr auto Enough = uint64_t { MaxValueLength * 4 };
-    auto const length = object < FirstAddress ? std::nullopt : slotOf(object, 0);
-    if (!length)
+    auto const content = stringAt(object, MaxValueLength * 4);
+    if (!content)
         return false;
-    auto content = std::string(static_cast<std::size_t>(std::min(*length, Enough)), '\0');
-    if (!_memory->read(object + FirstSlot + SlotSize, std::as_writable_bytes(std::span { content })))
-        return false;
-    text.append(typedtree::text::quote(content));
+    text.append(typedtree::text::quote(*content));
     return true;
+}
+
+std::optional<std::string> CountedReader::stringAt(uint32_t address, std::size_t most)
+{
+    auto const length = slotOf(address, 0);
+    if (!length)
+        return std::nullopt;
+    auto content = std::string(static_cast<std::size_t>(std::min(*length, uint64_t { most })), '\0');
+    if (!_memory->read(address + FirstSlot + SlotSize, std::as_writable_bytes(std::span { content })))
+        return std::nullopt;
+    return content;
 }
 
 bool CountedReader::writeBigint(ShortText& text, uint32_t object)
 {
-    auto const size = object < FirstAddress ? std::nullopt : slotOf(object, 0);
+    auto const size = slotOf(object, 0);
     if (!size || *size < sizeof(uint32_t))
         return false;
     auto const count = (*size / sizeof(uint32_t)) - 1;
@@ -349,6 +397,14 @@ bool CountedReader::writeFields(ShortText& text, CountedValue const& value, int 
     auto const endOfRecord = std::string_view { fields->parts.empty() ? "}" : " }" };
     text.append(isRecord ? endOfRecord : ")");
     return true;
+}
+
+std::string CountedReader::typeOf(TypeInScope const& type)
+{
+    // The table may lack `list<i64>` for a `list<'a>` that nobody has written.
+    auto table = type.tables->types;
+    auto const id = closed(table, type);
+    return toString(frontend::Scheme { .types = std::move(table), .type = id, .variables = {} });
 }
 
 std::string CountedReader::textOf(CountedValue const& value)

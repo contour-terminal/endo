@@ -92,6 +92,7 @@ struct DebugTables
     std::vector<DebugVariable> variables; ///< By function, in the order in which they are bound.
     std::vector<DebugValue> values;       ///< The top-level values, in the order of the source.
     uint32_t main = 0;                    ///< The index of the function with the top-level statements.
+    bool isCounted = false;               ///< Whether the values are in linear memory, see ValueMemory.
     /// The records and unions that the module knows, by their modules and names.
     std::map<std::pair<std::string, std::string>, std::vector<DebugFields>> declared;
 };

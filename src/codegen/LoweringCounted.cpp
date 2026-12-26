@@ -79,6 +79,8 @@ namespace
             auto& value = operands.values.emplace_back();
             if (representation.layout == Layout::Nothing)
                 continue;
+            // Not where the work of the node begins, as other operands can follow.
+            auto const added = lowering.code().adding();
             value.emplace(lowering.code().temporary(representation.value));
             lowering.code().emit(LocalSet, *value);
         }
@@ -409,6 +411,7 @@ namespace
                       },
                   .write = [&](Lowering& body) -> Lowered {
                       auto& inner = body.code();
+                      inner.addOnly();
                       auto arguments = std::vector<ExprId> {};
                       for (auto const index: std::views::iota(std::size_t { 0 }, parameters.size()))
                       {
@@ -507,6 +510,7 @@ namespace
               .write =
                   [&](Lowering& body) {
                       auto& inner = body.code();
+                      inner.addOnly();
                       for (auto const index: std::views::iota(std::size_t { 0 }, function.parameters.size()))
                       {
                           auto const& parameter = function.parameters[index];
@@ -1088,6 +1092,7 @@ namespace
             return {};
         }
         return lowering.lower(id).transform([&] {
+            auto const added = lowering.code().adding();
             auto part = lowering.code().temporary(wasm::I32);
             lowering.code().emit(LocalSet, part);
             parts.emplace_back(std::move(part));
@@ -2246,6 +2251,7 @@ namespace
             {
                 if (auto lowered = lowering.lowerAs(argument, SlotRepresentation); !lowered)
                     return lowered;
+                auto const added = code.adding();
                 slots.push_back(code.temporary(wasm::I64));
                 code.emit(LocalSet, slots.back());
             }

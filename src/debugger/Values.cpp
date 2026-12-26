@@ -14,6 +14,7 @@
 #include <utility>
 #include <variant>
 
+#include <codegen/Representation.hpp>
 #include <debugger/ShortText.hpp>
 #include <debugger/Values.hpp>
 #include <frontend/check/Scheme.hpp>
@@ -85,6 +86,8 @@ namespace
         Reader& operator=(Reader&&) = delete;
 
         [[nodiscard]] api::Store& store() noexcept { return _guest->store(); }
+
+        [[nodiscard]] runtime::DebugAccess const& access() const noexcept { return *_access; }
 
         /// @return What a value is; nothing if it cannot be told.
         [[nodiscard]] std::optional<DebuggedKind> kindOf(api::Value const& value)
@@ -351,12 +354,85 @@ namespace
             value);
     }
 
+    /// Whether the counted values of a type are addresses and not numbers.
+    [[nodiscard]] bool canBeCounted(typedtree::Type const* type)
+    {
+        auto const* const primitive = std::get_if<typedtree::PrimitiveType>(type);
+        return type != nullptr
+               && (primitive == nullptr || primitive->primitive == typedtree::Primitive::Str
+                   || primitive->primitive == typedtree::Primitive::BigInt);
+    }
+
     /// Whether a place still has the null that it starts with: only a list, or what could be one, is null.
     [[nodiscard]] bool isUnset(api::Value const& value, std::optional<TypeOfValue> const& type)
     {
         auto const* const known = typeOf(type);
+        if (type && type->tables->isCounted)
+        {
+            // An empty list is 0, and so is the first case of a type, if that has no fields.
+            auto const isObject =
+                known != nullptr
+                && (std::holds_alternative<typedtree::TupleType>(*known)
+                    || std::holds_alternative<typedtree::FunctionType>(*known)
+                    || std::holds_alternative<typedtree::RefType>(*known)
+                    || std::holds_alternative<typedtree::LazyType>(*known)
+                    || std::holds_alternative<typedtree::SeqType>(*known)
+                    || std::holds_alternative<typedtree::OptionType>(*known)
+                    || std::holds_alternative<typedtree::ResultType>(*known)
+                    || *known == typedtree::Type { typedtree::PrimitiveType { typedtree::Primitive::Str } }
+                    || *known
+                           == typedtree::Type { typedtree::PrimitiveType { typedtree::Primitive::BigInt } });
+            auto const* const address = std::get_if<api::I32>(&value);
+            return address != nullptr
+                   && ((isObject && address->bits == 0)
+                       || (canBeCounted(known) && address->bits == codegen::UnsetCounted));
+        }
         return isNull(value) && known != nullptr && !std::holds_alternative<typedtree::ListType>(*known)
                && !std::holds_alternative<typedtree::TypeVariable>(*known);
+    }
+
+    /// The memory with counted values.
+    class MemoryOfProgram final: public IValueMemory
+    {
+      public:
+        explicit MemoryOfProgram(runtime::DebugAccess const& access) noexcept: _access { &access } {}
+
+        [[nodiscard]] std::expected<void, OutsideOfMemory> read(uint32_t address,
+                                                                std::span<std::byte> into) override
+        {
+            if (!_access->readMemory(address, into))
+                return std::unexpected { OutsideOfMemory {} };
+            return {};
+        }
+
+      private:
+        runtime::DebugAccess const* _access; ///< Never null.
+    };
+
+    /// @return What a slot with the value holds, see counted.wat; nothing if no counted value looks like
+    /// this.
+    [[nodiscard]] std::optional<uint64_t> slotWith(api::Value const& value) noexcept
+    {
+        return std::visit(core::Overloaded {
+                              [](api::I32 it) { return std::optional { uint64_t { it.bits } }; },
+                              [](api::I64 it) { return std::optional { it.bits }; },
+                              [](api::F32 it) { return std::optional { uint64_t { it.bits } }; },
+                              [](api::F64 it) { return std::optional { it.bits }; },
+                              [](auto const&) { return std::optional<uint64_t> {}; },
+                          },
+                          value);
+    }
+
+    /// @return A counted value, to be shown.
+    [[nodiscard]] ShownValue shownCounted(CountedReader& reader, std::string name, CountedValue const& value)
+    {
+        auto result = ShownValue { .name = std::move(name),
+                                   .type = reader.typeOf(value.type),
+                                   .text = reader.textOf(value),
+                                   .parts = {} };
+        if (!reader.partsOf(value, 0, 1).empty())
+            result.parts = value;
+        return result;
     }
 
     [[nodiscard]] ShownValue shown(Reader& reader,
@@ -365,6 +441,15 @@ namespace
                                    api::Value const& value,
                                    std::string_view runtimeType = {})
     {
+        if (type && type->tables->isCounted)
+        {
+            auto memory = MemoryOfProgram { reader.access() };
+            auto counted = CountedReader { memory };
+            return shownCounted(
+                counted,
+                std::move(name),
+                { .type = { .tables = type->tables, .id = type->id }, .slot = slotWith(value).value_or(0) });
+        }
         auto result = ShownValue { .name = std::move(name), .type = textOf(type), .text = {}, .parts = {} };
         auto const* const reference = referenceIn(value);
         if (reference == nullptr)
@@ -387,8 +472,9 @@ namespace
         }
         if (hasParts)
             if (auto root = reader.store().own(*reference))
-                result.parts = ValueWithParts { .object = std::make_shared<api::OwnedRoot>(*std::move(root)),
-                                                .type = type };
+                result.parts =
+                    CollectedWithParts { .object = std::make_shared<api::OwnedRoot>(*std::move(root)),
+                                         .type = type };
         return result;
     }
 
@@ -546,6 +632,34 @@ std::vector<ShownValue> Values::topLevelValues(uint32_t instance,
 }
 
 std::vector<ShownValue> Values::parts(ValueWithParts const& value, uint32_t first, uint32_t count)
+{
+    if (auto const* const collected = std::get_if<CollectedWithParts>(&value))
+        return collectedParts(*collected, first, count);
+    auto memory = MemoryOfProgram { *_access };
+    auto reader = CountedReader { memory };
+    auto result = std::vector<ShownValue> {};
+    for (auto& [name, part]: reader.partsOf(
+             std::get<CountedValue>(value), first, std::min(count, MaxParts - std::min(first, MaxParts))))
+        result.push_back(shownCounted(reader, std::move(name), part));
+    return result;
+}
+
+std::optional<std::string> Values::stringOf(RawValue const& value, std::size_t most)
+{
+    if (!value)
+        return std::nullopt;
+    if (auto const* const reference = referenceIn(*value))
+        return runtime::readText(_guest->store(), *reference).transform([&](std::string text) {
+            return text.substr(0, most);
+        });
+    auto memory = MemoryOfProgram { *_access };
+    auto const* const address = std::get_if<api::I32>(&*value);
+    return address != nullptr ? CountedReader { memory }.stringAt(address->bits, most) : std::nullopt;
+}
+
+std::vector<ShownValue> Values::collectedParts(CollectedWithParts const& value,
+                                               uint32_t first,
+                                               uint32_t count)
 {
     auto reader = Reader { *_guest, *_access };
     auto const scope = api::RootScope { reader.store() };
