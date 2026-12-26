@@ -95,6 +95,28 @@ void pushNumberOf(Lowering& lowering, FunctionRef function);
 /// @param value How the value looks.
 void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot);
 
+/// How many arguments a function value can take, see "Calls of function values" in counted.wat.
+inline constexpr auto MostArguments = std::size_t { 8 };
+
+/// An argument of a function value.
+struct SlotArgument
+{
+    SlotArgument(Representation const& how, Local where): representation { how }, slot { where } {}
+
+    Representation representation; ///< How it looked before it became a slot.
+    Local slot;                    ///< Where it is, as a slot.
+};
+
+/// Calls a function value, which can take another number of arguments than it gets. Pushes the result as a
+/// slot.
+/// @param function Where it is. The call takes it over, and the arguments.
+/// @param arguments One or more.
+/// @param position Whether the call is the last thing that the function does, and gives what it returns.
+void callFunctionValue(Lowering& lowering,
+                       Local function,
+                       std::span<SlotArgument const> arguments,
+                       typedtree::CallPosition position);
+
 /// Pushes a new object.
 /// @param number Its number, such as that of a case.
 /// @param values How its slots look. A slot can be Nothing, and then holds anything.

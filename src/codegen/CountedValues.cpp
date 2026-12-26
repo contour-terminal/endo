@@ -154,6 +154,68 @@ void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot
     accessSlot(lowering, I64Store, slot);
 }
 
+void callFunctionValue(Lowering& lowering,
+                       Local function,
+                       std::span<SlotArgument const> arguments,
+                       typedtree::CallPosition position)
+{
+    if (arguments.size() > MostArguments)
+        throw NotCountedYet { "not supported yet: a function value with so many arguments" };
+    auto& code = lowering.code();
+    auto& module = lowering.module();
+    auto const isTail = position == typedtree::CallPosition::Tail;
+    auto const pushAll = [&] {
+        code.emit(LocalGet, function);
+        for (auto const& argument: arguments)
+            code.emit(LocalGet, argument.slot);
+    };
+    module.useHeap();
+    code.emit(LocalGet, function);
+    code.emitAccess(I32Load, 4);
+    code.constI32(24);
+    code.emit(I32ShrU);
+    code.constI32(static_cast<int32_t>(arguments.size()));
+    code.emit(I32Eq);
+    code.ifElse(
+        isTail ? BlockShape {} : BlockShape { wasm::I64 },
+        [&] {
+            pushAll();
+            code.emit(LocalGet, function);
+            code.emitAccess(I32Load, FirstSlot);
+            module.builder().importTable("counted", "functions");
+            auto const signature = module.builder().internType(slotSignature(arguments.size()));
+            if (isTail)
+                lowering.countdown().leave([&] { code.emitCallOfTable(ReturnCallIndirect, signature); });
+            else
+                lowering.countdown().call([&] { code.emitCallOfTable(CallIndirect, signature); });
+        },
+        [&] {
+            pushAll();
+            auto constant = uint32_t { 0 };
+            for (auto const index: std::views::iota(std::size_t { 0 }, arguments.size()))
+                constant |= (arguments[index].representation.layout == Layout::Counted ? 1U : 0U) << index;
+            code.constI32(static_cast<int32_t>(constant));
+            for (auto const index: std::views::iota(std::size_t { 0 }, arguments.size()))
+            {
+                if (arguments[index].representation.layout != Layout::Slot)
+                    continue;
+                pushHasUsers(lowering, arguments[index].representation.variable);
+                code.constI32(static_cast<int32_t>(index));
+                code.emit(I32Shl);
+                code.emit(I32Or);
+            }
+            auto signature = slotSignature(arguments.size());
+            signature.params.push_back(wasm::I32);
+            auto const apply = module.countedFunction(std::format("apply_{}", arguments.size()), signature);
+            if (isTail)
+                lowering.countdown().leave([&] { code.emit(ReturnCall, apply); });
+            else
+                lowering.countdown().call([&] { code.emit(Call, apply); });
+        });
+    if (isTail)
+        code.emit(Unreachable);
+}
+
 void pushObject(Lowering& lowering,
                 std::size_t number,
                 std::span<Representation const> values,

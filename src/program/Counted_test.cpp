@@ -547,6 +547,17 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "(g "
              "[$\"x{1}\"; \"y\"])\nprintln (g [true; false])\nprintln (g [[1]; [2]])\nprintln (g [u32 "
              "4000000000])\n"),
+        // Function values that get fewer arguments than they take, or more.
+        with(Generic,
+             "let glue (a: str) (b: str) (c: str): str = $\"{a}{b}{c}\"\nlet give (x: 'a): 'a = x\nlet "
+             "callWith (f: 'a -> 'b) (x: 'a): 'b = f x\nlet f (n: i64): str =\n    let whole = give glue\n   "
+             " let one = whole $\"a{n}\"\n    let two = one $\"b{n}\"\n    let other = callWith one "
+             "$\"c{n}\"\n    $\"{two \"x\"}{two \"y\"}{other \"z\"}{give glue \"1\" \"2\" \"3\"}\"\nprintln "
+             "(f 1)\nlet later (a: str): (str -> str) =\n    let kept = $\"{a}!\"\n    fun b -> "
+             "$\"{kept}{b}\"\nprintln (later $\"p{1}\" \"q\")\nlet g (n: i64): unit =\n    let both = give "
+             "later\n    println (both $\"r{n}\" \"s\")\n    let adders: list<(i64 -> i64)> = mapAll [] (fun "
+             "a -> fun b -> a * 10 + b) [n; 2]\n    for add in adders do println (add 5)\ng 2\nprintln (join "
+             "(mapAll [] (later \"t\") [\"u\"; \"v\"]))\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"

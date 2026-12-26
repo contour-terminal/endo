@@ -48,10 +48,6 @@ namespace
     /// The field of a wrapped function value that has the counted one. The descriptions come behind it.
     constexpr auto WrappedField = uint32_t { 2 };
 
-    /// The number of the code of a counted function value, in its slot 0.
-    constexpr auto CodeNumber =
-        Representation { .layout = Layout::Unboxed, .value = wasm::I32, .runtimeType = "box_u32" };
-
     /// A function of the host or the runtime that can get function values.
     struct FunctionTaker
     {
@@ -756,7 +752,8 @@ namespace
         code.emit(LocalSet, function);
         // The call takes over one user.
         keep(body, function);
-        code.emit(LocalGet, function);
+        auto slots = std::vector<Temporary> {};
+        auto given = std::vector<SlotArgument> {};
         auto rest = type;
         for (auto const index: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(arity)))
         {
@@ -764,14 +761,12 @@ namespace
             auto copier = copierOf(body, curried.parameter);
             copier.count([&] { code.emit(LocalGet, code.parameter(index + 1)); });
             changeRepresentation(module, code, copier.representation(), SlotRepresentation);
+            slots.push_back(code.temporary(wasm::I64));
+            code.emit(LocalSet, slots.back());
+            given.emplace_back(copier.representation(), slots.back().local());
             rest = curried.result;
         }
-        code.emit(LocalGet, function);
-        module.useHeap();
-        loadSlot(body, CodeNumber, 0);
-        module.builder().importTable("counted", "functions");
-        auto const signature = module.builder().internType(slotSignature(arity));
-        body.countdown().call([&] { code.emitCallOfTable(CallIndirect, signature); });
+        callFunctionValue(body, function, given, CallPosition::Inner);
 
         auto copier = copierOf(body, rest);
         auto const counted = copier.representation();
