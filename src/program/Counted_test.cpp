@@ -512,6 +512,29 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "[y]; both = Some (x, y) }\nprintln (show3 1 \"a\")\nprintln (show3 (Node (Leaf, \"x\", Leaf)) "
              "[2.5])\nlet many (x: 'a): unit = println (Node (Node (Leaf, x, Leaf), x, Leaf))\nmany 4\nmany "
              "$\"m{4}\"\n"),
+        // Sequences.
+        with(Generic,
+             "let words (a: str) (n: i64): seq<str> = seq {\n    let first = $\"{a}{n}\"\n    yield first\n  "
+             "  for i in 1 .. n do\n        let here = $\"{i}{a}\"\n        if i % 2 == 0 then yield here "
+             "else yield $\"{here}{first}\"\n        yield $\"<{here}>\"\n    yield! [a; first]\n    yield "
+             "$\"end{n}\"\n}\nprintln (join (Seq.toList (words $\"x{1}\" 4)))\nprintln (join (Seq.take 3 "
+             "(words $\"y{2}\" 4)))\nlet f (n: i64): str =\n    let mut all = $\"{n}\"\n    for w in words "
+             "\"z\" n do\n        if byte_length w > 5 then break\n        all <- $\"{all}{w}\"\n    "
+             "all\nprintln (f 3)\nprintln (f 11)\n"),
+        with(Generic,
+             "let filterSome (xs: list<option<str>>): list<str> =\n    let mut found = []\n    for x in xs "
+             "do match x with | Some s -> found <- s :: found | None -> ()\n    found\nlet some (xs: "
+             "list<option<str>>): seq<str> = seq {\n    for x in xs do\n        match x with\n        | Some "
+             "s when byte_length s > 2 -> yield $\"{s}!\"\n        | Some s ->\n            yield s\n        "
+             "    yield $\"{s}{s}\"\n        | None -> ()\n    yield! xs |> filterSome\n}\nprintln (join "
+             "(Seq.toList (some [Some $\"a{1}\"; None; Some $\"b{22}\"])))\nprintln (join (Seq.take 2 (some "
+             "[Some $\"a{1}\"; None; Some $\"b{22}\"])))\n"),
+        with(Generic,
+             "let twiceAll (xs: seq<'a>): seq<'a> = seq {\n    for x in xs do\n        yield x\n        "
+             "yield x\n    yield! xs\n    ()\n}\nlet rec count (n: i64): seq<str> = seq {\n    yield "
+             "$\"n{n}\"\n    if n > 0 then yield! count (n - 1)\n}\nprintln (join (Seq.toList (twiceAll "
+             "(count 3))))\nprintln (join (Seq.take 5 (twiceAll (count 3))))\nprintln (byte_length (join "
+             "(Seq.toList (count 20000))))\nprintln (Seq.toList (twiceAll (seq { yield 1; yield 2 })))\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
@@ -594,9 +617,9 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
-    CHECK_THAT(run("let f (x: seq<i64>): i64 = 1\nprintln 1\n", counted).output,
+    CHECK_THAT(run("let f (x: Lock<i64>): i64 = 1\nprintln 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
-    CHECK_THAT(run("let f (s: seq<i64>): i64 = 1\nprintln 1\n", counted).output,
+    CHECK_THAT(run("let f (s: Lock<i64>): i64 = 1\nprintln 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
 }
 

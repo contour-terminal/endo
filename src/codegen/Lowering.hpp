@@ -398,6 +398,9 @@ class LocalStorage
     /// @return The global; nothing if it lives elsewhere or nowhere.
     [[nodiscard]] std::optional<GlobalRef> global() const noexcept;
 
+    /// @return The WebAssembly local, if it lives in one.
+    [[nodiscard]] std::optional<Local> local() const noexcept;
+
     /// Pushes the value.
     /// @param code The function under construction.
     void read(FunctionBuilder& code) const;
@@ -430,6 +433,8 @@ struct LoopTargets
     JumpTarget end;  ///< Behind the loop.
     JumpTarget next; ///< Where the next iteration starts.
 };
+
+class SequenceCode;
 
 /// What the body of a function is in the source.
 enum class BodyKind : uint8_t
@@ -523,6 +528,13 @@ class Lowering
         auto const found = _held.find(id);
         return found != _held.end() ? &found->second : nullptr;
     }
+
+    /// Says that the function goes through a sequence with counted values; see CountedSequences.hpp.
+    /// @param sequence What knows how it stops and goes on. Has to outlive this object.
+    void setSequence(SequenceCode* sequence) noexcept { _sequence = sequence; }
+
+    /// @return What setSequence() was told; null for any other function.
+    [[nodiscard]] SequenceCode* sequence() const noexcept { return _sequence; }
 
     /// Says that the next path has nothing to release for some locals, since they never got their values.
     /// @param locals The locals.
@@ -655,6 +667,7 @@ class Lowering
     std::map<std::pair<typedtree::ExprId, uint32_t>, Locals> _behind;        ///< See noteBehind().
     std::vector<Local> _descriptions;                                        ///< See setDescriptions().
     Locals _passed;                                                          ///< See passAtStart().
+    SequenceCode* _sequence = nullptr;                                       ///< See setSequence().
     std::vector<LoopTargets> _loops;       ///< The loops around the next instruction, outermost first.
     std::deque<typedtree::Expr> _invented; ///< What invent() made; never move.
 

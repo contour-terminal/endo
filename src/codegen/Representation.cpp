@@ -244,9 +244,11 @@ namespace
         // A function value is an object with the number of its code and what it keeps; see
         // LoweringCounted.cpp.
         // A `ref` is one with its content, and a `lazy` one with its state, its body and its value.
+        // A `seq` is a function value, see CountedSequences.hpp.
         if (std::holds_alternative<typedtree::FunctionType>(type)
             || std::holds_alternative<typedtree::RefType>(type)
-            || std::holds_alternative<typedtree::LazyType>(type))
+            || std::holds_alternative<typedtree::LazyType>(type)
+            || std::holds_alternative<typedtree::SeqType>(type))
             return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedType };
         return notSupported(describeValues(type));
     }

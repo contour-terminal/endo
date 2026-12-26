@@ -11,6 +11,7 @@ add_library(endo-codegen STATIC
     Countdown.cpp
     Countdown.hpp
     Counted.hpp
+    CountedSequences.cpp
     CountedValues.cpp
     CountedValues.hpp
     Crossing.cpp

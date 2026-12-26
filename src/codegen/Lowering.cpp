@@ -421,6 +421,12 @@ std::optional<GlobalRef> LocalStorage::global() const noexcept
     return place != nullptr ? std::optional { *place } : std::nullopt;
 }
 
+std::optional<Local> LocalStorage::local() const noexcept
+{
+    auto const* const place = std::get_if<Local>(&_place);
+    return place != nullptr ? std::optional { *place } : std::nullopt;
+}
+
 void LocalStorage::read(FunctionBuilder& code) const
 {
     // What slotType() made nullable.
