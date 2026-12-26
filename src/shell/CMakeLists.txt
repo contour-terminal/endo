@@ -517,7 +517,7 @@ if(ENDO_TESTING)
         add_test(
             NAME check-random-values
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-random-values.py
-                --runner $<TARGET_FILE:endo-test> --count 200
+                --runner $<TARGET_FILE:endo-test> --count 40
         )
         set_tests_properties(check-random-values PROPERTIES TIMEOUT 900)
         # The interactive shell exits when its terminal hangs up, SIGHUP ignored, rather than

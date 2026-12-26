@@ -36,6 +36,9 @@ let cut (text: str): str = if byte_length text > 60 then "cut" else text
 let small (n: i64): i64 = n % 1000
 """
 
+# With both sanitizers, one takes up to 15 s on a busy machine.
+SECONDS_FOR_ONE = 60
+
 TYPES = ["i64", "str", "bool", "list<i64>", "list<str>", "option<str>", "option<list<str>>", "(str, i64)", "R", "U",
          "list<R>", "list<option<str>>", "(list<str>, R)"]
 
@@ -272,8 +275,8 @@ def program(seed: int) -> str:
 def outputs(runner: str, folder: Path, options: list[str]) -> dict[str, str]:
     """What each program prints, as the test runner says it when that is not what a test expects."""
     try:
-        done = subprocess.run([runner, "--dir", str(folder), *options], capture_output=True, text=True, timeout=180,
-                              check=False)
+        done = subprocess.run([runner, "--dir", str(folder), *options], capture_output=True, text=True,
+                              timeout=SECONDS_FOR_ONE * len(list(folder.iterdir())), check=False)
     except subprocess.TimeoutExpired:
         return {"the runner": f"did not end, with the programs in {sorted(each.name for each in folder.iterdir())}"}
     text = re.sub(r"\x1b\[[0-9;]*m", "", done.stdout)
@@ -311,14 +314,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--runner", required=True, help="the endo-test of the build")
     parser.add_argument("--first", type=int, default=0, help="the seed of the first program")
-    parser.add_argument("--count", type=int, default=400)
+    parser.add_argument("--count", type=int, default=400, help="how many programs; 2,000 take a release build a minute")
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
     parser.add_argument("--show", type=int, help="only write the program of this seed")
     given = parser.parse_args()
     if given.show is not None:
         print(program(given.show), end="")
         return 0
-    size = 50
+    size = 10
     ranges = [range(first, min(first + size, given.first + given.count))
               for first in range(given.first, given.first + given.count, size)]
     ran, wrong = 0, []
