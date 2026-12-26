@@ -561,7 +561,7 @@ TEST_CASE("Program.what_counted_values_cannot_do_yet_runs_with_collected_ones")
         });
     };
     // Once this can be counted, something else takes its place.
-    auto const missing = std::string { "let f = print _\nf (length [1])" };
+    auto const missing = std::string { "let f = print _\nf (map (fun (x: i64) -> x) [1])" };
     auto const refused = compiled(missing, counted);
     REQUIRE_FALSE(refused.has_value());
     CHECK(refused.error().kind == program::RejectionKind::NotSupported);
@@ -570,7 +570,7 @@ TEST_CASE("Program.what_counted_values_cannot_do_yet_runs_with_collected_ones")
     REQUIRE_FALSE(other->library.empty());
     CHECK(usesOf(*other, collected));
 
-    auto const usual = compiled("println (length [1])", { counted, collected });
+    auto const usual = compiled("println (map (fun (x: i64) -> x) [1])", { counted, collected });
     REQUIRE(usual.has_value());
     REQUIRE_FALSE(usual->library.empty());
     CHECK(usesOf(*usual, counted));

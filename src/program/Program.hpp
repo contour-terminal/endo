@@ -68,16 +68,18 @@ struct Rejection
 struct Libraries
 {
     /// @param one The only one that a program can use.
-    Libraries(LibraryModules& one) noexcept: preferred { one } {}
+    Libraries(LibraryModules& one) noexcept: preferred { &one } {}
 
     /// @param first The one to use if possible.
-    /// @param second The one for programs that need something that the first memory does not have yet.
+    /// @param second The one for programs that need something that the first memory does not have yet, or
+    /// whose values can
+    ///               reach themselves.
     Libraries(LibraryModules& first, LibraryModules& second) noexcept:
-        preferred { first }, otherwise { &second }
+        preferred { &first }, otherwise { &second }
     {
     }
 
-    LibraryModules& preferred;
+    LibraryModules* preferred;
     LibraryModules* otherwise = nullptr;
 };
 

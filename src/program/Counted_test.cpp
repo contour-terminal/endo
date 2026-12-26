@@ -576,7 +576,7 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "ref [$\"a{n}\"]\n    println cell\n    let late = lazy $\"b{n}\"\n    println late\n    "
              "println (force late)\n    println (fun (x: i64) -> x)\n    let last = { name = $\"c{n}\"; next "
              "= ref None }\n    let first = { name = $\"d{n}\"; next = ref (Some last) }\n    "
-             "last.next.value <- Some first\n    println first\n    last.next.value <- None\nprintln (toText "
+             "last.next.value <- Some first\n    println first\nprintln (toText "
              "(1, \"a\", 2.5, true, [1], ()))\nf 1\n"),
         // Function values that keep something.
         with(Generic,

@@ -106,6 +106,34 @@ single line can fall back. Before that, `let f = print _` has to become a functi
 `let f = fun x -> print x` is one already; name resolution, effects and what a module exports have to agree on that. The
 debugger reads values out of today's memory and stays there until e9.
 
+Scripts have switched. Real programs, whole runs in ms, the fastest of 5 on one core:
+
+| Program | collected | counted | factor | memory in MB |
+|---|---|---|---|---|
+| 200,000 records, `map` and `filter` | 200 | 72 | 0.36 | 122, now 77 |
+| search tree with 200,000 inserts | 250 | 130 | 0.52 | 36, now 24 |
+| 1,000 functions in a list, called 1,000 times each | 26 | 19 | 0.71 | the same |
+| a `seq` of 1,000,000 numbers | 22 | 20 | 0.91 | the same |
+| 200,000 texts, sorted | 867 | 807 | 0.93 | 92, now 44 |
+| `fib 38` | 208 | 207 | 0.99 | the same |
+| 300,000 texts, split and joined | 663 | 729 | 1.10 | the same |
+| one line of output | 5.4 | 6.1 | 1.12 | the same |
+
+Counting is worse than a collector where many objects are made and dropped at once. 2,000,000 records, each with a list
+of 8 numbers that nobody uses, take 0.48 s in place of 0.33 s.
+
+### Values in a circle (f)
+
+Every circle leads through a `ref`, as nothing else changes. When a `ref` is made whose value could lead to another
+one, the heap puts it into a list; any other object costs nothing more. With twice as many objects or such cells as
+last time, and 8,192 at least, it looks at all that these cells reach, and takes the users among these objects off their
+counts. What has none left is only reached by itself: its cells are emptied, and counting frees the rest.
+
+So a program without such a `ref` never stops for it. One that has some stops for as long as it takes to go over what they
+reach. 1,000,000 circles of two records need 22 MB, with 0.80 s in place of 0.46 s.
+
+The tests look for circles after every 32 objects, with random graphs against a model, and with random programs.
+
 ### The prompt
 
 A line exports a function for each of its counted values that lets go of what the value holds. In one session, as many

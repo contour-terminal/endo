@@ -7,6 +7,10 @@ description: Cells that are shared, files that must be closed, let use and let m
 
 Memory is given back by itself. What a program has to know is which values can change, and which must be closed.
 
+A script counts who uses a value, and gives its memory back as soon as nobody does. So it does not stop now and
+then to look for memory, as with a garbage collector. The only exception are
+[values that reach themselves](#values-that-reach-themselves). The prompt still has a collector.
+
 A program can also say that a value has one owner, which `endo check` then watches over: see [Ownership](ownership.md).
 
 ## What Can Change
@@ -61,9 +65,12 @@ last.next <- Some first
   `ref<str>` leads nowhere.
 - If several types lead to each other through a `ref`, each record and union of them needs the mark.
 
-For now, the mark changes nothing about how a program runs. It shows which types will need a collector once the memory
-of all others is given back by counting who holds a value. To do without it, refer to other values by a number or a
-name instead of a `ref`.
+Counting alone would never give the memory of such values back. So a script that has some looks for them now and then,
+and only among values that a `ref` leads to. To do without it, refer to other values by a number or a name instead of a
+`ref`.
+
+`endo --memory=collected FILE` runs any script with the collector. If a script then does something else than without the
+option, that is a mistake in Endo: please [report it](https://github.com/contour-terminal/endo/issues).
 
 ## Files That Must Be Closed
 

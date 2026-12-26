@@ -27,7 +27,7 @@ using proving::ProvenChecks;
 using codegen::ValueMemory;
 
 /// Where scripts keep their values unless endo is asked for something else.
-constexpr auto DefaultMemory = ValueMemory::Collected;
+constexpr auto DefaultMemory = ValueMemory::Counted;
 
 /// Compiles and runs a file: `endo FILE ARGUMENTS`.
 ///
@@ -41,9 +41,9 @@ constexpr auto DefaultMemory = ValueMemory::Collected;
 /// @param moduleFolders The folders where imports are looked for after that of the file.
 /// @param proofs What has to be proven before the program starts, and what becomes of the proven checks. If
 ///               something is not proven, it does not start. In a typed tree nothing is, so all checks stay.
-/// @param memory Where the values are kept. A program that needs something that counted values cannot do yet
-/// keeps
-///               them as before, and so does a typed tree.
+/// @param memory Where the values are kept. If they are to be counted, a program still keeps them as before
+/// if it needs
+///               something that counted ones cannot do yet, and so does a typed tree.
 /// @return The exit code: 0 if the program ran to its end, its own if it ended itself, 130 after Ctrl-C, 141
 ///         if it was stopped because nobody reads its output any more, and
 ///         1 in every other case.
