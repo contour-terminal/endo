@@ -42,11 +42,13 @@ struct SharedRuntime
 /// The modules beside the runtime module, which are only loaded for programs that need them.
 enum class RuntimePart : uint8_t
 {
-    Memory,  ///< memoryModule()
-    Buffers, ///< buffersModule()
-    Heap,    ///< heapModule(), which has no machine code of its own yet
-    Counted, ///< countedModule(), which has none either
-    Threads, ///< threadsModule()
+    Memory,         ///< memoryModule()
+    Buffers,        ///< buffersModule()
+    Heap,           ///< heapModule()
+    Counted,        ///< countedModule()
+    CountedBuffers, ///< countedBuffersModule()
+    CountedThreads, ///< countedThreadsModule()
+    Threads,        ///< threadsModule()
 };
 
 /// @param name The name under which modules import from it, such as "threads".

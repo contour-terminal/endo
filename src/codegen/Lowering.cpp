@@ -238,6 +238,13 @@ FunctionRef ModuleContext::countedFunction(std::string_view name, wasm::FuncType
     return _builder.importFunction("counted", name, _builder.internType(type));
 }
 
+GlobalRef ModuleContext::sharedGlobal(std::string const& key,
+                                      wasm::GlobalType const& type,
+                                      std::function<void(ExpressionBuilder&)> const& initial)
+{
+    return remembered(_literalGlobals, key, [&] { return _builder.addGlobal(type, initial); });
+}
+
 GlobalRef ModuleContext::zeroGlobal(std::string const& key)
 {
     return remembered(_literalGlobals, key, [&] {

@@ -162,7 +162,7 @@ class Heap
         auto const below = _store->instantiate(blocks, imports);
         REQUIRE(below.has_value());
         imports.define("memory", "memory", *_memory);
-        for (auto const* const name: { "take", "give" })
+        for (auto const* const name: { "take", "give", "room" })
             imports.define("memory", name, *below->function(name));
         auto instance = _store->instantiate(objects, imports);
         REQUIRE(instance.has_value());
@@ -244,6 +244,18 @@ class Heap
                                             api::Value { api::I64 { right } } };
         REQUIRE(_store->call(*_counted->function(name), arguments, result).has_value());
         return std::get<api::I32>(result[0]).bits;
+    }
+
+    /// Calls `copied` of counted.wat.
+    uint64_t copied(uint32_t type, uint64_t value)
+    {
+        auto result = std::array { api::Value { api::I64 {} } };
+        REQUIRE(_store
+                    ->call(*_counted->function("copied"),
+                           std::array { api::Value { api::I32 { type } }, api::Value { api::I64 { value } } },
+                           result)
+                    .has_value());
+        return std::get<api::I64>(result[0]).bits;
     }
 
     void setSlot(uint32_t object, std::size_t index, uint64_t value)
@@ -859,6 +871,55 @@ TEST_CASE("CountedModule.random_values_compare_as_in_a_simple_model")
     CHECK(equals < 2500);
 }
 
+TEST_CASE("CountedModule.copies_for_other_threads_share_nothing")
+{
+    auto const kind = GENERATE(api::ExecutionEngine::Compiled, api::ExecutionEngine::Interpreter);
+    auto heap = Heap { kind, 4096 };
+    heap.fillFreed();
+    auto const sweepAll = [&] {
+        while (heap.call("sweep", 1000) != 0)
+        {
+        }
+    };
+    auto equals = 0;
+    for (auto const seed: std::views::iota(uint32_t { 0 }, uint32_t { 300 }))
+    {
+        auto maker = ValueMaker { heap, seed };
+        auto const& type = maker.type(3);
+        maker.describe();
+        auto const before = heap.objects();
+        for ([[maybe_unused]] auto const each: std::views::iota(0, 10))
+        {
+            CAPTURE(seed);
+            auto const model = maker.value(type, 5);
+            auto const original = maker.build(type, model);
+            auto const objects = heap.objects();
+            auto const copy = heap.copied(type.address, original);
+            sweepAll();
+            // What it needed is gone, and there is one more object for each of the value.
+            REQUIRE(heap.objects() == objects + (objects - before));
+            // The original ends first, and what it had is filled.
+            if (ValueMaker::hasObjects(type))
+                heap.call("release", static_cast<uint32_t>(original));
+            sweepAll();
+            auto const again = maker.build(type, model);
+            // Not if there is a NaN inside.
+            auto const isEqual = areEqual(type, model, model);
+            equals += isEqual ? 1 : 0;
+            REQUIRE((heap.compare("equal", type.address, copy, again) == 1) == isEqual);
+            if (ValueMaker::hasObjects(type))
+            {
+                heap.call("release", static_cast<uint32_t>(copy));
+                heap.call("release", static_cast<uint32_t>(again));
+            }
+            sweepAll();
+            REQUIRE(heap.objects() == before);
+        }
+    }
+    // Otherwise the values say little.
+    CHECK(equals > 2000);
+}
+
 TEST_CASE("CountedModule.long_and_deep_values_need_no_stack")
 {
     auto heap = Heap { api::ExecutionEngine::Compiled, 32768 };
@@ -879,6 +940,9 @@ TEST_CASE("CountedModule.long_and_deep_values_need_no_stack")
     };
     auto const left = deep();
     auto const right = deep();
+    auto const copy = heap.copied(type, left);
+    REQUIRE(copy != left);
+    CHECK(heap.compare("equal", type, copy, right) == 1);
     CHECK(heap.compare("equal", type, left, right) == 1);
     CHECK(heap.compare("equal", type, left, 0) == 0);
 }

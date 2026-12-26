@@ -228,8 +228,11 @@ namespace
             auto const isFunction = [&](typedtree::TypeId part) {
                 return std::holds_alternative<typedtree::FunctionType>(types[part]);
             };
+            // An object with its block, see countedBuffers.wat.
+            if (named->module == BuiltinModule && named->name == "Buffer")
+                return Representation { .layout = Counted, .value = wasm::I32, .runtimeType = CountedType };
             // The other types without visible parts have more than a number, or go to other threads.
-            constexpr auto Numbers = std::array { "FileHandle", "Server", "Connection" };
+            constexpr auto Numbers = std::array { "FileHandle", "Server", "Connection", "Lock", "Atomic" };
             if (named->module == BuiltinModule && std::ranges::contains(Numbers, named->name))
                 return Representation { .layout = Unboxed, .value = wasm::I64, .runtimeType = HostNumber };
             if (declaration == nullptr

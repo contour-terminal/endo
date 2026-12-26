@@ -26,6 +26,7 @@
 #include <codegen/Lowering.hpp>
 #include <codegen/Numbers.hpp>
 #include <codegen/Objects.hpp>
+#include <codegen/ThreadPlaces.hpp>
 #include <codegen/TypeDescriptions.hpp>
 
 namespace endo::codegen
@@ -178,11 +179,6 @@ namespace
     {
         if (typeArguments.size() != target.descriptions)
             throw BuilderMisuse { "a call has not one type for each generic" };
-        // The function could call one of its arguments with some of what that takes, as it does not know
-        // better.
-        for (auto const type: typeArguments)
-            if (std::holds_alternative<FunctionType>(lowering.module().tree().types()[type]))
-                throw NotCountedYet { "not supported yet: generic code for function values" };
         for (auto const type: typeArguments)
             pushDescription(lowering, type);
         lowering.call(target.function, position);
@@ -288,6 +284,8 @@ namespace
     /// Pushes a new function value.
     Lowered pushFunction(Lowering& lowering, std::span<Kept const> kept, FunctionCode const& source)
     {
+        if (source.arity > MostArguments)
+            throw NotCountedYet { "not supported yet: a function value with so many arguments" };
         auto slots = std::vector { NumberOfCode };
         for (auto const& each: kept)
             slots.push_back(each.representation);
@@ -296,7 +294,7 @@ namespace
         return addFunctionCode(lowering, slots, kept.size(), source).transform([&](FunctionRef function) {
             auto& code = lowering.code();
             auto const make = [&] {
-                pushObject(lowering, 0, slots, [&](std::size_t slot) {
+                pushObject(lowering, source.arity, slots, [&](std::size_t slot) {
                     if (slot == CodeSlot)
                         pushNumberOf(lowering, function);
                     else if (slot <= kept.size())
@@ -349,8 +347,6 @@ namespace
             parameters.push_back(curried.parameter);
             result = curried.result;
         }
-        if (arityOf(types, expr.type) != used->arity - expr.children.size())
-            throw NotCountedYet { "not supported yet: a function value that returns a function" };
 
         auto const given = expr.children.size();
         return evaluate(lowering, expr.children).and_then([&](Operands const& operands) {
@@ -438,8 +434,6 @@ namespace
         auto const& function = *found;
         auto const given = expr.children.size();
         auto const arity = function.parameters.size() - given;
-        if (arityOf(module.tree().types(), expr.type) != arity)
-            throw NotCountedYet { "not supported yet: a function value that returns a function" };
 
         auto& code = lowering.code();
         auto arguments = std::vector<std::optional<Temporary>> {};
@@ -617,8 +611,6 @@ namespace
     {
         auto const& expr = lowering.expr(id);
         auto const& lambda = std::get<LambdaExpr>(expr.kind);
-        if (arityOf(lowering.module().tree().types(), expr.type) != lambda.params.size())
-            throw NotCountedYet { "not supported yet: a function value that returns a function" };
         return requireChecked(lambda.notChecked, expr.range).and_then([&] {
             return pushBody(lowering,
                             id,
@@ -2023,29 +2015,27 @@ namespace
         auto& code = lowering.code();
         auto& module = lowering.module();
         auto const callee = expr.children.front();
-        auto const type = lowering.expr(callee).type;
         auto const arguments = std::span<ExprId const> { expr.children }.subspan(1);
-        if (arityOf(module.tree().types(), type) != arguments.size())
-            throw NotCountedYet {
-                "not supported yet: a function value that gets only some of its arguments"
-            };
         return lowering.lower(callee).and_then([&]() -> Lowered {
             auto const function = code.temporary(wasm::I32);
-            code.emit(LocalTee, function);
+            code.emit(LocalSet, function);
+            auto slots = std::vector<Temporary> {};
             for (auto const argument: arguments)
+            {
                 if (auto lowered = lowering.lowerAs(argument, SlotRepresentation); !lowered)
                     return lowered;
-            code.emit(LocalGet, function);
-            loadSlot(lowering, NumberOfCode, CodeSlot);
-            module.builder().importTable("counted", "functions");
-            auto const signature = module.builder().internType(slotSignature(arguments.size()));
-            if (call.position == CallPosition::Tail && lowering.result() == SlotRepresentation)
-            {
-                lowering.countdown().leave([&] { code.emitCallOfTable(ReturnCallIndirect, signature); });
-                return {};
+                slots.push_back(code.temporary(wasm::I64));
+                code.emit(LocalSet, slots.back());
             }
-            lowering.countdown().call([&] { code.emitCallOfTable(CallIndirect, signature); });
-            changeRepresentation(module, code, SlotRepresentation, representationFor(lowering, expr.type));
+            auto given = std::vector<SlotArgument> {};
+            for (auto const& [argument, slot]: std::views::zip(arguments, slots))
+                given.emplace_back(representationOfExpr(lowering, argument), slot.local());
+            auto const isTail =
+                call.position == CallPosition::Tail && lowering.result() == SlotRepresentation;
+            callFunctionValue(lowering, function, given, isTail ? CallPosition::Tail : CallPosition::Inner);
+            if (!isTail)
+                changeRepresentation(
+                    module, code, SlotRepresentation, representationFor(lowering, expr.type));
             return {};
         });
     }
@@ -2150,6 +2140,126 @@ namespace
         ListFunction { .name = "turned", .result = wasm::I32 },
     };
 
+    // ---- Buffers
+
+    /// A function of countedBuffers.wat.
+    struct BufferFunction
+    {
+        /// What it gives.
+        enum class Gives : uint8_t
+        {
+            Nothing, ///< Nothing.
+            Element, ///< An element, as a slot.
+            Value,   ///< A value that looks as its type says.
+        };
+
+        std::string_view name;   ///< The built-in.
+        std::string_view import; ///< Its name in the module.
+        /// The arguments that are elements, which it takes over, the first one in the lowest bit. It only
+        /// looks at all the others.
+        uint8_t elements = 0;
+        bool makesBuffer = false; ///< Whether it also gets how the elements are, as it makes a buffer.
+        Gives gives = Gives::Nothing;
+    };
+
+    constexpr auto BufferFunctions = std::to_array<BufferFunction>({
+        { .name = "Atomic.change",
+          .import = "atomic_change",
+          .elements = 0,
+          .gives = BufferFunction::Gives::Element },
+        { .name = "Atomic.exchange",
+          .import = "atomic_exchange",
+          .elements = 0b010,
+          .gives = BufferFunction::Gives::Element },
+        { .name = "Atomic.get",
+          .import = "atomic_get",
+          .elements = 0,
+          .gives = BufferFunction::Gives::Element },
+        { .name = "Atomic.make",
+          .import = "atomic_make",
+          .elements = 0b001,
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Atomic.replace",
+          .import = "atomic_replace",
+          .elements = 0b110,
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Atomic.set", .import = "atomic_set", .elements = 0b010 },
+        { .name = "Buffer.address",
+          .import = "address",
+          .elements = 0,
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Buffer.append", .import = "append", .elements = 0b010 },
+        { .name = "Buffer.extend", .import = "extend", .elements = 0 },
+        { .name = "Buffer.free", .import = "free", .elements = 0 },
+        { .name = "Buffer.itemAt",
+          .import = "item_at",
+          .elements = 0,
+          .gives = BufferFunction::Gives::Element },
+        { .name = "Buffer.length", .import = "length", .elements = 0, .gives = BufferFunction::Gives::Value },
+        { .name = "Buffer.make",
+          .import = "make",
+          .elements = 0b010,
+          .makesBuffer = true,
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Buffer.ofList",
+          .import = "of_list",
+          .elements = 0,
+          .makesBuffer = true,
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Buffer.putAt", .import = "put_at", .elements = 0b100 },
+        { .name = "Buffer.reserve",
+          .import = "reserve",
+          .elements = 0,
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Buffer.shorten", .import = "shorten", .elements = 0 },
+        { .name = "Buffer.toList",
+          .import = "to_list",
+          .elements = 0,
+          .gives = BufferFunction::Gives::Value },
+    });
+
+    Lowered lowerBufferCall(Lowering& lowering,
+                            Expr const& expr,
+                            CallDirectExpr const& call,
+                            BufferFunction const& function)
+    {
+        auto const isElement = [&](std::size_t position) {
+            return ((function.elements >> position) & 1) != 0;
+        };
+        return evaluate(lowering, expr.children).transform([&](Operands const& operands) {
+            auto& code = lowering.code();
+            auto& module = lowering.module();
+            auto type = wasm::FuncType {};
+            for (auto const& [index, value]: std::views::enumerate(operands.values))
+            {
+                auto const position = static_cast<std::size_t>(index);
+                auto const& representation = operands.representations[position];
+                if (value)
+                    code.emit(LocalGet, *value);
+                if (isElement(position))
+                    changeRepresentation(module, code, representation, SlotRepresentation);
+                type.params.push_back(isElement(position) ? wasm::I64 : representation.value);
+            }
+            if (function.makesBuffer)
+            {
+                pushElements(lowering, call.typeArguments.front());
+                type.params.push_back(wasm::I32);
+            }
+            auto const result = representationFor(lowering, expr.type);
+            if (function.gives != BufferFunction::Gives::Nothing)
+                type.results.push_back(function.gives == BufferFunction::Gives::Element ? wasm::I64
+                                                                                        : result.value);
+            auto const target = module.builder().importFunction(
+                "counted_buffers", function.import, module.builder().internType(type));
+            lowering.countdown().call([&] { code.emit(Call, target); });
+            if (function.gives == BufferFunction::Gives::Element)
+                changeRepresentation(module, code, SlotRepresentation, result);
+            for (auto const& [index, value]: std::views::enumerate(operands.values))
+                if (auto const position = static_cast<std::size_t>(index); value && !isElement(position))
+                    release(lowering, operands.representations[position], *value);
+        });
+    }
+
     Lowered lowerCallDirect(Lowering& lowering, Expr const& expr)
     {
         auto const& call = std::get<CallDirectExpr>(expr.kind);
@@ -2173,6 +2283,12 @@ namespace
                         lowering.module().countedFunction(
                             row->name, { .params = { wasm::I32 }, .results = { row->result } }));
                 });
+            if (auto lowered = lowerCountedThreads(lowering, expr))
+                return *std::move(lowered);
+            auto const buffers = std::span { BufferFunctions };
+            if (auto const row = std::ranges::find(buffers, reference->name, &BufferFunction::name);
+                row != buffers.end())
+                return lowerBufferCall(lowering, expr, call, *row);
             if (reference->name == IntegerText
                 && isInteger(lowering, lowering.expr(expr.children.front()).type))
                 return lowerIntegerText(lowering, expr);

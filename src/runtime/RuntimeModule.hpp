@@ -47,14 +47,38 @@ namespace endo::runtime
 [[nodiscard]] std::span<std::byte const> precompiledBuffersModule() noexcept;
 
 /// Objects with a count of their users, for the engine without a garbage collector: module/heap.wat. It
-/// imports from memoryModule(). No program uses it yet.
+/// imports from memoryModule().
 /// @return The module's bytes, valid for as long as the process runs.
 [[nodiscard]] std::span<std::byte const> heapModule() noexcept;
 
+/// The same as machine code, see precompiledRuntimeModule().
+/// @return The object, valid for as long as the process runs; empty if there is none.
+[[nodiscard]] std::span<std::byte const> precompiledHeapModule() noexcept;
+
 /// What generic code does with those objects, such as comparing them: module/counted.wat. It imports from
-/// heapModule(). No program uses it yet.
+/// heapModule().
 /// @return The module's bytes, valid for as long as the process runs.
 [[nodiscard]] std::span<std::byte const> countedModule() noexcept;
+
+/// The same as machine code, see precompiledRuntimeModule().
+/// @return The object, valid for as long as the process runs; empty if there is none.
+[[nodiscard]] std::span<std::byte const> precompiledCountedModule() noexcept;
+
+/// What programs with a `Buffer` need if their values are counted: module/countedBuffers.wat. It imports
+/// from memoryModule() and heapModule().
+[[nodiscard]] std::span<std::byte const> countedBuffersModule() noexcept;
+
+/// The same as machine code, see precompiledRuntimeModule().
+/// @return The object, valid for as long as the process runs; empty if there is none.
+[[nodiscard]] std::span<std::byte const> precompiledCountedBuffersModule() noexcept;
+
+/// What programs with threads need if their values are counted: module/countedThreads.wat. It imports from
+/// threadsModule(), countedModule() and heapModule().
+[[nodiscard]] std::span<std::byte const> countedThreadsModule() noexcept;
+
+/// The same as machine code, see precompiledRuntimeModule().
+/// @return The object, valid for as long as the process runs; empty if there is none.
+[[nodiscard]] std::span<std::byte const> precompiledCountedThreadsModule() noexcept;
 
 /// What the build made of these modules as machine code.
 enum class Precompilation : uint8_t

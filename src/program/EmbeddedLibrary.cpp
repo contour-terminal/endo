@@ -14,7 +14,8 @@
 namespace endo::program
 {
 
-EmbeddedLibrary::EmbeddedLibrary(std::span<EmbeddedModule const> modules)
+EmbeddedLibrary::EmbeddedLibrary(std::span<EmbeddedModule const> modules, codegen::ValueMemory memory):
+    _memory { memory }
 {
     for (auto const& each: modules)
     {
@@ -41,14 +42,26 @@ EmbeddedLibrary::EmbeddedLibrary(std::span<EmbeddedModule const> modules)
 
 EmbeddedLibrary& EmbeddedLibrary::instance()
 {
-    static auto library = EmbeddedLibrary { embeddedModules() };
+    static auto library =
+        EmbeddedLibrary { embeddedModules(codegen::ValueMemory::Collected), codegen::ValueMemory::Collected };
+    return library;
+}
+
+EmbeddedLibrary& EmbeddedLibrary::counted()
+{
+    static auto library =
+        EmbeddedLibrary { embeddedModules(codegen::ValueMemory::Counted), codegen::ValueMemory::Counted };
     return library;
 }
 
 std::expected<LibraryModule, std::string> EmbeddedLibrary::find(std::string_view name)
 {
     auto const known = _modules.find(name);
-    return known != _modules.end() ? known->second : LibraryCompiler::instance().find(name);
+    if (known != _modules.end())
+        return known->second;
+    auto& compiler =
+        _memory == codegen::ValueMemory::Counted ? LibraryCompiler::counted() : LibraryCompiler::instance();
+    return compiler.find(name);
 }
 
 } // namespace endo::program

@@ -95,15 +95,31 @@ right for every expression that computes something from its operands. It is slow
 rules of its own. A value whose type is not known crosses by functions that its description names. A function value gets
 into the runtime inside of one of today, and only where a table says that this is safe.
 
-`endo-test --counted` runs the test collection this way, the prompt included. On 26 December, 2,050 programs gave the
-right result and none a wrong one; 51 were skipped. What is missing: threads, locks and `Atomic` (e7), buffers, and
-function values that get only some of their arguments.
+`endo-test --counted` runs the test collection this way, the prompt and threads included. On 26 December, all but 2
+programs gave the right result, and none a wrong one. What is missing: a top-level value that fits any type, such as
+`let f = print _`, and to print an `Atomic`. For the switch (e8), a program that needs something like that can run with
+today's memory, until e9.
 
 ### The prompt
 
 A line exports a function for each of its counted values that lets go of what the value holds. In one session, as many
 values are left after 10,000 lines as after 1,000. Two things are open: a function that the prompt keeps, such as
 `Prompt.indicator`, is only freed at the end when it is replaced, and values in a circle are not found yet.
+
+### Threads, in two steps
+
+All threads share the linear memory, but each has a heap of its own: lists of free objects that no other thread touches.
+
+1. **A value that crosses is copied once, in that memory.** The other thread gets the address and owns the copy. It can
+   free it into its own lists, since all pieces come from the same allocator. So no count has to be atomic, and one thread
+   is as fast as before. Today a value is copied twice: into bytes, and out of them. A buffer that is lent crosses as its
+   address, without a copy.
+2. **Then, sharing without a copy**, as the table above says, only if a measurement shows that the copy matters. It needs
+   atomic counts for what several threads use.
+
+Step 1 is built. For the host, such a value is a number, so starting, waiting, stopping and the order of locks are the code
+of today. What a lock guards is such a copy, too. `Lock.read` copies it once more, as something of it can still be in use
+when another thread has the lock. If a call on a thread fails, the copies for it stay until the program ends.
 
 ## What would stop it
 

@@ -22,13 +22,16 @@
 ;;                   it keeps; a `ref` with its content in slot 0; and a `lazy`, see `force`
 ;;                9  bigints: as a text, whose bytes are 1 or 0 as an `i32`, for whether it is negative, and then its digits
 ;;                   as `$bigint` in types.wat has them
+;;                10  buffers and `Atomic`: an object that holds only numbers. They cannot be compared either. A copy of
+;;                   one for another thread has the same block
 ;;   4          of a list the description of its elements; of kind 7 how many cases it has
 ;;   8 + 4 * c  of kind 7 the address of what describes case c: the number of its fields, and then the description of
 ;;              each field
 ;;
 ;; Generated code keeps more in front of a description, which nothing here reads:
 ;;
-;;   -24, -20, -16, -12  the descriptions of its parts, such as its type arguments, or 0
+;;   -48, -44 … -20  the descriptions of its parts, such as its type arguments, or 0
+;;   -12        how elements of the type are in a buffer, see slot 2 in countedBuffers.wat
 ;;   -8         the number of the code that copies a value of the type into a collected one. It gets the description and
 ;;              the value, which it only looks at
 ;;   -4         the number of the code for the reverse
@@ -37,6 +40,7 @@
 (module
   ;; include: types.wat
   (import "memory" "memory" (memory 1 65536 shared))
+  (import "memory" "room" (func $room (param i32) (result i32)))
   (import "heap" "make" (func $make (param i32) (result i32)))
   (import "heap" "make_bytes" (func $make_bytes (param i32) (result i32)))
   (import "heap" "keep" (func $keep (param i32)))
@@ -119,37 +123,49 @@
     (i32.add (local.get $address) (i32.const 8)))
 
   ;; The description that `remember` has noted in the list $noted for the same parts, or 0.
-  (func (export "find") (param $noted i32) (param $a i32) (param $b i32) (param $c i32) (param $d i32) (result i32)
+  (func (export "find") (param $noted i32) (param $a i32) (param $b i32) (param $c i32) (param $d i32) (param $e i32) (param $f i32) (param $g i32) (param $h i32) (result i32)
     (block $end
       (loop $next
         (br_if $end (i32.eqz (local.get $noted)))
         (if
           (i32.and
             (i32.and
-              (i32.eq (i32.load offset=8 (local.get $noted)) (local.get $a))
-              (i32.eq (i32.load offset=12 (local.get $noted)) (local.get $b)))
             (i32.and
-              (i32.eq (i32.load offset=16 (local.get $noted)) (local.get $c))
-              (i32.eq (i32.load offset=20 (local.get $noted)) (local.get $d))))
+            (i32.and
+            (i32.and
+            (i32.and
+            (i32.and
+            (i32.eq (i32.load offset=8 (local.get $noted)) (local.get $a))
+            (i32.eq (i32.load offset=12 (local.get $noted)) (local.get $b)))
+            (i32.eq (i32.load offset=16 (local.get $noted)) (local.get $c)))
+            (i32.eq (i32.load offset=20 (local.get $noted)) (local.get $d)))
+            (i32.eq (i32.load offset=24 (local.get $noted)) (local.get $e)))
+            (i32.eq (i32.load offset=28 (local.get $noted)) (local.get $f)))
+            (i32.eq (i32.load offset=32 (local.get $noted)) (local.get $g)))
+            (i32.eq (i32.load offset=36 (local.get $noted)) (local.get $h)))
           (then (return (i32.load offset=4 (local.get $noted)))))
         (local.set $noted (i32.load (local.get $noted)))
         (br $next)))
     (i32.const 0))
 
   ;; Notes a description with its parts. The result is the longer list.
-  (func (export "remember") (param $noted i32) (param $type i32) (param $a i32) (param $b i32) (param $c i32) (param $d i32) (result i32)
+  (func (export "remember") (param $noted i32) (param $type i32) (param $a i32) (param $b i32) (param $c i32) (param $d i32) (param $e i32) (param $f i32) (param $g i32) (param $h i32) (result i32)
     (local $entry i32)
-    (local.set $entry (call $allocate (i32.const 24)))
+    (local.set $entry (call $allocate (i32.const 40)))
     (i32.store (local.get $entry) (local.get $noted))
     (i32.store offset=4 (local.get $entry) (local.get $type))
     (i32.store offset=8 (local.get $entry) (local.get $a))
     (i32.store offset=12 (local.get $entry) (local.get $b))
     (i32.store offset=16 (local.get $entry) (local.get $c))
     (i32.store offset=20 (local.get $entry) (local.get $d))
+    (i32.store offset=24 (local.get $entry) (local.get $e))
+    (i32.store offset=28 (local.get $entry) (local.get $f))
+    (i32.store offset=32 (local.get $entry) (local.get $g))
+    (i32.store offset=36 (local.get $entry) (local.get $h))
     (local.get $entry))
 
   ;; The code of all function values. The first place is empty, so that 0 is no code.
-  (table $functions (export "functions") 1 funcref)
+  (table $functions (export "functions") 8 funcref)
 
   ;; Gives $code a place in the table. The result is its number.
   (func (export "register") (param $code funcref) (result i32)
@@ -157,6 +173,763 @@
     (local.set $number (table.grow $functions (local.get $code) (i32.const 1)))
     (if (i32.eq (local.get $number) (i32.const -1)) (then (unreachable)))
     (local.get $number))
+
+  ;; ---- Copies for other threads
+
+  ;; A copy of $value for another thread, which owns it: nothing in it is used here as well. $value is lent. It needs no
+  ;; stack, however deep the value is.
+  ;;
+  ;; What is left to do is in an object for bytes: first the copy itself, then a description and the address of a slot
+  ;; for each value that still is the one of this thread.
+  (func (export "copied") (param $type i32) (param $value i64) (result i64)
+    (local $todo i32) (local $top i32) (local $larger i32) (local $place i32) (local $kind i32) (local $object i32)
+    (local $info i32) (local $new i32) (local $size i32) (local $fields i32) (local $index i32) (local $field i32)
+    (if (i32.lt_u (i32.load (local.get $type)) (i32.const 5)) (then (return (local.get $value))))
+    (local.set $todo (call $make_bytes (i32.const 248)))
+    (if (i32.eqz (local.get $todo)) (then (unreachable)))
+    (i64.store offset=8 (local.get $todo) (local.get $value))
+    (local.set $place (i32.add (local.get $todo) (i32.const 8)))
+    (local.set $top (i32.const 16))
+    (block $done
+      (loop $next
+        (call $count)
+        (block $copied
+          (local.set $object (i32.load (local.get $place)))
+          (br_if $copied (i32.lt_u (local.get $object) (i32.const 256)))
+          (local.set $kind (i32.load (local.get $type)))
+          ;; The checker lets no function value, `ref` or `lazy` come here.
+          (if (i32.eq (local.get $kind) (i32.const 8)) (then (unreachable)))
+          (local.set $info (i32.load offset=4 (local.get $object)))
+          (local.set $size (i32.shl (i32.and (local.get $info) (i32.const 255)) (i32.const 3)))
+          (if (i32.eq (local.get $size) (i32.const 2040))
+            (then
+              (local.set $size (i32.sub (call $room (local.get $object)) (i32.const 8)))
+              (local.set $new (call $make_bytes (local.get $size))))
+            (else (local.set $new (call $make (local.get $info)))))
+          (if (i32.eqz (local.get $new)) (then (unreachable)))
+          (memory.copy
+            (i32.add (local.get $new) (i32.const 8)) (i32.add (local.get $object) (i32.const 8)) (local.get $size))
+          (i32.store (local.get $place) (local.get $new))
+          ;; Room for 16 more, as an object has no more values.
+          (if (i32.gt_u (i32.add (local.get $top) (i32.const 136)) (call $room (local.get $todo)))
+            (then
+              (local.set $larger (call $make_bytes (i32.shl (call $room (local.get $todo)) (i32.const 1))))
+              (if (i32.eqz (local.get $larger)) (then (unreachable)))
+              (memory.copy
+                (i32.add (local.get $larger) (i32.const 8))
+                (i32.add (local.get $todo) (i32.const 8))
+                (i32.sub (local.get $top) (i32.const 8)))
+              (call $release (local.get $todo))
+              (local.set $todo (local.get $larger))))
+          (if (i32.eq (local.get $kind) (i32.const 6))
+            (then
+              (local.set $field (i32.load offset=4 (local.get $type)))
+              (if (i32.ge_u (i32.load (local.get $field)) (i32.const 5))
+                (then
+                  (i32.store (i32.add (local.get $todo) (local.get $top)) (local.get $field))
+                  (i32.store offset=4
+                    (i32.add (local.get $todo) (local.get $top)) (i32.add (local.get $new) (i32.const 8)))
+                  (local.set $top (i32.add (local.get $top) (i32.const 8)))))
+              ;; The rest is of the same type.
+              (local.set $place (i32.add (local.get $new) (i32.const 16)))
+              (br $next)))
+          (br_if $copied (i32.ne (local.get $kind) (i32.const 7)))
+          (local.set $fields
+            (i32.load offset=8
+              (i32.add
+                (local.get $type) (i32.shl (i32.shr_u (local.get $info) (i32.const 24)) (i32.const 2)))))
+          (local.set $index (i32.load (local.get $fields)))
+          (loop $another
+            (br_if $copied (i32.eqz (local.get $index)))
+            (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+            (local.set $field
+              (i32.load offset=4 (i32.add (local.get $fields) (i32.shl (local.get $index) (i32.const 2)))))
+            (br_if $another (i32.lt_u (i32.load (local.get $field)) (i32.const 5)))
+            (i32.store (i32.add (local.get $todo) (local.get $top)) (local.get $field))
+            (i32.store offset=4
+              (i32.add (local.get $todo) (local.get $top))
+              (i32.add (i32.add (local.get $new) (i32.const 8)) (i32.shl (local.get $index) (i32.const 3))))
+            (local.set $top (i32.add (local.get $top) (i32.const 8)))
+            (br $another)))
+        (br_if $done (i32.eq (local.get $top) (i32.const 16)))
+        (local.set $top (i32.sub (local.get $top) (i32.const 8)))
+        (local.set $type (i32.load (i32.add (local.get $todo) (local.get $top))))
+        (local.set $place (i32.load offset=4 (i32.add (local.get $todo) (local.get $top))))
+        (br $next)))
+    (local.set $value (i64.load offset=8 (local.get $todo)))
+    (call $release (local.get $todo))
+    (local.get $value))
+
+  ;; ---- Calls of function values
+  ;;
+  ;; The highest 8 bits of the second word of a function value are the number of arguments that it takes, at most 8. A call
+  ;; with that many calls its code itself. All others come here: with fewer, the result is a function value that waits for
+  ;; the rest, and with more, the function gets its arguments, and the function that it gives gets the rest. $values says
+  ;; which arguments can have users to count, the first one in the lowest bit. All are taken over, the function as well.
+  ;;
+  ;; A function value that waits has the function in slot 1, the number of arguments that it has in slot 2, and those from
+  ;; slot 3 on. The code of one that waits for N is at place N of the table.
+  (type $code_of_1 (func (param i32 i64) (result i64)))
+  (type $code_of_2 (func (param i32 i64 i64) (result i64)))
+  (type $code_of_3 (func (param i32 i64 i64 i64) (result i64)))
+  (type $code_of_4 (func (param i32 i64 i64 i64 i64) (result i64)))
+  (type $code_of_5 (func (param i32 i64 i64 i64 i64 i64) (result i64)))
+  (type $code_of_6 (func (param i32 i64 i64 i64 i64 i64 i64) (result i64)))
+  (type $code_of_7 (func (param i32 i64 i64 i64 i64 i64 i64 i64) (result i64)))
+  (type $code_of_8 (func (param i32 i64 i64 i64 i64 i64 i64 i64 i64) (result i64)))
+  (elem (table $functions) (i32.const 1) func $waiting_1 $waiting_2 $waiting_3 $waiting_4 $waiting_5 $waiting_6 $waiting_7)
+
+  (func $apply_1 (export "apply_1") (param $function i32) (param $a1 i64) (param $values i32)
+    (result i64)
+    (local $takes i32) (local $waiting i32)
+    (local.set $takes (i32.load8_u offset=7 (local.get $function)))
+    (if (i32.eq (local.get $takes) (i32.const 1))
+      (then
+        (return_call_indirect $functions (type $code_of_1)
+          (local.get $function) (local.get $a1)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $waiting
+      (call $new_waiting (local.get $function) (i32.const 1) (local.get $values)))
+    (i64.store offset=32 (local.get $waiting) (local.get $a1))
+    (i64.extend_i32_u (local.get $waiting)))
+
+  (func $apply_2 (export "apply_2") (param $function i32) (param $a1 i64) (param $a2 i64) (param $values i32)
+    (result i64)
+    (local $takes i32) (local $waiting i32)
+    (local.set $takes (i32.load8_u offset=7 (local.get $function)))
+    (if (i32.eq (local.get $takes) (i32.const 1))
+      (then
+        (return_call $apply_1
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_1)
+            (local.get $function) (local.get $a1)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a2)
+          (i32.shr_u (local.get $values) (i32.const 1)))))
+    (if (i32.eq (local.get $takes) (i32.const 2))
+      (then
+        (return_call_indirect $functions (type $code_of_2)
+          (local.get $function) (local.get $a1) (local.get $a2)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $waiting
+      (call $new_waiting (local.get $function) (i32.const 2) (local.get $values)))
+    (i64.store offset=32 (local.get $waiting) (local.get $a1))
+    (i64.store offset=40 (local.get $waiting) (local.get $a2))
+    (i64.extend_i32_u (local.get $waiting)))
+
+  (func $apply_3 (export "apply_3") (param $function i32) (param $a1 i64) (param $a2 i64) (param $a3 i64) (param $values i32)
+    (result i64)
+    (local $takes i32) (local $waiting i32)
+    (local.set $takes (i32.load8_u offset=7 (local.get $function)))
+    (if (i32.eq (local.get $takes) (i32.const 1))
+      (then
+        (return_call $apply_2
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_1)
+            (local.get $function) (local.get $a1)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a2) (local.get $a3)
+          (i32.shr_u (local.get $values) (i32.const 1)))))
+    (if (i32.eq (local.get $takes) (i32.const 2))
+      (then
+        (return_call $apply_1
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_2)
+            (local.get $function) (local.get $a1) (local.get $a2)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a3)
+          (i32.shr_u (local.get $values) (i32.const 2)))))
+    (if (i32.eq (local.get $takes) (i32.const 3))
+      (then
+        (return_call_indirect $functions (type $code_of_3)
+          (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $waiting
+      (call $new_waiting (local.get $function) (i32.const 3) (local.get $values)))
+    (i64.store offset=32 (local.get $waiting) (local.get $a1))
+    (i64.store offset=40 (local.get $waiting) (local.get $a2))
+    (i64.store offset=48 (local.get $waiting) (local.get $a3))
+    (i64.extend_i32_u (local.get $waiting)))
+
+  (func $apply_4 (export "apply_4") (param $function i32) (param $a1 i64) (param $a2 i64) (param $a3 i64) (param $a4 i64) (param $values i32)
+    (result i64)
+    (local $takes i32) (local $waiting i32)
+    (local.set $takes (i32.load8_u offset=7 (local.get $function)))
+    (if (i32.eq (local.get $takes) (i32.const 1))
+      (then
+        (return_call $apply_3
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_1)
+            (local.get $function) (local.get $a1)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a2) (local.get $a3) (local.get $a4)
+          (i32.shr_u (local.get $values) (i32.const 1)))))
+    (if (i32.eq (local.get $takes) (i32.const 2))
+      (then
+        (return_call $apply_2
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_2)
+            (local.get $function) (local.get $a1) (local.get $a2)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a3) (local.get $a4)
+          (i32.shr_u (local.get $values) (i32.const 2)))))
+    (if (i32.eq (local.get $takes) (i32.const 3))
+      (then
+        (return_call $apply_1
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_3)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a4)
+          (i32.shr_u (local.get $values) (i32.const 3)))))
+    (if (i32.eq (local.get $takes) (i32.const 4))
+      (then
+        (return_call_indirect $functions (type $code_of_4)
+          (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $waiting
+      (call $new_waiting (local.get $function) (i32.const 4) (local.get $values)))
+    (i64.store offset=32 (local.get $waiting) (local.get $a1))
+    (i64.store offset=40 (local.get $waiting) (local.get $a2))
+    (i64.store offset=48 (local.get $waiting) (local.get $a3))
+    (i64.store offset=56 (local.get $waiting) (local.get $a4))
+    (i64.extend_i32_u (local.get $waiting)))
+
+  (func $apply_5 (export "apply_5") (param $function i32) (param $a1 i64) (param $a2 i64) (param $a3 i64) (param $a4 i64) (param $a5 i64) (param $values i32)
+    (result i64)
+    (local $takes i32) (local $waiting i32)
+    (local.set $takes (i32.load8_u offset=7 (local.get $function)))
+    (if (i32.eq (local.get $takes) (i32.const 1))
+      (then
+        (return_call $apply_4
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_1)
+            (local.get $function) (local.get $a1)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5)
+          (i32.shr_u (local.get $values) (i32.const 1)))))
+    (if (i32.eq (local.get $takes) (i32.const 2))
+      (then
+        (return_call $apply_3
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_2)
+            (local.get $function) (local.get $a1) (local.get $a2)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a3) (local.get $a4) (local.get $a5)
+          (i32.shr_u (local.get $values) (i32.const 2)))))
+    (if (i32.eq (local.get $takes) (i32.const 3))
+      (then
+        (return_call $apply_2
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_3)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a4) (local.get $a5)
+          (i32.shr_u (local.get $values) (i32.const 3)))))
+    (if (i32.eq (local.get $takes) (i32.const 4))
+      (then
+        (return_call $apply_1
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_4)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a5)
+          (i32.shr_u (local.get $values) (i32.const 4)))))
+    (if (i32.eq (local.get $takes) (i32.const 5))
+      (then
+        (return_call_indirect $functions (type $code_of_5)
+          (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $waiting
+      (call $new_waiting (local.get $function) (i32.const 5) (local.get $values)))
+    (i64.store offset=32 (local.get $waiting) (local.get $a1))
+    (i64.store offset=40 (local.get $waiting) (local.get $a2))
+    (i64.store offset=48 (local.get $waiting) (local.get $a3))
+    (i64.store offset=56 (local.get $waiting) (local.get $a4))
+    (i64.store offset=64 (local.get $waiting) (local.get $a5))
+    (i64.extend_i32_u (local.get $waiting)))
+
+  (func $apply_6 (export "apply_6") (param $function i32) (param $a1 i64) (param $a2 i64) (param $a3 i64) (param $a4 i64) (param $a5 i64) (param $a6 i64) (param $values i32)
+    (result i64)
+    (local $takes i32) (local $waiting i32)
+    (local.set $takes (i32.load8_u offset=7 (local.get $function)))
+    (if (i32.eq (local.get $takes) (i32.const 1))
+      (then
+        (return_call $apply_5
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_1)
+            (local.get $function) (local.get $a1)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6)
+          (i32.shr_u (local.get $values) (i32.const 1)))))
+    (if (i32.eq (local.get $takes) (i32.const 2))
+      (then
+        (return_call $apply_4
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_2)
+            (local.get $function) (local.get $a1) (local.get $a2)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6)
+          (i32.shr_u (local.get $values) (i32.const 2)))))
+    (if (i32.eq (local.get $takes) (i32.const 3))
+      (then
+        (return_call $apply_3
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_3)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a4) (local.get $a5) (local.get $a6)
+          (i32.shr_u (local.get $values) (i32.const 3)))))
+    (if (i32.eq (local.get $takes) (i32.const 4))
+      (then
+        (return_call $apply_2
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_4)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a5) (local.get $a6)
+          (i32.shr_u (local.get $values) (i32.const 4)))))
+    (if (i32.eq (local.get $takes) (i32.const 5))
+      (then
+        (return_call $apply_1
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_5)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a6)
+          (i32.shr_u (local.get $values) (i32.const 5)))))
+    (if (i32.eq (local.get $takes) (i32.const 6))
+      (then
+        (return_call_indirect $functions (type $code_of_6)
+          (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $waiting
+      (call $new_waiting (local.get $function) (i32.const 6) (local.get $values)))
+    (i64.store offset=32 (local.get $waiting) (local.get $a1))
+    (i64.store offset=40 (local.get $waiting) (local.get $a2))
+    (i64.store offset=48 (local.get $waiting) (local.get $a3))
+    (i64.store offset=56 (local.get $waiting) (local.get $a4))
+    (i64.store offset=64 (local.get $waiting) (local.get $a5))
+    (i64.store offset=72 (local.get $waiting) (local.get $a6))
+    (i64.extend_i32_u (local.get $waiting)))
+
+  (func $apply_7 (export "apply_7") (param $function i32) (param $a1 i64) (param $a2 i64) (param $a3 i64) (param $a4 i64) (param $a5 i64) (param $a6 i64) (param $a7 i64) (param $values i32)
+    (result i64)
+    (local $takes i32) (local $waiting i32)
+    (local.set $takes (i32.load8_u offset=7 (local.get $function)))
+    (if (i32.eq (local.get $takes) (i32.const 1))
+      (then
+        (return_call $apply_6
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_1)
+            (local.get $function) (local.get $a1)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6) (local.get $a7)
+          (i32.shr_u (local.get $values) (i32.const 1)))))
+    (if (i32.eq (local.get $takes) (i32.const 2))
+      (then
+        (return_call $apply_5
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_2)
+            (local.get $function) (local.get $a1) (local.get $a2)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6) (local.get $a7)
+          (i32.shr_u (local.get $values) (i32.const 2)))))
+    (if (i32.eq (local.get $takes) (i32.const 3))
+      (then
+        (return_call $apply_4
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_3)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a4) (local.get $a5) (local.get $a6) (local.get $a7)
+          (i32.shr_u (local.get $values) (i32.const 3)))))
+    (if (i32.eq (local.get $takes) (i32.const 4))
+      (then
+        (return_call $apply_3
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_4)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a5) (local.get $a6) (local.get $a7)
+          (i32.shr_u (local.get $values) (i32.const 4)))))
+    (if (i32.eq (local.get $takes) (i32.const 5))
+      (then
+        (return_call $apply_2
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_5)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a6) (local.get $a7)
+          (i32.shr_u (local.get $values) (i32.const 5)))))
+    (if (i32.eq (local.get $takes) (i32.const 6))
+      (then
+        (return_call $apply_1
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_6)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a7)
+          (i32.shr_u (local.get $values) (i32.const 6)))))
+    (if (i32.eq (local.get $takes) (i32.const 7))
+      (then
+        (return_call_indirect $functions (type $code_of_7)
+          (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6) (local.get $a7)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $waiting
+      (call $new_waiting (local.get $function) (i32.const 7) (local.get $values)))
+    (i64.store offset=32 (local.get $waiting) (local.get $a1))
+    (i64.store offset=40 (local.get $waiting) (local.get $a2))
+    (i64.store offset=48 (local.get $waiting) (local.get $a3))
+    (i64.store offset=56 (local.get $waiting) (local.get $a4))
+    (i64.store offset=64 (local.get $waiting) (local.get $a5))
+    (i64.store offset=72 (local.get $waiting) (local.get $a6))
+    (i64.store offset=80 (local.get $waiting) (local.get $a7))
+    (i64.extend_i32_u (local.get $waiting)))
+
+  (func $apply_8 (export "apply_8") (param $function i32) (param $a1 i64) (param $a2 i64) (param $a3 i64) (param $a4 i64) (param $a5 i64) (param $a6 i64) (param $a7 i64) (param $a8 i64) (param $values i32)
+    (result i64)
+    (local $takes i32)
+    (local.set $takes (i32.load8_u offset=7 (local.get $function)))
+    (if (i32.eq (local.get $takes) (i32.const 1))
+      (then
+        (return_call $apply_7
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_1)
+            (local.get $function) (local.get $a1)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6) (local.get $a7) (local.get $a8)
+          (i32.shr_u (local.get $values) (i32.const 1)))))
+    (if (i32.eq (local.get $takes) (i32.const 2))
+      (then
+        (return_call $apply_6
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_2)
+            (local.get $function) (local.get $a1) (local.get $a2)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6) (local.get $a7) (local.get $a8)
+          (i32.shr_u (local.get $values) (i32.const 2)))))
+    (if (i32.eq (local.get $takes) (i32.const 3))
+      (then
+        (return_call $apply_5
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_3)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a4) (local.get $a5) (local.get $a6) (local.get $a7) (local.get $a8)
+          (i32.shr_u (local.get $values) (i32.const 3)))))
+    (if (i32.eq (local.get $takes) (i32.const 4))
+      (then
+        (return_call $apply_4
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_4)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a5) (local.get $a6) (local.get $a7) (local.get $a8)
+          (i32.shr_u (local.get $values) (i32.const 4)))))
+    (if (i32.eq (local.get $takes) (i32.const 5))
+      (then
+        (return_call $apply_3
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_5)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a6) (local.get $a7) (local.get $a8)
+          (i32.shr_u (local.get $values) (i32.const 5)))))
+    (if (i32.eq (local.get $takes) (i32.const 6))
+      (then
+        (return_call $apply_2
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_6)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a7) (local.get $a8)
+          (i32.shr_u (local.get $values) (i32.const 6)))))
+    (if (i32.eq (local.get $takes) (i32.const 7))
+      (then
+        (return_call $apply_1
+          (i32.wrap_i64 (call_indirect $functions (type $code_of_7)
+            (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6) (local.get $a7)
+            (i32.load offset=8 (local.get $function))))
+          (local.get $a8)
+          (i32.shr_u (local.get $values) (i32.const 7)))))
+    (if (i32.eq (local.get $takes) (i32.const 8))
+      (then
+        (return_call_indirect $functions (type $code_of_8)
+          (local.get $function) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6) (local.get $a7) (local.get $a8)
+          (i32.load offset=8 (local.get $function)))))
+    (unreachable))
+
+  ;; One that has got $given arguments, which the caller stores.
+  (func $new_waiting (param $function i32) (param $given i32) (param $values i32) (result i32)
+    (local $waiting i32) (local $rest i32)
+    (local.set $rest (i32.sub (i32.load8_u offset=7 (local.get $function)) (local.get $given)))
+    (local.set $waiting
+      (call $make
+        (i32.or
+          (i32.or (i32.add (local.get $given) (i32.const 3)) (i32.const 0x200))
+          (i32.or
+            (i32.shl (local.get $values) (i32.const 11))
+            (i32.shl (local.get $rest) (i32.const 24))))))
+    (if (i32.eqz (local.get $waiting)) (then (unreachable)))
+    (i64.store offset=8 (local.get $waiting) (i64.extend_i32_u (local.get $rest)))
+    (i64.store offset=16 (local.get $waiting) (i64.extend_i32_u (local.get $function)))
+    (i64.store offset=24 (local.get $waiting) (i64.extend_i32_u (local.get $given)))
+    (local.get $waiting))
+
+  ;; Argument $index of $waiting, from 0, with another user.
+  (func $given (param $waiting i32) (param $index i32) (result i64)
+    (local $value i64)
+    (local.set $value
+      (i64.load offset=32 (i32.add (local.get $waiting) (i32.shl (local.get $index) (i32.const 3)))))
+    (if (i32.and
+          (i32.shr_u (i32.load offset=4 (local.get $waiting)) (i32.add (local.get $index) (i32.const 11)))
+          (i32.const 1))
+      (then (call $keep (i32.wrap_i64 (local.get $value)))))
+    (local.get $value))
+
+  (func $waiting_1 (type $code_of_1) (param $self i32) (param $a1 i64) (result i64)
+    (local $function i32) (local $has i32) (local $g1 i64) (local $g2 i64) (local $g3 i64) (local $g4 i64) (local $g5 i64) (local $g6 i64) (local $g7 i64)
+    (local.set $function (i32.load offset=16 (local.get $self)))
+    (local.set $has (i32.load offset=24 (local.get $self)))
+    (call $keep (local.get $function))
+    (local.set $g1 (call $given (local.get $self) (i32.const 0)))
+    (if (i32.eq (local.get $has) (i32.const 1))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_2)
+          (local.get $function) (local.get $g1) (local.get $a1)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g2 (call $given (local.get $self) (i32.const 1)))
+    (if (i32.eq (local.get $has) (i32.const 2))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_3)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $a1)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g3 (call $given (local.get $self) (i32.const 2)))
+    (if (i32.eq (local.get $has) (i32.const 3))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_4)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $a1)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g4 (call $given (local.get $self) (i32.const 3)))
+    (if (i32.eq (local.get $has) (i32.const 4))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_5)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $g4) (local.get $a1)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g5 (call $given (local.get $self) (i32.const 4)))
+    (if (i32.eq (local.get $has) (i32.const 5))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_6)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $g4) (local.get $g5) (local.get $a1)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g6 (call $given (local.get $self) (i32.const 5)))
+    (if (i32.eq (local.get $has) (i32.const 6))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_7)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $g4) (local.get $g5) (local.get $g6) (local.get $a1)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g7 (call $given (local.get $self) (i32.const 6)))
+    (if (i32.eq (local.get $has) (i32.const 7))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_8)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $g4) (local.get $g5) (local.get $g6) (local.get $g7) (local.get $a1)
+          (i32.load offset=8 (local.get $function)))))
+    (unreachable))
+
+  (func $waiting_2 (type $code_of_2) (param $self i32) (param $a1 i64) (param $a2 i64) (result i64)
+    (local $function i32) (local $has i32) (local $g1 i64) (local $g2 i64) (local $g3 i64) (local $g4 i64) (local $g5 i64) (local $g6 i64)
+    (local.set $function (i32.load offset=16 (local.get $self)))
+    (local.set $has (i32.load offset=24 (local.get $self)))
+    (call $keep (local.get $function))
+    (local.set $g1 (call $given (local.get $self) (i32.const 0)))
+    (if (i32.eq (local.get $has) (i32.const 1))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_3)
+          (local.get $function) (local.get $g1) (local.get $a1) (local.get $a2)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g2 (call $given (local.get $self) (i32.const 1)))
+    (if (i32.eq (local.get $has) (i32.const 2))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_4)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $a1) (local.get $a2)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g3 (call $given (local.get $self) (i32.const 2)))
+    (if (i32.eq (local.get $has) (i32.const 3))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_5)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $a1) (local.get $a2)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g4 (call $given (local.get $self) (i32.const 3)))
+    (if (i32.eq (local.get $has) (i32.const 4))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_6)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $g4) (local.get $a1) (local.get $a2)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g5 (call $given (local.get $self) (i32.const 4)))
+    (if (i32.eq (local.get $has) (i32.const 5))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_7)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $g4) (local.get $g5) (local.get $a1) (local.get $a2)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g6 (call $given (local.get $self) (i32.const 5)))
+    (if (i32.eq (local.get $has) (i32.const 6))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_8)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $g4) (local.get $g5) (local.get $g6) (local.get $a1) (local.get $a2)
+          (i32.load offset=8 (local.get $function)))))
+    (unreachable))
+
+  (func $waiting_3 (type $code_of_3) (param $self i32) (param $a1 i64) (param $a2 i64) (param $a3 i64) (result i64)
+    (local $function i32) (local $has i32) (local $g1 i64) (local $g2 i64) (local $g3 i64) (local $g4 i64) (local $g5 i64)
+    (local.set $function (i32.load offset=16 (local.get $self)))
+    (local.set $has (i32.load offset=24 (local.get $self)))
+    (call $keep (local.get $function))
+    (local.set $g1 (call $given (local.get $self) (i32.const 0)))
+    (if (i32.eq (local.get $has) (i32.const 1))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_4)
+          (local.get $function) (local.get $g1) (local.get $a1) (local.get $a2) (local.get $a3)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g2 (call $given (local.get $self) (i32.const 1)))
+    (if (i32.eq (local.get $has) (i32.const 2))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_5)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $a1) (local.get $a2) (local.get $a3)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g3 (call $given (local.get $self) (i32.const 2)))
+    (if (i32.eq (local.get $has) (i32.const 3))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_6)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $a1) (local.get $a2) (local.get $a3)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g4 (call $given (local.get $self) (i32.const 3)))
+    (if (i32.eq (local.get $has) (i32.const 4))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_7)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $g4) (local.get $a1) (local.get $a2) (local.get $a3)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g5 (call $given (local.get $self) (i32.const 4)))
+    (if (i32.eq (local.get $has) (i32.const 5))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_8)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $g4) (local.get $g5) (local.get $a1) (local.get $a2) (local.get $a3)
+          (i32.load offset=8 (local.get $function)))))
+    (unreachable))
+
+  (func $waiting_4 (type $code_of_4) (param $self i32) (param $a1 i64) (param $a2 i64) (param $a3 i64) (param $a4 i64) (result i64)
+    (local $function i32) (local $has i32) (local $g1 i64) (local $g2 i64) (local $g3 i64) (local $g4 i64)
+    (local.set $function (i32.load offset=16 (local.get $self)))
+    (local.set $has (i32.load offset=24 (local.get $self)))
+    (call $keep (local.get $function))
+    (local.set $g1 (call $given (local.get $self) (i32.const 0)))
+    (if (i32.eq (local.get $has) (i32.const 1))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_5)
+          (local.get $function) (local.get $g1) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g2 (call $given (local.get $self) (i32.const 1)))
+    (if (i32.eq (local.get $has) (i32.const 2))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_6)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g3 (call $given (local.get $self) (i32.const 2)))
+    (if (i32.eq (local.get $has) (i32.const 3))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_7)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g4 (call $given (local.get $self) (i32.const 3)))
+    (if (i32.eq (local.get $has) (i32.const 4))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_8)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $g4) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4)
+          (i32.load offset=8 (local.get $function)))))
+    (unreachable))
+
+  (func $waiting_5 (type $code_of_5) (param $self i32) (param $a1 i64) (param $a2 i64) (param $a3 i64) (param $a4 i64) (param $a5 i64) (result i64)
+    (local $function i32) (local $has i32) (local $g1 i64) (local $g2 i64) (local $g3 i64)
+    (local.set $function (i32.load offset=16 (local.get $self)))
+    (local.set $has (i32.load offset=24 (local.get $self)))
+    (call $keep (local.get $function))
+    (local.set $g1 (call $given (local.get $self) (i32.const 0)))
+    (if (i32.eq (local.get $has) (i32.const 1))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_6)
+          (local.get $function) (local.get $g1) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g2 (call $given (local.get $self) (i32.const 1)))
+    (if (i32.eq (local.get $has) (i32.const 2))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_7)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g3 (call $given (local.get $self) (i32.const 2)))
+    (if (i32.eq (local.get $has) (i32.const 3))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_8)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $g3) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5)
+          (i32.load offset=8 (local.get $function)))))
+    (unreachable))
+
+  (func $waiting_6 (type $code_of_6) (param $self i32) (param $a1 i64) (param $a2 i64) (param $a3 i64) (param $a4 i64) (param $a5 i64) (param $a6 i64) (result i64)
+    (local $function i32) (local $has i32) (local $g1 i64) (local $g2 i64)
+    (local.set $function (i32.load offset=16 (local.get $self)))
+    (local.set $has (i32.load offset=24 (local.get $self)))
+    (call $keep (local.get $function))
+    (local.set $g1 (call $given (local.get $self) (i32.const 0)))
+    (if (i32.eq (local.get $has) (i32.const 1))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_7)
+          (local.get $function) (local.get $g1) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6)
+          (i32.load offset=8 (local.get $function)))))
+    (local.set $g2 (call $given (local.get $self) (i32.const 1)))
+    (if (i32.eq (local.get $has) (i32.const 2))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_8)
+          (local.get $function) (local.get $g1) (local.get $g2) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6)
+          (i32.load offset=8 (local.get $function)))))
+    (unreachable))
+
+  (func $waiting_7 (type $code_of_7) (param $self i32) (param $a1 i64) (param $a2 i64) (param $a3 i64) (param $a4 i64) (param $a5 i64) (param $a6 i64) (param $a7 i64) (result i64)
+    (local $function i32) (local $has i32) (local $g1 i64)
+    (local.set $function (i32.load offset=16 (local.get $self)))
+    (local.set $has (i32.load offset=24 (local.get $self)))
+    (call $keep (local.get $function))
+    (local.set $g1 (call $given (local.get $self) (i32.const 0)))
+    (if (i32.eq (local.get $has) (i32.const 1))
+      (then
+        (call $release (local.get $self))
+        (return_call_indirect $functions (type $code_of_8)
+          (local.get $function) (local.get $g1) (local.get $a1) (local.get $a2) (local.get $a3) (local.get $a4) (local.get $a5) (local.get $a6) (local.get $a7)
+          (i32.load offset=8 (local.get $function)))))
+    (unreachable))
+
+  ;; ---- Copies of `ref` cells, to show them
+  ;;
+  ;; A cell can be in its own content. So whoever copies a value notes each cell before its content, until the next value
+  ;; is copied.
+
+  (type $shown (struct (field $cell i32) (field $copy (ref $ref)) (field $before (ref null $shown))))
+  (global $shown_cells (mut (ref null $shown)) (ref.null $shown))
+
+  (func (export "forget_cells") (global.set $shown_cells (ref.null $shown)))
+
+  ;; The copy of $cell. The first time it is a new one, and the second result is 1: then the caller copies the content.
+  (func (export "shown_cell") (param $cell i32) (result (ref $ref) i32)
+    (local $entry (ref null $shown)) (local $copy (ref $ref))
+    (local.set $entry (global.get $shown_cells))
+    (block $new
+      (loop $next
+        (br_if $new (ref.is_null (local.get $entry)))
+        (if (i32.eq (struct.get $shown $cell (local.get $entry)) (local.get $cell))
+          (then (return (struct.get $shown $copy (local.get $entry)) (i32.const 0))))
+        (local.set $entry (struct.get $shown $before (local.get $entry)))
+        (br $next)))
+    (local.set $copy (struct.new $ref (ref.null eq) (i32.const 0)))
+    (global.set $shown_cells (struct.new $shown (local.get $cell) (local.get $copy) (global.get $shown_cells)))
+    (local.get $copy) (i32.const 1))
 
   ;; Computes the value of a `lazy` unless that was done before. $lazy is lent. Its slots are: while it is computed, the
   ;; number of the era; the function value that computes it, or 0 when it is done; and the value.

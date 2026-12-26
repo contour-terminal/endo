@@ -535,6 +535,49 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "$\"n{n}\"\n    if n > 0 then yield! count (n - 1)\n}\nprintln (join (Seq.toList (twiceAll "
              "(count 3))))\nprintln (join (Seq.take 5 (twiceAll (count 3))))\nprintln (byte_length (join "
              "(Seq.toList (count 20000))))\nprintln (Seq.toList (twiceAll (seq { yield 1; yield 2 })))\n"),
+        // Buffers.
+        with(Generic,
+             "let f (n: i64): str =\n    let mut words = Buffer.make 2 $\"a{n}\"\n    for i in 1 .. 20 do "
+             "Buffer.append (mut words) $\"b{i}\"\n    let _ = Buffer.set (mut words) 1 $\"c{n}\"\n    let _ "
+             "= Buffer.swap (mut words) 0 5\n    let last = Buffer.pop (mut words)\n    match last with\n    "
+             "| Some text -> $\"{text}{Buffer.length words}{join (Buffer.toList words)}\"\n    | None -> "
+             "\"none\"\nprintln (f 1)\nlet g (xs: list<'a>): list<'a> =\n    let mut all = Buffer.ofList "
+             "xs\n    match Buffer.get all 0 with\n    | Some x -> Buffer.append (mut all) x\n    | None -> "
+             "()\n    Buffer.toList all\nprintln (g [i8 -1; i8 2])\nprintln (g [f32 1.5; f32 2.5])\nprintln "
+             "(g "
+             "[$\"x{1}\"; \"y\"])\nprintln (g [true; false])\nprintln (g [[1]; [2]])\nprintln (g [u32 "
+             "4000000000])\n"),
+        // Function values that get fewer arguments than they take, or more.
+        with(Generic,
+             "let glue (a: str) (b: str) (c: str): str = $\"{a}{b}{c}\"\nlet give (x: 'a): 'a = x\nlet "
+             "callWith (f: 'a -> 'b) (x: 'a): 'b = f x\nlet f (n: i64): str =\n    let whole = give glue\n   "
+             " let one = whole $\"a{n}\"\n    let two = one $\"b{n}\"\n    let other = callWith one "
+             "$\"c{n}\"\n    $\"{two \"x\"}{two \"y\"}{other \"z\"}{give glue \"1\" \"2\" \"3\"}\"\nprintln "
+             "(f 1)\nlet later (a: str): (str -> str) =\n    let kept = $\"{a}!\"\n    fun b -> "
+             "$\"{kept}{b}\"\nprintln (later $\"p{1}\" \"q\")\nlet g (n: i64): unit =\n    let both = give "
+             "later\n    println (both $\"r{n}\" \"s\")\n    let adders: list<(i64 -> i64)> = mapAll [] (fun "
+             "a -> fun b -> a * 10 + b) [n; 2]\n    for add in adders do println (add 5)\ng 2\nprintln (join "
+             "(mapAll [] (later \"t\") [\"u\"; \"v\"]))\n"),
+        // Threads and locks, which run here without any other thread.
+        with(Generic,
+             "let f (n: i64): str =\n    let kept = [$\"k{n}\"; \"x\"]\n    let all = Thread.map (fun s -> "
+             "$\"{s}{join kept}\") [$\"a{n}\"; $\"b{n}\"; \"c\"]\n    let (left, right) = Thread.both (fun "
+             "() -> kept) (fun () -> n + 1)\n    Thread.each (fun (s: str) -> ()) kept\n    $\"{join "
+             "all}{join left}{right}{join kept}\"\nprintln (f 1)\nprintln (f 2)\n"),
+        with(Generic,
+             "let f (n: i64): str =\n    let names = Lock.make [$\"a{n}\"]\n    let count = Lock.change "
+             "names (fun (xs: mut list<str>) ->\n        xs <- $\"b{n}\" :: xs\n        n)\n    let seen = "
+             "Lock.read names (fun xs -> xs)\n    let again = Lock.read names (fun xs -> join xs)\n    "
+             "Lock.change names (fun (xs: mut list<str>) -> xs <- [])\n    $\"{count}{join "
+             "seen}{again}\"\nprintln (f 1)\n"),
+        // Showing cells, lazy values and functions.
+        with(Generic,
+             "gc type Node = { name: str; next: ref<option<Node>> }\nlet f (n: i64): unit =\n    let cell = "
+             "ref [$\"a{n}\"]\n    println cell\n    let late = lazy $\"b{n}\"\n    println late\n    "
+             "println (force late)\n    println (fun (x: i64) -> x)\n    let last = { name = $\"c{n}\"; next "
+             "= ref None }\n    let first = { name = $\"d{n}\"; next = ref (Some last) }\n    "
+             "last.next.value <- Some first\n    println first\n    last.next.value <- None\nprintln (toText "
+             "(1, \"a\", 2.5, true, [1], ()))\nf 1\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"
@@ -617,9 +660,7 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
-    CHECK_THAT(run("let f (x: Lock<i64>): i64 = 1\nprintln 1\n", counted).output,
-               Catch::Matchers::StartsWith("not supported yet"));
-    CHECK_THAT(run("let f (s: Lock<i64>): i64 = 1\nprintln 1\n", counted).output,
+    CHECK_THAT(run("let f = print _\nf 1\n", counted).output,
                Catch::Matchers::StartsWith("not supported yet"));
 }
 

@@ -45,24 +45,32 @@ struct EmbeddedModule
     EmbeddedBytes object; ///< Its machine code, see runtime::loadEmbedded(); empty if there is none.
 };
 
+/// @param memory Where the modules keep their values.
 /// @return What endo-precompile-library has made of the library; nothing if endo was cross-compiled. Valid
 /// for
 ///         as long as the process runs.
-[[nodiscard]] std::span<EmbeddedModule const> embeddedModules() noexcept;
+[[nodiscard]] std::span<EmbeddedModule const> embeddedModules(codegen::ValueMemory memory) noexcept;
 
 /// The library that is part of endo. A module that is missing there is compiled by LibraryCompiler.
 class EmbeddedLibrary final: public LibraryModules
 {
   public:
     /// @param modules The modules; must live as long as the process.
-    explicit EmbeddedLibrary(std::span<EmbeddedModule const> modules);
+    /// @param memory Where they keep their values.
+    EmbeddedLibrary(std::span<EmbeddedModule const> modules, codegen::ValueMemory memory);
 
     /// @return The one that all programs of this process share.
     [[nodiscard]] static EmbeddedLibrary& instance();
 
+    /// @return The same with counted values.
+    [[nodiscard]] static EmbeddedLibrary& counted();
+
     [[nodiscard]] std::expected<LibraryModule, std::string> find(std::string_view name) override;
 
+    [[nodiscard]] codegen::ValueMemory memory() const noexcept override { return _memory; }
+
   private:
+    codegen::ValueMemory _memory;                                    ///< See memory().
     std::map<std::string_view, LibraryModule, std::less<>> _modules; ///< By name. Never changes.
 };
 

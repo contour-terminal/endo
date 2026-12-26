@@ -36,6 +36,7 @@ add_library(endo-codegen STATIC
     LoweringCommands.cpp
     LoweringControl.cpp
     LoweringCounted.cpp
+    LoweringCountedThreads.cpp
     TypeDescriptions.cpp
     TypeDescriptions.hpp
     LoweringData.cpp

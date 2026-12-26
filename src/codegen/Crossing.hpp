@@ -32,6 +32,38 @@ struct CopyFunctions
                                             typedtree::TypeId example,
                                             std::size_t parts);
 
+/// What a function value of today does that calls one with counted values.
+enum class Bridge : uint8_t
+{
+    Runtime,    ///< It copies the arguments and the result, for a function of the runtime.
+    Thread,     ///< It gets a slot, whose value it owns, and gives one with a copy that the caller owns.
+    Next,       ///< It gives an option with such a slot, for `Thread.serve`.
+    LockRead,   ///< It gets a slot whose value the lock owns, and gives a slot.
+    LockChange, ///< It gets a `ref` of today with such a slot, and puts another one there.
+};
+
+/// Pushes a function value of today that calls one with counted values.
+/// @param type The type of the function.
+/// @param function Where it is. It is lent.
+void pushBridge(Lowering& lowering, typedtree::TypeId type, Local function, Bridge bridge);
+
+/// Pushes a slot with a copy of a value that nobody else uses, see `copied` in counted.wat.
+/// @param value Where it is, which is lent; nothing if it has no value.
+void pushCopy(Lowering& lowering,
+              typedtree::TypeId type,
+              Representation const& representation,
+              std::optional<Local> value);
+
+/// Refuses a type with a type variable of the function under construction: a description belongs to one
+/// thread.
+void requireClosed(Lowering& lowering, typedtree::TypeId type);
+
+/// Replaces a counted value on the stack with a collected copy.
+void replaceWithCollected(Lowering& lowering, typedtree::TypeId type);
+
+/// Replaces a collected value on the stack, which looks as its type says, with a counted copy.
+void replaceWithCounted(Lowering& lowering, typedtree::TypeId type);
+
 /// Writes a node as an island.
 /// @param lowering The function under construction, with counted values.
 /// @param expr The node.

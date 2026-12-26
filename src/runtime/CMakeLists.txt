@@ -117,6 +117,8 @@ endo_embed_wat(endo-runtime-module module/memory.wat)
 endo_embed_wat(endo-runtime-module module/buffers.wat)
 endo_embed_wat(endo-runtime-module module/heap.wat)
 endo_embed_wat(endo-runtime-module module/counted.wat)
+endo_embed_wat(endo-runtime-module module/countedBuffers.wat)
+endo_embed_wat(endo-runtime-module module/countedThreads.wat)
 enable_sanitizers(endo-runtime-module)
 enable_clang_tidy(endo-runtime-module)
 
@@ -233,6 +235,26 @@ std::span<std::byte const> endo::runtime::precompiledMemoryModule() noexcept
 }
 
 std::span<std::byte const> endo::runtime::precompiledBuffersModule() noexcept
+{
+    return {};
+}
+
+std::span<std::byte const> endo::runtime::precompiledHeapModule() noexcept
+{
+    return {};
+}
+
+std::span<std::byte const> endo::runtime::precompiledCountedModule() noexcept
+{
+    return {};
+}
+
+std::span<std::byte const> endo::runtime::precompiledCountedBuffersModule() noexcept
+{
+    return {};
+}
+
+std::span<std::byte const> endo::runtime::precompiledCountedThreadsModule() noexcept
 {
     return {};
 }

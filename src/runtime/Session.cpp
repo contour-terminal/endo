@@ -1436,6 +1436,15 @@ std::expected<Session::KeptEnding, std::string> Session::callKept(
     });
 }
 
+std::expected<void, std::string> Session::fillFreedObjects()
+{
+    auto const* const heap = _state->connect(RuntimePart::Heap);
+    auto const fills = heap != nullptr ? heap->global("fills") : std::nullopt;
+    if (!fills || !_state->store->setGlobal(*fills, api::Value { api::I32 { 1 } }))
+        return std::unexpected { std::string { "freed values cannot be filled" } };
+    return {};
+}
+
 std::expected<uint32_t, std::string> Session::countedObjects()
 {
     auto const found = _state->parts.find(RuntimePart::Heap);

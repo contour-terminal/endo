@@ -23,6 +23,7 @@
   (import "memory" "memory" (memory 1 65536 shared))
   (import "memory" "take" (func $take (param i32) (result i32)))
   (import "memory" "give" (func $give (param i32)))
+  (import "memory" "room" (func $room (param i32) (result i32)))
 
   (global $heads (mut i32) (i32.const 0))  ;; 256 words: the first free object of each number of slots
   (global $top (mut i32) (i32.const 0))    ;; what was never used of the newest piece
@@ -62,7 +63,15 @@
     (global.set $dead (local.get $rest))
     (global.set $objects (i32.sub (global.get $objects) (i32.const 1)))
     (local.set $info (i32.and (local.get $info) (i32.const 0xff)))
-    (if (i32.eq (local.get $info) (i32.const 255)) (then (return_call $give (local.get $object))))
+    (if (i32.eq (local.get $info) (i32.const 255))
+      (then
+        (if (global.get $fills)
+          (then
+            (memory.fill
+              (i32.add (local.get $object) (i32.const 8))
+              (i32.const 0xdd)
+              (i32.sub (call $room (local.get $object)) (i32.const 8)))))
+        (return_call $give (local.get $object))))
     (if (global.get $fills)
       (then
         (local.set $slot (local.get $object))

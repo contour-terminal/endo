@@ -374,7 +374,7 @@ std::expected<codegen::CompiledModule, codegen::CompileError> Engine::State::com
 program::LibraryModules& Engine::State::libraryModules() const
 {
     if (memory == codegen::ValueMemory::Counted)
-        return program::LibraryCompiler::counted();
+        return program::EmbeddedLibrary::counted();
     return program::EmbeddedLibrary::instance();
 }
 
