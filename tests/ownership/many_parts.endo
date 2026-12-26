@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: generic code for a tuple with many parts and for a type with many type parameters
+# expect: true false
+# expect: false
+# expect: true false
+# expect: (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, "x1")
+# mode: check
+
+uses console
+
+let same (a: 'a) (b: 'a): bool = a == b
+let both (a: 'a) (b: 'a): list<'a> = [a; b]
+
+let build (first: i64) (last: str) = (
+    first,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    last
+)
+
+let one = build 0 $"x{1}"
+println $"{same one (build 0 "x1")} {same one (build 0 "x2")}"
+println (same one (build 1 "x1"))
+
+type Wide<'t0, 't1, 't2, 't3, 't4, 't5, 't6, 't7, 't8, 't9, 't10, 't11, 't12, 't13, 't14, 't15, 't16, 't17, 't18, 't19> = {
+    f0: 't0;
+    f1: 't1;
+    f2: 't2;
+    f3: 't3;
+    f4: 't4;
+    f5: 't5;
+    f6: 't6;
+    f7: 't7;
+    f8: 't8;
+    f9: 't9;
+    f10: 't10;
+    f11: 't11;
+    f12: 't12;
+    f13: 't13;
+    f14: 't14;
+    f15: 't15;
+    f16: 't16;
+    f17: 't17;
+    f18: 't18;
+    f19: 't19
+}
+
+let wide = {
+    f0 = $"t{0}";
+    f1 = 1;
+    f2 = 2;
+    f3 = $"t{3}";
+    f4 = 4;
+    f5 = 5;
+    f6 = $"t{6}";
+    f7 = 7;
+    f8 = 8;
+    f9 = $"t{9}";
+    f10 = 10;
+    f11 = 11;
+    f12 = $"t{12}";
+    f13 = 13;
+    f14 = 14;
+    f15 = $"t{15}";
+    f16 = 16;
+    f17 = 17;
+    f18 = $"t{18}";
+    f19 = "yes"
+}
+
+println $"{same wide wide} {same wide { wide with f19 = "no" }}"
+println (match both one one with
+| [_; second] -> second
+| _ -> one)

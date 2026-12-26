@@ -148,12 +148,11 @@ The tests of the debugger run with both kinds of memory and expect the same.
 
 It goes in this order, once the nightly random programs have found nothing for a while:
 
-- **Four kinds of programs still need collected values**, found by a program for each place where the code generator
+- **Three kinds of programs still need collected values**, found by a program for each place where the code generator
   refuses something. For the other places, the checker refuses the program first, or no program was found that gets
   there:
   - a type with more than 255 cases: the number of a case without values has to be below the first address, 256;
   - a function value that takes more than 12 arguments, counted.wat has a function for each number of them;
-  - generic code, such as `==`, for a tuple with more than 16 parts or a type with more than 16 type parameters;
   - a type that has itself inside with other arguments, such as `More of 'a * N<list<'a>>`. Its description has no end.
 - **The playground** compiles for collected values. The parts of the runtime for a browser are assembled without shared
   memory already (`--unshared`), so the code generator needs the same switch for the memory that it imports. Then
