@@ -24,11 +24,7 @@ TestResult TestExecutor::run(TestFile const& testFile, codegen::ValueMemory memo
         case TestMode::Isoline: return runOnIsoline(testFile, frontend::DefaultEffectChecks, memory);
         case TestMode::Prompt: break;
     }
-    if (memory == codegen::ValueMemory::Counted)
-        return { .testFile = &testFile,
-                 .outcome = TestOutcome::Skip,
-                 .skipReasons = { "not supported yet: the prompt with counted values" } };
-    return runAtPrompt(testFile);
+    return runAtPrompt(testFile, memory);
 }
 
 } // namespace endo::test

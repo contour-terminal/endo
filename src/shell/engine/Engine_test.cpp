@@ -5,6 +5,7 @@
 #include <core/platform/NativeFileSystem.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <chrono>
@@ -50,8 +51,21 @@ namespace
 /// An engine and its surroundings.
 struct Prompt
 {
+    /// @param memory Where its lines keep their values.
+    explicit Prompt(endo::codegen::ValueMemory memory = endo::codegen::ValueMemory::Collected):
+        engine { create(around, memory) }
+    {
+    }
+
+    static Engine create(TestSurroundings& around, endo::codegen::ValueMemory memory)
+    {
+        auto parts = around.get();
+        parts.memory = memory;
+        return Engine::create(parts).value();
+    }
+
     TestSurroundings around;
-    Engine engine = Engine::create(around.get()).value();
+    Engine engine;
 
     /// Runs a tree and says how that ended: kind, exit code and message.
     std::string run(Tree const& tree, std::span<Tree const> modules = {}, Layer layer = Layer::Prompt)
@@ -669,7 +683,8 @@ TEST_CASE("Engine.config_with_a_preset")
 
 TEST_CASE("Engine.release")
 {
-    auto prompt = Prompt {};
+    auto const memory = GENERATE(endo::codegen::ValueMemory::Collected, endo::codegen::ValueMemory::Counted);
+    auto prompt = Prompt { memory };
     CHECK(prompt.run(treeFile("released-values/define")) == "completed 0 ");
     prompt.engine.release(
         std::vector { endo::frontend::ReleasedDefinition { .session = "session:release", .name = "text" } });
@@ -701,6 +716,7 @@ TEST_CASE("Engine.a_thousand_lines_leave_nothing")
     // fewer handles than lines, and for less memory than all texts need. The
     // texts are computed, as a literal stays with its line. The interpreter starts such short
     // programs faster.
+    auto const memory = GENERATE(endo::codegen::ValueMemory::Collected, endo::codegen::ValueMemory::Counted);
     constexpr auto Lines = 1'000;
     constexpr auto TextSize = std::size_t { 20'000 };
     auto around = TestSurroundings {};
@@ -709,29 +725,36 @@ TEST_CASE("Engine.a_thousand_lines_leave_nothing")
     options.limits.maxHostRoots = Lines / 2;
     options.limits.maxGcHeapBytes = Lines * TextSize / 2;
     auto session = endo::runtime::Session::create(options, around.host).value();
+    auto const compile = [&](Tree const& tree) {
+        return memory == endo::codegen::ValueMemory::Counted ? endo::codegen::compileCounted(tree, {})
+                                                             : endo::codegen::compile(tree, {});
+    };
     auto completed = 0;
+    // How many counted values there are after a few lines. Later there must not be more.
+    auto afterSome = std::optional<uint32_t> {};
     for (auto const number: std::views::iota(0, Lines))
     {
         auto const name = std::format("{}", number);
-        auto module = endo::codegen::compile(
-            sessionTree(
-                { .name = name,
-                  .uses =
-                      R"((builtin "Prompt.setFunction" (type 22) (arity 2) (generics)) (builtin "repeat" (type 25) (arity 2) (generics)))",
-                  .declarations = R"((value 0 "x" outlivesCommand (type 2) (generics)))",
-                  .statements =
-                      std::format(
-                          R"((initTopLevel 0 0 @1:1-1:9 (callDirect (builtin "repeat") 2 @1:1-1:9 (typeArgs) (int {} 1 @1:1-1:9) (string "x" 2 @1:1-1:9))))",
-                          TextSize)
-                      + settingIndicator("> ", "") }),
-            {});
+        auto module = compile(sessionTree(
+            { .name = name,
+              .uses =
+                  R"((builtin "Prompt.setFunction" (type 22) (arity 2) (generics)) (builtin "repeat" (type 25) (arity 2) (generics)))",
+              .declarations = R"((value 0 "x" outlivesCommand (type 2) (generics)))",
+              .statements =
+                  std::format(
+                      R"((initTopLevel 0 0 @1:1-1:9 (callDirect (builtin "repeat") 2 @1:1-1:9 (typeArgs) (int {} 1 @1:1-1:9) (string "x" 2 @1:1-1:9))))",
+                      TextSize)
+                  + settingIndicator("> ", "") }));
         REQUIRE(module.has_value());
         if (session.run(*std::move(module)) == endo::runtime::Ending { endo::runtime::Completed {} })
             ++completed;
         session.release(std::array {
             endo::runtime::DefinitionName { .session = std::format("session:{}", name), .name = "x" } });
+        if (number == Lines / 10)
+            afterSome = session.countedObjects().value();
     }
     CHECK(completed == Lines);
+    CHECK(session.countedObjects().value() == afterSome.value());
 }
 
 TEST_CASE("Engine.modules_that_do_not_complete")

@@ -803,6 +803,12 @@ std::expected<Ending, std::string> Session::State::enterProgram(api::Function co
 
 void Session::State::release(api::Instance const& instance, std::string_view name)
 {
+    // A counted value is only a number here, so the module does it.
+    if (auto const release = instance.function(codegen::releaseNameOf(name)))
+    {
+        [[maybe_unused]] auto const isReleased = store->call(*release, {}, {}).has_value();
+        return;
+    }
     auto const global = instance.global(name);
     if (!global)
         return;

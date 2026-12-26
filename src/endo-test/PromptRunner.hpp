@@ -13,7 +13,9 @@ namespace endo::test
 ///
 /// Nothing of the prompt itself is drawn, so the output is what the lines print.
 /// @param testFile The test.
+/// @param memory Where the lines keep their values.
 /// @return The result.
-[[nodiscard]] TestResult runAtPrompt(TestFile const& testFile);
+[[nodiscard]] TestResult runAtPrompt(TestFile const& testFile,
+                                     codegen::ValueMemory memory = codegen::ValueMemory::Collected);
 
 } // namespace endo::test

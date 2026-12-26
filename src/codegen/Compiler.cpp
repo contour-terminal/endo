@@ -22,6 +22,7 @@
 #include <codegen/Builtins.hpp>
 #include <codegen/Compiler.hpp>
 #include <codegen/Counted.hpp>
+#include <codegen/CountedValues.hpp>
 #include <codegen/DebugScopes.hpp>
 #include <codegen/FunctionValues.hpp>
 #include <codegen/LastUses.hpp>
@@ -300,6 +301,44 @@ namespace
         return {};
     }
 
+    /// What a value is exported as that ends with a session. No name in the source has a `#`.
+    std::string endingValueName(std::size_t binding)
+    {
+        return std::format("#{}", binding);
+    }
+
+    /// Writes and exports a function for each counted value of a session that lets go of what the value
+    /// holds.
+    void defineReleases(ModuleContext& module)
+    {
+        auto const& tree = module.tree();
+        auto const names = typedtree::exportNamesOf(tree);
+        auto& builder = module.builder();
+        for (auto const& [index, binding]: std::views::enumerate(tree.bindings()))
+        {
+            if (!std::holds_alternative<typedtree::Value>(binding.definition))
+                continue;
+            auto const storage = module.value(typedtree::BindingId { static_cast<uint32_t>(index) });
+            auto const global = storage.global();
+            if (!global || !canHaveUsers(storage.representation()))
+                continue;
+            auto& code = builder.addFunction(builder.internType(wasm::FuncType {}), "release");
+            code.at(typedtree::SourceRange {});
+            auto lowering = Lowering { module, code, Representation {} };
+            auto const value = code.temporary(storage.representation().value);
+            code.emit(wasm::Opcode::GlobalGet, *global);
+            code.emit(wasm::Opcode::LocalSet, value);
+            // First, so that nobody finds a value there that has ended.
+            code.constI32(static_cast<int32_t>(UnsetCounted));
+            code.emit(wasm::Opcode::GlobalSet, *global);
+            release(lowering, storage.representation(), value);
+            auto const position = static_cast<std::size_t>(index);
+            builder.exportAs(releaseNameOf(endingValueName(position)), code.ref());
+            if (auto const& name = names[position])
+                builder.exportAs(releaseNameOf(plainExportName(*name)), code.ref());
+        }
+    }
+
     /// Writes all functions of the module.
     Lowered define(ModuleContext& module)
     {
@@ -335,6 +374,8 @@ namespace
                 return defined;
         if (auto exported = exportBindings(module); !exported)
             return exported;
+        if (module.isCounted() && !tree.sessionName().empty())
+            defineReleases(module);
         return defineMain(module);
     }
 
@@ -363,10 +404,11 @@ namespace
                 continue;
             auto const& storage = module.value(typedtree::BindingId { static_cast<uint32_t>(index) });
             auto const global = storage.global();
-            if (!global || storage.representation().value.kind != wasm::ValueKind::Ref)
+            if (!global
+                || (storage.representation().value.kind != wasm::ValueKind::Ref
+                    && !canHaveUsers(storage.representation())))
                 continue;
-            // No name in the source has a `#`.
-            names.push_back(std::format("#{}", index));
+            names.push_back(endingValueName(static_cast<std::size_t>(index)));
             module.builder().exportAs(names.back(), *global);
         }
         return names;

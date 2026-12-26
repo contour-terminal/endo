@@ -190,6 +190,12 @@
     (global.set $objects (i32.sub (global.get $objects) (i32.const 1)))
     (local.get $value))
 
+  ;; The host keeps $value until the program ends, and takes over one user. One that somebody else keeps as well is
+  ;; counted there, or lives as long as the program already.
+  (func (export "handed_over") (param $value i32)
+    (if (i32.eq (i32.load (local.get $value)) (i32.const 1))
+      (then (global.set $objects (i32.sub (global.get $objects) (i32.const 1))))))
+
   ;; Whether the texts $left and $right have the same bytes: 1 or 0.
   (func (export "equal_texts") (param $left i32) (param $right i32) (result i32)
     (if (i64.ne (i64.load offset=8 (local.get $left)) (i64.load offset=8 (local.get $right)))

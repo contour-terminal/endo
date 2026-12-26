@@ -27,6 +27,7 @@
 #include <frontend/catalogue/Catalogue.hpp>
 #include <frontend/check/Scheme.hpp>
 #include <program/EmbeddedLibrary.hpp>
+#include <program/Library.hpp>
 #include <program/Program.hpp>
 #include <runtime/Host.hpp>
 #include <runtime/Interrupts.hpp>
@@ -286,6 +287,7 @@ struct Engine::State
     std::map<frontend::Layer, LayerContents> layers; ///< Higher numbers were opened later.
     std::vector<LoadedModule> loadedModules;         ///< In the order they ran, so imported ones come first.
     int lastExitCode = 0;                            ///< `$?`.
+    codegen::ValueMemory memory = codegen::ValueMemory::Collected; ///< See Surroundings.
 
     /// See Engine::run(), without what is different for a directory config.
     [[nodiscard]] Outcome run(typedtree::Tree const& tree,
@@ -332,6 +334,13 @@ struct Engine::State
     /// @param changes Those of a layer.
     void undoKeys(Changes<Keys> const& changes) const;
 
+    /// Compiles a line or a module.
+    [[nodiscard]] std::expected<codegen::CompiledModule, codegen::CompileError> compile(
+        typedtree::Tree const& tree) const;
+
+    /// @return Where the modules of the library come from.
+    [[nodiscard]] program::LibraryModules& libraryModules() const;
+
     /// Takes back the functions that complete arguments, and remembers for the modules those that they had
     /// set.
     /// @param changes Those of a layer.
@@ -355,9 +364,23 @@ struct Engine::State
     }
 };
 
+std::expected<codegen::CompiledModule, codegen::CompileError> Engine::State::compile(
+    typedtree::Tree const& tree) const
+{
+    return memory == codegen::ValueMemory::Counted ? codegen::compileCounted(tree, {})
+                                                   : codegen::compile(tree, {});
+}
+
+program::LibraryModules& Engine::State::libraryModules() const
+{
+    if (memory == codegen::ValueMemory::Counted)
+        return program::LibraryCompiler::counted();
+    return program::EmbeddedLibrary::instance();
+}
+
 Outcome Engine::State::loadLibrary(std::span<codegen::CompiledModule const> users)
 {
-    auto const library = program::libraryOf(users, program::EmbeddedLibrary::instance());
+    auto const library = program::libraryOf(users, libraryModules());
     if (!library)
         return abandoned(library.error());
     for (auto const& module: *library)
@@ -385,7 +408,7 @@ Outcome Engine::State::load(typedtree::Tree const& tree, std::span<typedtree::Tr
     {
         if (isLoaded(needed.moduleName()))
             continue;
-        auto module = codegen::compile(needed, {});
+        auto module = compile(needed);
         if (!module)
             return abandoned(std::format("{}: {}", needed.fileName(), module.error().message));
         compiled.push_back(*std::move(module));
@@ -544,7 +567,7 @@ Outcome Engine::State::run(typedtree::Tree const& tree,
                            frontend::Layer layer)
 {
     // Compiled first: if that fails, none of its modules may run.
-    auto module = codegen::compile(tree, {});
+    auto module = compile(tree);
     if (!module)
         return abandoned(module.error().message);
     if (auto library = loadLibrary({ &*module, 1 }); library.kind != Kind::Completed)
@@ -631,7 +654,8 @@ std::expected<Engine, std::string> Engine::create(Surroundings const& surroundin
                                                         .session = std::move(session),
                                                         .layers = {},
                                                         .loadedModules = {},
-                                                        .lastExitCode = 0 }) };
+                                                        .lastExitCode = 0,
+                                                        .memory = surroundings.memory }) };
     });
 }
 

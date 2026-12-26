@@ -650,6 +650,17 @@ namespace
             });
     }
 
+    /// Gives the value on the stack another user, as the global that it comes from keeps it.
+    void keepPushed(Lowering& lowering, TypeId type)
+    {
+        if (representationFor(lowering, type).layout != Layout::Counted)
+            return;
+        auto const value = lowering.code().temporary(wasm::I32);
+        lowering.code().emit(LocalSet, value);
+        keep(lowering, value);
+        lowering.code().emit(LocalGet, value);
+    }
+
     Lowered lowerTopLevel(Lowering& lowering, Expr const& expr, TopLevelExpr const& topLevel)
     {
         auto& module = lowering.module();
@@ -659,14 +670,17 @@ namespace
             return pushPartial(lowering, topLevel.target, topLevel.typeArguments, expr);
         }
         return collectedRule<TopLevelExpr>(lowering, expr).transform([&] {
-            if (representationFor(lowering, expr.type).layout != Layout::Counted)
-                return;
-            // It lives as long as the program.
-            auto const value = lowering.code().temporary(wasm::I32);
-            lowering.code().emit(LocalSet, value);
-            keep(lowering, value);
-            lowering.code().emit(LocalGet, value);
+            keepPushed(lowering, expr.type);
         });
+    }
+
+    /// Reads a value or a function of another module, such as one that an earlier line of the prompt defines.
+    Lowered lowerImport(Lowering& lowering, Expr const& expr, ImportExpr const& import)
+    {
+        auto const* const used = lowering.module().tree().findUsedFunction(import.target);
+        if (used != nullptr && used->arity > 0)
+            return pushPartial(lowering, import.target, import.typeArguments, expr);
+        return collectedRule<ImportExpr>(lowering, expr).transform([&] { keepPushed(lowering, expr.type); });
     }
 
     // ---- Refs and lazy values
@@ -2220,7 +2234,7 @@ namespace
         rule<CallIndirectExpr, lowerCallIndirect>(),
         rowFor<CallDirectExpr, lowerCallDirect>(),
         rowFor<CompareExpr, lowerCompare>(),
-        refused<ImportExpr>(),
+        rule<ImportExpr, lowerImport>(),
         rowFor<BuiltinExpr, lowerBuiltinValue>(),
         rowFor<IndexExpr, lowerIsland<IndexExpr>>(),
         rule<ForSeqExpr, lowerForSeq>(),

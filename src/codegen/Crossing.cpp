@@ -823,10 +823,9 @@ namespace
                 continue;
             }
             code.emit(LocalGet, function);
-            code.emit(Call,
-                      lowering.module().countedFunction(
-                          "forever", { .params = { wasm::I32 }, .results = { wasm::I32 } }));
-            code.emit(Drop);
+            code.emit(
+                Call,
+                lowering.module().countedFunction("handed_over", { .params = { wasm::I32 }, .results = {} }));
         }
     }
 
