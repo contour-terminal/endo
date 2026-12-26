@@ -10,6 +10,8 @@
 /// @file InteractiveCommand.hpp
 /// `endo` without a file, and with `-c`.
 
+#include <codegen/Compiler.hpp>
+
 namespace endo::interactive
 {
 
@@ -28,6 +30,7 @@ struct ShellOptions
     /// Where to note what the agent at the prompt does, if there is one: a file, or empty for one in the
     /// folder for that.
     std::optional<std::string> agentTrace = std::nullopt;
+    codegen::ValueMemory memory = codegen::ValueMemory::Counted; ///< Where the lines keep their values.
 };
 
 /// Runs the interactive shell on Isoline on the terminal of this process.

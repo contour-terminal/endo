@@ -52,7 +52,7 @@ namespace
 struct Prompt
 {
     /// @param memory Where its lines keep their values.
-    explicit Prompt(endo::codegen::ValueMemory memory = endo::codegen::ValueMemory::Collected):
+    explicit Prompt(endo::codegen::ValueMemory memory = endo::codegen::ValueMemory::Counted):
         engine { create(around, memory) }
     {
     }

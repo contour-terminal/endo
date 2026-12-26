@@ -297,7 +297,7 @@ int runInput(std::vector<std::string> const& arguments,
     return run(NativeTTY::instance(), Name, std::move(program), arguments);
 }
 
-int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders)
+int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders, ValueMemory memory)
 {
     auto const variables = core::platform::nativeProcessEnvironment();
     auto const directory = core::platform::nativeWorkingDirectory();
@@ -314,8 +314,11 @@ int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders)
     auto shell = CommandsWithoutShell { requests };
     services.promptCommands = &shell;
     auto display = displayOf(tty, services.highlighters);
-    auto engine = Engine::create(
-        { .host = host, .library = system.library(), .services = services, .display = &display });
+    auto engine = Engine::create({ .host = host,
+                                   .library = system.library(),
+                                   .services = services,
+                                   .display = &display,
+                                   .memory = memory });
     if (!engine)
     {
         std::println(stderr, "endo: {}", engine.error());
@@ -345,9 +348,9 @@ int runFile(std::string_view path,
     return runFile(NativeTTY::instance(), path, arguments, moduleFolders, proofs, memory);
 }
 
-int runLines(std::vector<std::filesystem::path> const& moduleFolders)
+int runLines(std::vector<std::filesystem::path> const& moduleFolders, ValueMemory memory)
 {
-    return runLines(NativeTTY::instance(), moduleFolders);
+    return runLines(NativeTTY::instance(), moduleFolders, memory);
 }
 
 } // namespace endo::engine

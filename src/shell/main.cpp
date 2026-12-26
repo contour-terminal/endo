@@ -106,8 +106,8 @@ struct ParsedArgs
     /// What a script has to be proven for before it runs (--proven, --unproven),
     /// and what becomes of the proven checks (--omit-proven-checks).
     endo::engine::ProofChoice proofs { .demand = endo::engine::ProofDemand::UnlessWaived };
-    std::optional<endo::engine::ValueMemory> memory; ///< Where a script keeps its values (--memory).
-    bool noProfile = false;                          ///< Skip loading init.endo profile.
+    endo::engine::ValueMemory memory = endo::engine::DefaultMemory; ///< Where values are kept (--memory).
+    bool noProfile = false;                                         ///< Skip loading init.endo profile.
     std::string_view outputFile; ///< -o/--output: compile to .wasm/.wat instead of executing.
     bool optimizeOutput = false; ///< -O: optimize the compiled output module.
     bool readsLines = false;     ///< --lines: hidden, runs the lines of standard input.
@@ -179,6 +179,7 @@ int runShell(ParsedArgs const& parsed)
 #if defined(ENDO_ENABLE_AGENT) && ENDO_ENABLE_AGENT
         .agentTrace = parsed.agentTracePath,
 #endif
+        .memory = parsed.memory,
     };
     auto const isPrompt =
         parsed.readsLines || !parsed.command.empty()
@@ -191,21 +192,15 @@ int runShell(ParsedArgs const& parsed)
                    isWhole ? "--proven" : "--omit-proven-checks");
         return EXIT_FAILURE;
     }
-    if (isPrompt && parsed.memory)
-    {
-        std::print(stderr, "endo: '--memory' needs a script, since the prompt has one kind of memory\n");
-        return EXIT_FAILURE;
-    }
-    auto const memory = parsed.memory.value_or(endo::engine::DefaultMemory);
     if (parsed.readsLines)
-        return endo::engine::runLines(folders);
+        return endo::engine::runLines(folders, parsed.memory);
     if (!parsed.command.empty())
         return endo::interactive::runText(std::string { parsed.command }, texts(parsed.commandArgs), options);
     if (!parsed.scriptFile.empty())
         return endo::engine::runFile(
-            parsed.scriptFile, texts(parsed.scriptArgs), folders, parsed.proofs, memory);
+            parsed.scriptFile, texts(parsed.scriptArgs), folders, parsed.proofs, parsed.memory);
     if (!core::platform::isTerminal(core::platform::standardInput()))
-        return endo::engine::runInput(texts(parsed.scriptArgs), folders, parsed.proofs, memory);
+        return endo::engine::runInput(texts(parsed.scriptArgs), folders, parsed.proofs, parsed.memory);
     return endo::interactive::runInteractive(options);
 }
 

@@ -99,9 +99,9 @@ into the runtime inside of one of today, and only where a table says that this i
 programs of the collection gave the right result. What is still refused is rare, such as a record with more than 16
 fields: a script that has one is compiled for today's memory, until e9.
 
-So the switch has two steps. **Scripts first**, with `--memory=collected` for today's memory. **Then the prompt**, whose
-values all live in one kind of memory, so no single line can fall back: first, nothing may be refused any more. The
-debugger reads values out of today's memory and stays there until e9.
+The switch had two steps: **scripts first, then the prompt**, whose values all live in one kind of memory, so no single
+line can fall back. `--memory=collected` gives both today's memory. The debugger reads values out of today's memory and
+stays there until e9.
 
 Scripts have switched. Real programs, whole runs in ms, the fastest of 5 on one core:
 
@@ -118,6 +118,12 @@ Scripts have switched. Real programs, whole runs in ms, the fastest of 5 on one 
 
 Counting is worse than a collector where many objects are made and dropped at once. 2,000,000 records, each with a list
 of 8 numbers that nobody uses, take 0.48 s in place of 0.33 s.
+
+A line typed at the prompt takes up to 1.4 ms longer, as more code is compiled for it: 1.73 s in place of 1.55 s for
+1,000 lines, and 11.4 s in place of 7.3 s for 4,000. Starting takes as long as before.
+
+What is refused: a type with more than 254 cases, and a function value with more than 12 arguments. A script then runs
+with today's memory; the prompt says so.
 
 ### Values in a circle (f)
 

@@ -304,9 +304,8 @@ void printHelp()
     h.option("--proven", "Ask for a proof also of files that say 'without proof'");
     h.option("--omit-proven-checks",
              "Leave out the checks that are proven not to fail: faster, but less safe");
-    h.option(
-        "--memory=KIND",
-        "Where a script keeps its values: counted (freed at once) or collected (by a garbage collector)");
+    h.option("--memory=KIND",
+             "Where values are kept: counted (freed at once) or collected (by a garbage collector)");
     h.option("--module-path=DIR", "Add DIR to module search path");
     h.option("--log=PATTERNS", "Enable logging for matching categories (comma-separated)");
     h.option("--log-list", "List all available log categories and exit");
