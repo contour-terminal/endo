@@ -238,7 +238,7 @@ cmake --build --preset emscripten-release --target endo-playground
 ```
 
 Then, in `build/emscripten-release/src/playground`, `node node.mjs FILE.endo` runs a program as the page does, and
-`node test.mjs ../../../../tests` runs all tests that need no system; `node --test run_test.mjs` tests the rest. The page itself is in `docs/assets/playground`. To
+`node test.mjs ../../../../tests` runs all tests that need no system; `node --test run_test.mjs` tests the rest. The page itself is in `docs/assets/playground`. `node --test src/playground/page_test.mjs` tests it without a browser. To
 see it, copy `endo-playground.mjs`, `endo-playground.wasm`, `run.mjs` and `values.wasm` there and call `mkdocs serve`.
 
 The same compiler colours the programs of all pages, by what each name means (`docs/highlight.py`). Without it,
