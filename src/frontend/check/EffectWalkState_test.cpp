@@ -197,12 +197,6 @@ TEST_CASE("EffectWalkState: a text of a ref reads it", "[frontend][effects]")
     });
     CHECK(mismatchesOf(analysed("let total = ref 0\nlet l = lazy $\"{total}\"\n"))
           == "2:17 Lazy given state allowed none\n");
-    // Of a type that is too deep to look at all of it, the answer is yes.
-    CHECK(
-        arrowsOf(
-            analysed("type T<'a> = { next: option<T<list<'a>>>; value: 'a }\nlet f (t: T<i64>) = toText t\n"),
-            "f")
-        == "state");
 }
 
 TEST_CASE("EffectWalkText: what a function makes a text of cannot hold a ref", "[frontend][effects]")

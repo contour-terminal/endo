@@ -312,6 +312,11 @@ println tom.name
   nothing needs it.
 - A field can be read with a dot only if every case has it. Otherwise `endo check` asks for a `match`.
 - A `match` needs an arm for every case. `| _ -> …` takes the rest.
+- A union can have up to 255 cases for now ([#326](https://github.com/contour-terminal/endo/issues/326)).
+
+A type can have itself inside, such as a tree its branches. For now, its arguments must not grow there: `Tree<'a>`,
+`Tree<i64>` and, in a type with two parameters, `Pair<'b, 'a>` are fine, `Tree<list<'a>>` is not (also
+[#326](https://github.com/contour-terminal/endo/issues/326)).
 
 ## Options and Results
 

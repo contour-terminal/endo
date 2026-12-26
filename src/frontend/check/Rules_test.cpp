@@ -137,9 +137,6 @@ constexpr auto Samples = std::to_array<Sample>({
                "= { self: Wrap<Loop> }",
       .message = "3:6 a 'Loop' can reach itself through 'self'",
       .right = "type Cell<'a> = { content: ref<option<'a>> }\ntype Wrap<'a> = { inner: Cell<'a> }" },
-    { .wrong = "type Chain<'a> = { item: 'a; rest: option<Chain<ref<'a>>> }\ntype K = { c: Chain<K> }",
-      .message = "2:6 a 'K' can reach itself through 'c'",
-      .right = "type Chain<'a> = { item: 'a; rest: option<Chain<ref<'a>>> }" },
     { .wrong = "type P = { both: (i64, ref<list<P>>) }",
       .message = "1:6 a 'P' can reach itself through 'both'",
       .right = "gc type P = { both: (i64, ref<list<P>>) }" },
@@ -675,17 +672,6 @@ constexpr auto Samples = std::to_array<Sample>({
       .message = "2:9 'p' holds a result that is never looked at",
       .right = "module M =\n    let p: (result<i64, str>, i64) = (Ok 1, 2)\nlet (_, n) = M.p\nlet r = "
                "M.p.0\nprintln (n, r)" },
-    // A type that is made of ever larger ones
-    { .wrong = "type T<'a> =\n    | Leaf\n    | Node of 'a * T<('a, 'a)>\nlet f (t: T<FileHandle>) =\n    "
-               "let u = t\n    1",
-      .message = "5:9 this value holds one that must be closed",
-      .right = "type T<'a> =\n    | Leaf\n    | Node of 'a * T<('a, 'a)>\nlet f (t: T<i64>) =\n    let u = "
-               "t\n    1" },
-    { .wrong = "type T<'a> =\n    | Leaf\n    | Node of 'a * T<('a, 'a)>\nlet f (t: T<result<i64, str>>) =\n "
-               "   let u = t\n    1",
-      .message = "5:9 'u' holds a result",
-      .right =
-          "type T<'a> =\n    | Leaf\n    | Node of T<('a, 'a)>\nlet f (t: T<i64>) =\n    let u = t\n    1" },
     // Hints that work at the top level of a module
     { .wrong = "let private open1 (): FileHandle = unreachable\nlet private fd = open1 ()",
       .message = "2:13 this value must be closed -> open it in a function",

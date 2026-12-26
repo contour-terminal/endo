@@ -117,7 +117,8 @@ void Inferrer::declareTypes()
     forEachType(statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
         if (declarations.contains(&type) && growing.contains(name))
             _errors.report(type.name.range,
-                           std::format("the type '{}' has itself inside with larger and larger arguments",
+                           std::format("the type '{}' has itself inside with larger and larger arguments, "
+                                       "which is not supported yet",
                                        type.name.name),
                            "give it its own type parameters there, or types without any");
     });
@@ -211,7 +212,9 @@ void Inferrer::declareUnion(syntax::TypeDecl const& type,
 
     if (cases.cases.size() > MostCases)
         _errors.report(cases.cases[MostCases].name.range,
-                       std::format("the type '{}' has more than {} cases", type.name.name, MostCases),
+                       std::format("the type '{}' has more than {} cases, which is not supported yet",
+                                   type.name.name,
+                                   MostCases),
                        "divide them among several types, or use a number");
 
     ++_level;

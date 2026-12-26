@@ -724,15 +724,6 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
            || source.contains("let number = lazy")));
 }
 
-TEST_CASE("Counted.what_is_missing_is_refused")
-{
-    auto cases = std::string {};
-    for (auto const index: std::views::iota(0, 300))
-        cases += std::format(" | C{}", index);
-    CHECK_THAT(run(std::format("type Many ={}\nprintln C299\n", cases), counted).output,
-               Catch::Matchers::StartsWith("not supported yet"));
-}
-
 // Only if it is asked for by its name, in a release build on a quiet machine.
 TEST_CASE("Counted.speed", "[.speed]")
 {

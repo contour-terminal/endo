@@ -118,12 +118,12 @@ namespace
             return std::unexpected { std::move(lines) };
         }
 
-        auto module = codegen::compile(*tree, {});
+        auto module = codegen::compileCounted(*tree, {});
         if (!module)
             return std::unexpected { Messages { std::format("endo: {}", module.error().message) } };
         auto modules = std::vector<codegen::CompiledModule> {};
         modules.push_back(*std::move(module));
-        return program::link(std::move(modules), program::EmbeddedLibrary::instance())
+        return program::link(std::move(modules), program::EmbeddedLibrary::counted())
             .transform_error([](std::string const& error) {
                 return Messages { std::format("endo: {}", frontend::printable(error)) };
             });
@@ -147,19 +147,14 @@ namespace
         std::filesystem::path const& path,
         std::string source,
         std::vector<std::filesystem::path> const& moduleFolders,
-        ProofChoice proofs,
-        ValueMemory memory)
+        ProofChoice proofs)
     {
-        auto& collected = program::EmbeddedLibrary::instance();
-        auto const libraries = memory == ValueMemory::Counted
-                                   ? program::Libraries { program::EmbeddedLibrary::counted(), collected }
-                                   : program::Libraries { collected };
         auto modules =
             frontend::FileModuleSource { core::platform::NativeFileSystem::instance(), moduleFolders };
         return program::compile(path,
                                 std::move(source),
                                 modules,
-                                libraries,
+                                program::EmbeddedLibrary::counted(),
                                 frontend::DefaultEffectChecks,
                                 codegen::InterruptChecks::InLongRuns,
                                 { .choice = proofs, .solver = [&] { return solverFor(path); } })
@@ -177,17 +172,14 @@ namespace
 
     /// Reads and compiles a file with source.
     [[nodiscard]] std::expected<program::Program, Messages> compileSource(
-        std::string_view name,
-        std::vector<std::filesystem::path> const& moduleFolders,
-        ProofChoice proofs,
-        ValueMemory memory)
+        std::string_view name, std::vector<std::filesystem::path> const& moduleFolders, ProofChoice proofs)
     {
         auto const path = std::filesystem::path { name };
         auto source = core::platform::NativeFileSystem::instance().readFile(path);
         if (!source)
             return std::unexpected { Messages { std::format(
                 "endo: {}: {}", frontend::printable(name), frontend::printable(source.error())) } };
-        return compileText(path, *std::move(source), moduleFolders, proofs, memory);
+        return compileText(path, *std::move(source), moduleFolders, proofs);
     }
 
     /// Runs a program that has the terminal of endo.
@@ -271,25 +263,22 @@ int runFile(TTY& tty,
             std::string_view path,
             std::vector<std::string> const& arguments,
             std::vector<std::filesystem::path> const& moduleFolders,
-            ProofChoice proofs,
-            ValueMemory memory)
+            ProofChoice proofs)
 {
     return run(tty,
                path,
                path.ends_with(TreeExtension) ? compileTree(path, proofs)
-                                             : compileSource(path, moduleFolders, proofs, memory),
+                                             : compileSource(path, moduleFolders, proofs),
                arguments);
 }
 
 int runInput(std::vector<std::string> const& arguments,
              std::vector<std::filesystem::path> const& moduleFolders,
-             ProofChoice proofs,
-             ValueMemory memory)
+             ProofChoice proofs)
 {
     constexpr auto Name = std::string_view { "<stdin>" };
     auto source = std::string { std::istreambuf_iterator<char> { std::cin }, {} };
-    auto program =
-        compileText(std::filesystem::path { Name }, std::move(source), moduleFolders, proofs, memory);
+    auto program = compileText(std::filesystem::path { Name }, std::move(source), moduleFolders, proofs);
     if (!program)
         program.error().emplace_back(
             "endo: standard input is read as a script; for a command as at the prompt, "
@@ -297,7 +286,7 @@ int runInput(std::vector<std::string> const& arguments,
     return run(NativeTTY::instance(), Name, std::move(program), arguments);
 }
 
-int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders, ValueMemory memory)
+int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders)
 {
     auto const variables = core::platform::nativeProcessEnvironment();
     auto const directory = core::platform::nativeWorkingDirectory();
@@ -314,11 +303,8 @@ int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders, 
     auto shell = CommandsWithoutShell { requests };
     services.promptCommands = &shell;
     auto display = displayOf(tty, services.highlighters);
-    auto engine = Engine::create({ .host = host,
-                                   .library = system.library(),
-                                   .services = services,
-                                   .display = &display,
-                                   .memory = memory });
+    auto engine = Engine::create(
+        { .host = host, .library = system.library(), .services = services, .display = &display });
     if (!engine)
     {
         std::println(stderr, "endo: {}", engine.error());
@@ -342,15 +328,14 @@ int runLines(TTY& tty, std::vector<std::filesystem::path> const& moduleFolders, 
 int runFile(std::string_view path,
             std::vector<std::string> const& arguments,
             std::vector<std::filesystem::path> const& moduleFolders,
-            ProofChoice proofs,
-            ValueMemory memory)
+            ProofChoice proofs)
 {
-    return runFile(NativeTTY::instance(), path, arguments, moduleFolders, proofs, memory);
+    return runFile(NativeTTY::instance(), path, arguments, moduleFolders, proofs);
 }
 
-int runLines(std::vector<std::filesystem::path> const& moduleFolders, ValueMemory memory)
+int runLines(std::vector<std::filesystem::path> const& moduleFolders)
 {
-    return runLines(NativeTTY::instance(), moduleFolders, memory);
+    return runLines(NativeTTY::instance(), moduleFolders);
 }
 
 } // namespace endo::engine

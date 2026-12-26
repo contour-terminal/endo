@@ -154,9 +154,8 @@ It goes in this order, once the nightly random programs have found nothing for a
   - a type with more than 255 cases: the number of a case without values has to be below the first address, 256;
   - a type that has itself inside with other arguments, such as `More of 'a * N<list<'a>>`. Its description has no end.
 
-  Proposed, and to be decided by the owner: `endo check` refuses both with a reason. For the first one, each object
-  would need more room for the number of its case. For the second one, descriptions would have to be made piece by piece
-  while the program runs, and all that reads them would have to know.
+  Decided on 26 December: `endo check` refuses both for now, with the door left open (#326). A type can still have
+  itself inside with other arguments if these do not grow.
 - **The playground** compiles for collected values. The parts of the runtime for a browser are assembled without shared
   memory already (`--unshared`), so the code generator needs the same switch for the memory that it imports. Then
   `run.mjs` starts heap.wat, counted.wat and the two others, and does the work of threads on its only one. Chrome 159
@@ -224,8 +223,9 @@ If so: it is written down here and in #280, today's engine stays, and e4 to e9 a
 The executable hardly gets smaller: the precompiled library for collected values is well below 1 MB of 61 MB. What it
 gives is one way less to maintain and to test.
 
-- **Goes at once:** `--memory`, the second library with its build step, the way back to collected values in
-  `program::compile`, in the playground and in the prompt, and `endo-test --collected`.
+- **Gone since 26 December:** `--memory`, the second library with its build step, the way back to collected values in
+  `program::compile`, in the playground and in the prompt, and typed trees with collected values. `endo-test
+  --collected` stays, and other tests that compare both.
 - **Goes after that:** the rules of the code generator that LoweringCounted.cpp replaces. It still calls those for some
   ten kinds of nodes, such as blocks, assignments and `if`. So these become the only ones, one group after the other.
 - **Stays:** runtime.wat and the engine's garbage collector. Texts, numbers without a limit and what the host gives are

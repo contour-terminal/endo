@@ -628,11 +628,6 @@ TEST_CASE("EffectRules: a text of a ref", "[frontend][effects]")
     CHECK(reportsWith("ignore (Tools.Inner.both r 1)").empty());
     CHECK(reportsWith("ignore (Tools.same r)").empty());
     CHECK(reportsWith("ignore (Tools.show r.value)").empty());
-    // Nobody knows whether there is a ref in a type that is too large to look through.
-    CHECK(reportsWith("type T<'a> = { next: option<T<list<'a>>>; value: 'a }\n"
-                      "ignore (later { next = None; value = 1 })")
-          == "6:15 'later' makes a text of this, but its type is too large to look through, so it may hold a "
-             "ref\n");
 }
 
 TEST_CASE("EffectRules: a typed line declares nothing", "[frontend][effects]")

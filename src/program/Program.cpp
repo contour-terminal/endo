@@ -200,7 +200,7 @@ namespace
 std::expected<Program, Rejection> compile(std::filesystem::path const& path,
                                           std::string source,
                                           frontend::ModuleSource& modules,
-                                          Libraries libraries,
+                                          LibraryModules& library,
                                           frontend::EffectChecks effects,
                                           codegen::InterruptChecks interrupts,
                                           ProofRequest const& proofs,
@@ -238,9 +238,7 @@ std::expected<Program, Rejection> compile(std::filesystem::path const& path,
     auto known = *std::move(proven);
     if (proofs.choice.checks != proving::ProvenChecks::Omitted)
         std::ranges::fill(known, typedtree::ProofTable {});
-    auto program = generate(files, known, *libraries.preferred, interrupts, end);
-    if (!program && program.error().kind == RejectionKind::NotSupported && libraries.otherwise != nullptr)
-        program = generate(files, known, *libraries.otherwise, interrupts, end);
+    auto program = generate(files, known, library, interrupts, end);
     if (program)
         program->warnings = std::move(reported);
     return program;

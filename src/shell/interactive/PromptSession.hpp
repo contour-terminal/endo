@@ -53,7 +53,7 @@ class PromptSession final: public ShellSession
         std::filesystem::path trustFolder;                  ///< Has what the user has decided about configs.
         std::vector<std::filesystem::path> moduleFolders;   ///< For modules that every line can use.
         std::filesystem::path endoProgram; ///< Runs `.endo` and WebAssembly files; if empty, this program.
-        /// Where the lines keep their values.
+        /// Where the lines keep their values. Only tests use the other kind, to compare both.
         codegen::ValueMemory memory = codegen::ValueMemory::Counted;
     };
 
