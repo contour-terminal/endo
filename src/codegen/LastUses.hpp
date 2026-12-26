@@ -20,8 +20,9 @@
 ///
 /// What a block closes at its end, and what a `finally` part uses, is in use until then on every way out,
 /// also when a check fails. The cleanup of a block takes the value out of its local. If the `when` of a
-/// cleanup is false, somebody else closes the value, and the block only releases it. A `finally` part copies
-/// what it uses from outside.
+/// cleanup is false, somebody else closes the value, and the block only releases it. A `finally` part leaves
+/// a value in each local from outside that it reads or changes, and each way releases it behind the part if
+/// nobody needs it there. What it only changes, as the calls with `mut` do, holds nothing until then.
 
 namespace endo::codegen
 {
@@ -65,9 +66,9 @@ struct LastUses
     /// Of each `break`, `continue` and `exitWith`: the operands computed so far that it leaves behind, the
     /// first one first.
     std::map<typedtree::ExprId, std::vector<typedtree::ExprId>> leftBehind;
-    /// Of each `break`, `continue` and `exitWith`: what to release after the `finally` parts that it passes
-    /// have run.
-    std::map<typedtree::ExprId, Locals> afterExit;
+    /// Of each `break`, `continue` and `exitWith`: what to release after the `finally` part of each
+    /// `tryFinally` that it passes. A part without an entry leaves nothing to release.
+    std::map<typedtree::ExprId, std::map<typedtree::ExprId, Locals>> afterExit;
     /// Of each `tryFinally`: what to release after its `finally` part if its body came to its end.
     std::map<typedtree::ExprId, Locals> afterFinally;
     /// Of each `yield` and `yieldAll`: what a sequence holds that nobody goes on with. The sequence that a
@@ -88,8 +89,7 @@ struct UnsupportedForCounting
 /// @param lent The locals that somebody else keeps until it ends, such as the captures of a function value.
 /// They are never moved nor released.
 /// @return What to do where, also in the function values inside of it; or the first expression that is not
-/// supported: a `letRec` of several functions, which keep each other, and a `finally` part that assigns to a
-/// local from outside.
+/// supported: a `letRec` of several functions, which keep each other.
 [[nodiscard]] std::expected<LastUses, UnsupportedForCounting> findLastUses(typedtree::Tree const& tree,
                                                                            typedtree::ExprId body,
                                                                            Locals const& params,

@@ -62,8 +62,9 @@ namespace
         /// What still runs on each way out of a block that closes something, or of a `tryFinally`.
         struct Ending
         {
-            Locals uses;        ///< What it uses of the locals that have a value at this place.
-            bool takes = false; ///< Whether it takes their values out, as cleanup does.
+            ExprId expr {}; ///< The block or the `tryFinally`.
+            Locals uses;    ///< What has to have a value when it starts.
+            Locals keeps;   ///< What has one when it is done. Cleanup keeps nothing: it takes the values out.
         };
 
         struct Loop
@@ -120,15 +121,22 @@ namespace
         {
             _result.leftBehind.insert_or_assign(id, waitingFrom(goal.waiting));
             auto live = goal.live;
-            auto copied = Locals {};
-            auto taken = Locals {};
+            auto after = std::map<ExprId, Locals> {};
             for (auto const& ending: _endings | std::views::drop(goal.endings))
             {
-                (ending.takes ? taken : copied).insert(ending.uses.begin(), ending.uses.end());
-                live.insert(ending.uses.begin(), ending.uses.end());
+                if (auto released = without(ending.keeps, live); !released.empty())
+                    after.emplace(ending.expr, std::move(released));
+                live = beforeEnding(ending, live);
             }
-            note(_result.afterExit, id, without(without(copied, taken), goal.live));
+            _result.afterExit.insert_or_assign(id, std::move(after));
             return live;
+        }
+
+        /// @param live What is live behind an ending.
+        /// @return What is live before it.
+        [[nodiscard]] static Locals beforeEnding(Ending const& ending, Locals const& live)
+        {
+            return either(without(live, ending.keeps), ending.uses);
         }
 
         /// @return The operands that wait, without the first ones.
@@ -138,13 +146,13 @@ namespace
             return { left.begin(), left.end() };
         }
 
-        /// @return What all endings around this place use, which run also when a check fails.
-        [[nodiscard]] Locals usedByEndings() const
+        /// @return What is live where a check fails: only the endings around it still run.
+        [[nodiscard]] Locals liveInFailure() const
         {
-            auto result = Locals {};
+            auto live = Locals {};
             for (auto const& ending: _endings)
-                result.insert(ending.uses.begin(), ending.uses.end());
-            return result;
+                live = beforeEnding(ending, live);
+            return live;
         }
 
         /// Goes through operands, each of which waits until the last one is there.
@@ -305,9 +313,9 @@ namespace
             return result;
         }
 
-        Locals walk(ExprId, Expr const& expr, BlockExpr const& block, Locals const& live)
+        Locals walk(ExprId id, Expr const& expr, BlockExpr const& block, Locals const& live)
         {
-            auto ending = Ending { .uses = {}, .takes = true };
+            auto ending = Ending { .expr = id, .uses = {}, .keeps = {} };
             for (auto const& cleanup: block.cleanup)
             {
                 ending.uses.insert(cleanup.local);
@@ -403,7 +411,7 @@ namespace
         }
 
         /// The program ends here, and only what closes something still runs.
-        Locals walk(ExprId, Expr const&, UnreachableExpr const&, Locals const&) { return usedByEndings(); }
+        Locals walk(ExprId, Expr const&, UnreachableExpr const&, Locals const&) { return liveInFailure(); }
 
         Locals walk(ExprId id, Expr const& expr, WhileExpr const&, Locals const& live)
         {
@@ -485,18 +493,23 @@ namespace
 
         Locals walk(ExprId id, Expr const& expr, TryFinallyExpr const&, Locals const& live)
         {
+            // It runs on every way out, on each of which something else is live. So it keeps a value in each
+            // local from outside that it reads or changes, and behind it, each way releases what it does not
+            // need.
             auto const last = expr.children[1];
             auto names = Names {};
             namesIn(last, names);
-            auto const outside = without(names.used, names.bound);
-            if (!without(names.assigned, names.bound).empty())
-                return refuse(id);
-            inside(last, { outside.begin(), outside.end() }, {});
+            auto const keeps = without(without(either(names.used, names.assigned), names.bound), _lent);
+            auto part = Walk { _tree, _result, _lent };
+            part._endings = _endings;
+            auto const uses = part.before(last, keeps);
+            if (!_unsupported)
+                _unsupported = part.unsupported();
 
-            auto const copied = without(outside, _lent);
-            note(_result.afterFinally, id, without(copied, live));
-            _endings.push_back({ .uses = copied, .takes = false });
-            auto result = before(expr.children.front(), either(live, copied));
+            auto const ending = Ending { .expr = id, .uses = uses, .keeps = keeps };
+            note(_result.afterFinally, id, without(keeps, live));
+            _endings.push_back(ending);
+            auto result = before(expr.children.front(), beforeEnding(ending, live));
             _endings.pop_back();
             return result;
         }
