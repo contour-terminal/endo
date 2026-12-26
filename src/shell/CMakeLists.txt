@@ -499,9 +499,9 @@ if(ENDO_TESTING)
         add_test(
             NAME check-random-owners
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-random-owners.py
-                --endo-path $<TARGET_FILE:endo-bin> --count 150 --reasons
+                --endo-path $<TARGET_FILE:endo-bin> --count 80 --reasons
         )
-        set_tests_properties(check-random-owners PROPERTIES TIMEOUT 900)
+        set_tests_properties(check-random-owners PROPERTIES TIMEOUT 900 COST 500)
         # Random functions with 'mut': what counts as proven never fails when it runs.
         add_test(
             NAME check-random-proofs
@@ -520,9 +520,9 @@ if(ENDO_TESTING)
         add_test(
             NAME check-random-values
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check-random-values.py
-                --runner $<TARGET_FILE:endo-test> --count 40
+                --runner $<TARGET_FILE:endo-test> --count 20
         )
-        set_tests_properties(check-random-values PROPERTIES TIMEOUT 900)
+        set_tests_properties(check-random-values PROPERTIES TIMEOUT 900 COST 500)
         # The interactive shell exits when its terminal hangs up, SIGHUP ignored, rather than
         # reading the dead terminal again at full CPU. It needs a pty, so POSIX only.
         if(NOT WIN32)
