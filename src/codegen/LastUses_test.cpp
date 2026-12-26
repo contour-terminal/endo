@@ -936,13 +936,11 @@ Outcome outcomeOf(uint32_t seed, Mistake mistake)
     return { .isFinished = true };
 }
 
-} // namespace
-
-TEST_CASE("LastUses: random programs count right", "[codegen][counting]")
+/// Runs random programs, of which none may count wrong.
+void checkPrograms(uint32_t programs)
 {
-    static constexpr auto Programs = uint32_t { 20'000 };
     auto finished = uint32_t { 0 };
-    for (auto const seed: std::views::iota(uint32_t { 0 }, Programs))
+    for (auto const seed: std::views::iota(uint32_t { 0 }, programs))
     {
         auto const outcome = outcomeOf(seed, Mistake::None);
         if (!outcome.wrong.empty())
@@ -950,7 +948,31 @@ TEST_CASE("LastUses: random programs count right", "[codegen][counting]")
         finished += outcome.isFinished ? 1U : 0U;
     }
     // Otherwise the programs say little.
-    CHECK(finished > Programs / 4);
+    CHECK(finished > programs / 4);
+}
+
+} // namespace
+
+TEST_CASE("LastUses: random programs count right", "[codegen][counting]")
+{
+    checkPrograms(1'000);
+}
+
+// Only if it is asked for by its name. Run it after a change of the pass, in a build without sanitizers.
+TEST_CASE("LastUses: a million random programs count right", "[.long][codegen][counting]")
+{
+    checkPrograms(1'000'000);
+}
+
+TEST_CASE("LastUses: matches in matches take no longer than others", "[codegen][counting]")
+{
+    // With two rounds for each, this would take 2^40 steps.
+    auto test = TestTree {};
+    auto body = test.local(1, test.i64);
+    for ([[maybe_unused]] auto const each: std::views::iota(0, 40))
+        body = test.matchOf(
+            test.integer(), { { .pattern = test.any(test.i64), .guard = {}, .body = body } }, test.i64);
+    CHECK(findLastUses(test.tree, body, { LocalId { 1 } }).has_value());
 }
 
 TEST_CASE("LastUses: the random programs find mistakes", "[codegen][counting]")

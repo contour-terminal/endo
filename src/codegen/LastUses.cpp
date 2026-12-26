@@ -181,12 +181,17 @@ namespace
         /// @return What is live before the first.
         Locals arms(std::span<Arm const> all, ExprId value, Locals const& live)
         {
+            // Once for each body, since nothing found later changes them, and they can hold further arms.
+            auto inBodies = std::vector<Locals> {};
+            for (auto const& arm: all)
+                inBodies.push_back(before(arm.body, live));
+
             auto held = Locals {};
             while (true)
             {
                 auto found = held;
-                for (auto const& arm: all)
-                    found.merge(oneArm(arm, value, held, live));
+                for (auto const& [arm, inBody]: std::views::zip(all, inBodies))
+                    found.merge(oneArm(arm, value, held, inBody));
                 if (found == held)
                     return held;
                 held = std::move(found);
@@ -194,12 +199,12 @@ namespace
         }
 
         /// @param held What is live before the arms, as far as that is known.
+        /// @param inBody What is live before its body.
         /// @return What is live before this arm.
-        Locals oneArm(Arm const& arm, ExprId value, Locals const& held, Locals const& live)
+        Locals oneArm(Arm const& arm, ExprId value, Locals const& held, Locals const& inBody)
         {
             auto names = Locals {};
             namesOf(arm.pattern, names);
-            auto const inBody = before(arm.body, live);
             auto inArm = inBody;
             if (arm.guard)
             {
