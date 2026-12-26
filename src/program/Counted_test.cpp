@@ -660,8 +660,14 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
 
 TEST_CASE("Counted.what_is_missing_is_refused")
 {
-    CHECK_THAT(run("let f = print _\nf 1\n", counted).output,
-               Catch::Matchers::StartsWith("not supported yet"));
+    CHECK_THAT(
+        run("type Wide = { f1: i64; f2: i64; f3: i64; f4: i64; f5: i64; f6: i64; f7: i64; f8: i64; f9: i64; "
+            "f10: i64; f11: i64; f12: i64; f13: i64; f14: i64; f15: i64; f16: i64; f17: i64 }\nlet wide = { "
+            "f1 = 1; f2 = 2; f3 = 3; f4 = 4; f5 = 5; f6 = 6; f7 = 7; f8 = 8; f9 = 9; f10 = 10; f11 = 11; f12 "
+            "= 12; f13 = 13; f14 = 14; f15 = 15; f16 = 16; f17 = 17 }\nprintln wide.f17\n",
+            counted)
+            .output,
+        Catch::Matchers::StartsWith("not supported yet"));
 }
 
 // Only if it is asked for by its name, in a release build on a quiet machine.

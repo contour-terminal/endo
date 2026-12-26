@@ -95,15 +95,12 @@ right for every expression that computes something from its operands. It is slow
 rules of its own. A value whose type is not known crosses by functions that its description names. A function value gets
 into the runtime inside of one of today, and only where a table says that this is safe.
 
-`endo-test --counted` runs the test collection this way, the prompt and threads included. On 26 December, all but 2
-programs gave the right result, and none a wrong one. What is missing: a top-level value that fits any type, such as
-`let f = print _`, and to print an `Atomic`. For the switch (e8), a program that needs something like that can run with
-today's memory, until e9.
+`endo-test --counted` runs the test collection this way, the prompt and threads included. On 26 December, all
+programs of the collection gave the right result. What is still refused is rare, such as a record with more than 16
+fields: a script that has one is compiled for today's memory, until e9.
 
-So the switch has two steps. **Scripts first:** `endo --memory=counted` exists, and a script that needs something that is
-missing is compiled for today's memory as a whole. **Then the prompt**, whose values all live in one kind of memory, so no
-single line can fall back. Before that, `let f = print _` has to become a function in the typed tree, as
-`let f = fun x -> print x` is one already; name resolution, effects and what a module exports have to agree on that. The
+So the switch has two steps. **Scripts first**, with `--memory=collected` for today's memory. **Then the prompt**, whose
+values all live in one kind of memory, so no single line can fall back: first, nothing may be refused any more. The
 debugger reads values out of today's memory and stays there until e9.
 
 Scripts have switched. Real programs, whole runs in ms, the fastest of 5 on one core:

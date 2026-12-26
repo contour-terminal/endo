@@ -251,7 +251,7 @@ namespace
             });
         }
         if (isBuffer(what))
-            return false;
+            return direction == Direction::Collect;
         if (auto const* const named = std::get_if<NamedType>(&what);
             named != nullptr && !seen.insert(std::format("{}.{}", named->module, named->name)).second)
             return true;
@@ -286,8 +286,6 @@ namespace
     std::string nameOf(TypeTable const& types, Bound const& type)
     {
         auto const bound = resolved(types, type);
-        if (!bound.variable && isBuffer(types[bound.id]))
-            throw NotCountedYet { "not supported yet: a Buffer or Atomic for the runtime" };
         auto const withParts = [&](std::string_view name) {
             auto text = std::format("{}<", name);
             for (auto const& part: partsOf(types, bound))
@@ -355,6 +353,11 @@ namespace
                 });
                 return;
             }
+            if (auto const& type = _module.tree().types()[_type.id]; isBuffer(type))
+            {
+                pushEmptyBuffer(std::get<NamedType>(type).name);
+                return;
+            }
             if (isBytes(counted))
             {
                 auto const bytes = _code.temporary(wasm::I32);
@@ -367,7 +370,6 @@ namespace
             }
             if (counted.runtimeType == HostNumber)
             {
-                requireHostNumber();
                 auto const form =
                     opaqueForm(_module, std::get<NamedType>(_module.tree().types()[_type.id]).name);
                 pushGlobal(_module.objects().descriptor(form));
@@ -498,6 +500,17 @@ namespace
         {
             if (isBuffer(_module.tree().types()[_type.id]))
                 throw NotCountedYet { "not supported yet: a Buffer or Atomic for the runtime" };
+        }
+
+        /// Pushes one without elements, as the runtime only shows what it is.
+        void pushEmptyBuffer(std::string_view name)
+        {
+            constexpr auto IsAtomic = int32_t { -1 }; // in place of a count, see buffers.wat
+            _code.emit(ArrayNewFixed, _module.runtimeType("slots"), uint32_t { 0 });
+            _code.constI32(name == "Atomic" ? IsAtomic : 0);
+            _code.constI32(0);
+            _code.constI32(0);
+            _code.emit(StructNew, _module.runtimeType("growing"));
         }
 
         void pushGlobal(std::expected<GlobalRef, CompileError> const& global)
