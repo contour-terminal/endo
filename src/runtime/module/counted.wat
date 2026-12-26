@@ -26,6 +26,13 @@
 ;;   8 + 4 * c  of kind 7 the address of what describes case c: the number of its fields, and then the description of
 ;;              each field
 ;;
+;; Generated code keeps more in front of a description, which nothing here reads:
+;;
+;;   -24, -20, -16, -12  the descriptions of its parts, such as its type arguments, or 0
+;;   -8         the number of the code that copies a value of the type into a collected one. It gets the description and
+;;              the value, which it only looks at
+;;   -4         the number of the code for the reverse
+;;
 ;; Descriptions can go round in a circle, as those of a tree do.
 (module
   ;; include: types.wat

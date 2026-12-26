@@ -125,6 +125,23 @@ void loadSlot(Lowering& lowering, Representation const& value, std::size_t slot)
         code.emit(F64ReinterpretI64);
 }
 
+void pushNumberOf(Lowering& lowering, FunctionRef function)
+{
+    auto& code = lowering.code();
+    auto& module = lowering.module();
+    auto const global = module.functionGlobal("number", function);
+    code.emit(GlobalGet, global);
+    code.emit(I32Eqz);
+    code.ifThen([&] {
+        code.emit(RefFunc, function);
+        code.emit(
+            Call,
+            module.countedFunction("register", { .params = { wasm::FuncRef }, .results = { wasm::I32 } }));
+        code.emit(GlobalSet, global);
+    });
+    code.emit(GlobalGet, global);
+}
+
 void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot)
 {
     auto& code = lowering.code();

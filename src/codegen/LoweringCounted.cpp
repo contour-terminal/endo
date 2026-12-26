@@ -283,24 +283,6 @@ namespace
         return source.write(body).transform([&] { return code.ref(); });
     }
 
-    /// Pushes the number of some code, which gets it at its first use.
-    void pushNumberOf(Lowering& lowering, FunctionRef function)
-    {
-        auto& code = lowering.code();
-        auto& module = lowering.module();
-        auto const global = module.functionGlobal("number", function);
-        code.emit(GlobalGet, global);
-        code.emit(I32Eqz);
-        code.ifThen([&] {
-            code.emit(RefFunc, function);
-            code.emit(Call,
-                      module.countedFunction("register",
-                                             { .params = { wasm::FuncRef }, .results = { wasm::I32 } }));
-            code.emit(GlobalSet, global);
-        });
-        code.emit(GlobalGet, global);
-    }
-
     /// Pushes a new function value.
     Lowered pushFunction(Lowering& lowering, std::span<Kept const> kept, FunctionCode const& source)
     {
@@ -343,6 +325,103 @@ namespace
         });
     }
 
+    /// Pushes a function value for a function of the host or of the runtime, with its first arguments if it
+    /// has got some. Its code calls the function as the source would.
+    Lowered pushBuiltin(Lowering& lowering,
+                        Target const& target,
+                        std::span<TypeId const> typeArguments,
+                        Expr const& expr)
+    {
+        auto& module = lowering.module();
+        auto const& types = module.tree().types();
+        auto const* const used = module.tree().findUsedFunction(target);
+        if (used == nullptr || used->arity <= expr.children.size())
+            throw NotCountedYet { "not supported yet: such a built-in as a value" };
+        auto parameters = std::vector<TypeId> {};
+        for (auto const child: expr.children)
+            parameters.push_back(lowering.expr(child).type);
+        auto result = expr.type;
+        while (parameters.size() < used->arity)
+        {
+            auto const& curried = std::get<FunctionType>(types[result]);
+            parameters.push_back(curried.parameter);
+            result = curried.result;
+        }
+        if (arityOf(types, expr.type) != used->arity - expr.children.size())
+            throw NotCountedYet { "not supported yet: a function value that returns a function" };
+
+        auto const given = expr.children.size();
+        return evaluate(lowering, expr.children).and_then([&](Operands const& operands) {
+            auto kept = std::vector<Kept> {};
+            for (auto const& [representation, value]:
+                 std::views::zip(operands.representations, operands.values))
+                kept.push_back({ .representation = representation, .pushValue = [&] {
+                                    if (value)
+                                        lowering.code().emit(LocalGet, *value);
+                                } });
+            // Nothing else is in the code, so its locals have their positions as numbers.
+            auto const declare = [&](Lowering& body, std::size_t index, std::function<void()> const& push) {
+                return body
+                    .declareLocal(LocalId { static_cast<uint32_t>(index) },
+                                  {},
+                                  representationFor(body, parameters[index]))
+                    .write(body.code(), [&] {
+                        push();
+                        return Lowered {};
+                    });
+            };
+            return pushFunction(
+                lowering,
+                kept,
+                { .name = "builtin",
+                  .arity = parameters.size() - given,
+                  .range = expr.range,
+                  .take =
+                      [&](Lowering& body, std::size_t index, std::function<void()> const& push) {
+                          return declare(body, index, push).transform([&] {
+                              changeUsers(body,
+                                          LocalId { static_cast<uint32_t>(index) },
+                                          [&](Representation const& representation, Local value) {
+                                              keep(body, representation, value);
+                                          });
+                          });
+                      },
+                  .write = [&](Lowering& body) -> Lowered {
+                      auto& inner = body.code();
+                      auto arguments = std::vector<ExprId> {};
+                      for (auto const index: std::views::iota(std::size_t { 0 }, parameters.size()))
+                      {
+                          arguments.push_back(
+                              body.invent({ .kind = LocalExpr { LocalId { static_cast<uint32_t>(index) } },
+                                            .type = parameters[index],
+                                            .range = expr.range,
+                                            .children = {},
+                                            .marks = {} }));
+                          if (index < given)
+                              continue;
+                          auto const representation = representationFor(body, parameters[index]);
+                          auto declared = declare(body, index, [&] {
+                              if (representation.layout == Layout::Nothing)
+                                  return;
+                              inner.emit(LocalGet, inner.parameter(static_cast<uint32_t>(1 + index - given)));
+                              changeRepresentation(module, inner, SlotRepresentation, representation);
+                          });
+                          if (!declared)
+                              return declared;
+                      }
+                      auto const call =
+                          body.invent({ .kind = CallDirectExpr { .target = target,
+                                                                 .typeArguments = { typeArguments.begin(),
+                                                                                    typeArguments.end() } },
+                                        .type = result,
+                                        .range = expr.range,
+                                        .children = std::move(arguments),
+                                        .marks = {} });
+                      return body.lowerAs(call, SlotRepresentation);
+                  } });
+        });
+    }
+
     /// Pushes a function value for a function of the file, with its first arguments if it has got some.
     /// @param type The type of the function value.
     Lowered pushPartial(Lowering& lowering,
@@ -353,7 +432,7 @@ namespace
         auto& module = lowering.module();
         auto const found = functionOf(module, target);
         if (!found)
-            throw NotCountedYet { "not supported yet: a function of the runtime as a value" };
+            return pushBuiltin(lowering, target, typeArguments, expr);
         auto const& function = *found;
         auto const given = expr.children.size();
         auto const arity = function.parameters.size() - given;
@@ -1653,6 +1732,15 @@ namespace
         return lowerExit<ExitWithExpr>(lowering, expr);
     }
 
+    /// A built-in that is no call: a value, such as `args`, or a function.
+    Lowered lowerBuiltinValue(Lowering& lowering, Expr const& expr)
+    {
+        auto const& builtin = std::get<BuiltinExpr>(expr.kind);
+        if (std::holds_alternative<FunctionType>(lowering.module().tree().types()[expr.type]))
+            return pushPartial(lowering, builtin.target, builtin.typeArguments, expr);
+        return lowerIsland<BuiltinExpr>(lowering, expr);
+    }
+
     /// Computes with numbers. Only the runtime knows how to do that with bigints.
     template <typename Node>
     Lowered lowerNumbers(Lowering& lowering, Expr const& expr)
@@ -1791,7 +1879,7 @@ namespace
         rowFor<CallDirectExpr, lowerCallDirect>(),
         rowFor<CompareExpr, lowerCompare>(),
         refused<ImportExpr>(),
-        rowFor<BuiltinExpr, lowerIsland<BuiltinExpr>>(),
+        rowFor<BuiltinExpr, lowerBuiltinValue>(),
         rowFor<IndexExpr, lowerIsland<IndexExpr>>(),
         refused<ForSeqExpr>(),
         refused<SeqExpr>(),

@@ -500,6 +500,18 @@ TEST_CASE("Counted.programs_give_the_same_with_both_kinds_of_memory_and_leave_no
              "Shape): i64 = s.size\nlet nameOf (s: Shape): str = s.name\nlet a (n: i64): Shape = if n > 1 "
              "then Round ($\"r{n}\", n) else Flat (n, $\"f{n}\")\nprintln $\"{sizeOf (a 1)} {nameOf (a 1)} "
              "{sizeOf (a 5)} {nameOf (a 5)}\"\n"),
+        // Values of any type for the runtime.
+        with(Generic,
+             "each println [1; 2]\neach println [$\"a{1}\"; \"b\"]\neach println [Some 1.5; None]\nlet tell "
+             "(x: 'a): str = toText [(x, Some x)]\nprintln (tell 3)\nprintln (tell $\"t{1}\")\nprintln (tell "
+             "[i8 1; i8 2])\nprintln (tell ())\nprintln (tell (bigint 7))\nprintln (tell true)\nprintln "
+             "(tell 3KB)\n"),
+        with(Generic,
+             "type Tree<'a> = | Leaf | Node of Tree<'a> * 'a * Tree<'a>\ntype Pair<'a, 'b> = { one: 'a; two: "
+             "list<'b>; both: option<('a, 'b)> }\nlet show3 (x: 'a) (y: 'b): str = toText { one = x; two = "
+             "[y]; both = Some (x, y) }\nprintln (show3 1 \"a\")\nprintln (show3 (Node (Leaf, \"x\", Leaf)) "
+             "[2.5])\nlet many (x: 'a): unit = println (Node (Node (Leaf, x, Leaf), x, Leaf))\nmany 4\nmany "
+             "$\"m{4}\"\n"),
         // Function values that keep something.
         with(Generic,
              "let addAll (n: i64) (xs: list<i64>): list<i64> = mapAll [] (fun (x: i64) -> x + n) xs\n"

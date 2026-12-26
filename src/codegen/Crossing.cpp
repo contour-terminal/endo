@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -20,6 +21,7 @@
 #include <codegen/CountedValues.hpp>
 #include <codegen/Crossing.hpp>
 #include <codegen/Objects.hpp>
+#include <codegen/TypeDescriptions.hpp>
 
 namespace endo::codegen
 {
@@ -53,8 +55,12 @@ namespace
     struct Bound
     {
         TypeId id {}; ///< The type.
-        std::shared_ptr<std::vector<Bound> const>
-            around; ///< One type for each variable; null if there are none.
+        /// One type for each variable; null for a type of the function under construction.
+        std::shared_ptr<std::vector<Bound> const> around;
+        /// The number of the type variable of the function under construction that it is, if it is one.
+        std::optional<uint32_t> variable = std::nullopt;
+        /// Its parts, if they are not those that `id` has.
+        std::shared_ptr<std::vector<Bound> const> parts = nullptr;
     };
 
     /// A form of a type, with the types of its fields.
@@ -64,39 +70,126 @@ namespace
         std::vector<Bound> fields; ///< The types.
     };
 
-    /// @return The type that @p bound stands for, which is no variable.
+    /// @return The type that @p bound stands for: one that is no variable, or one of the function under
+    /// construction.
     Bound resolved(TypeTable const& types, Bound bound)
     {
-        while (auto const* const variable = std::get_if<TypeVariable>(&types[bound.id]))
+        while (!bound.variable)
         {
-            if (bound.around == nullptr || variable->index >= bound.around->size())
-                throw NotCountedYet { "not supported yet: a value of any type for the runtime" };
-            auto next = (*bound.around)[variable->index];
+            auto const* const variable = std::get_if<TypeVariable>(&types[bound.id]);
+            if (variable == nullptr)
+                break;
+            if (bound.around == nullptr)
+            {
+                bound.variable = variable->index;
+                break;
+            }
+            auto next = bound.around->at(variable->index);
             bound = std::move(next);
         }
         return bound;
+    }
+
+    /// @return The parts of a type, such as its type arguments; empty for one that has none.
+    std::vector<Bound> partsOf(TypeTable const& types, Bound const& type)
+    {
+        if (type.parts != nullptr)
+            return *type.parts;
+        auto const of = [&](std::span<TypeId const> ids) {
+            return ids | std::views::transform([&](TypeId id) {
+                       return Bound { .id = id, .around = type.around };
+                   })
+                   | std::ranges::to<std::vector>();
+        };
+        return std::visit(core::Overloaded {
+                              [&](ListType const& it) { return of(std::array { it.element }); },
+                              [&](OptionType const& it) { return of(std::array { it.value }); },
+                              [&](ResultType const& it) { return of(std::array { it.ok, it.error }); },
+                              [&](TupleType const& it) { return of(it.elements); },
+                              [&](NamedType const& it) { return of(it.arguments); },
+                              [](auto const&) { return std::vector<Bound> {}; },
+                          },
+                          types[type.id]);
+    }
+
+    /// Whether a type has a type variable of the function under construction inside.
+    bool hasOpenParts(TypeTable const& types, Bound const& type)
+    {
+        auto const bound = resolved(types, type);
+        return bound.variable || std::ranges::any_of(partsOf(types, bound), [&](Bound const& part) {
+                   return hasOpenParts(types, part);
+               });
+    }
+
+    /// The types of the fields of each case.
+    std::vector<std::vector<Bound>> fieldsOf(Tree const& tree, Bound const& type)
+    {
+        auto parts = partsOf(tree.types(), type);
+        return std::visit(
+            core::Overloaded {
+                [&](OptionType const&) { return std::vector<std::vector<Bound>> { std::move(parts), {} }; },
+                [&](ResultType const&) {
+                    return std::vector<std::vector<Bound>> { { parts.at(0) }, { parts.at(1) } };
+                },
+                [&](NamedType const& it) {
+                    auto const inside = std::make_shared<std::vector<Bound> const>(std::move(parts));
+                    auto fields = std::vector<std::vector<Bound>> {};
+                    auto const add = [&](std::vector<Field> const& declared) {
+                        auto& types = fields.emplace_back();
+                        for (auto const& field: declared)
+                            types.push_back({ .id = field.type, .around = inside });
+                    };
+                    auto const& definition = tree.findTypeDecl(it.module, it.name)->definition;
+                    if (auto const* const record = std::get_if<RecordDecl>(&definition))
+                        add(record->fields);
+                    else
+                        for (auto const& each: std::get<UnionDecl>(definition).cases)
+                            add(each.fields);
+                    return fields;
+                },
+                [&](auto const&) { return std::vector<std::vector<Bound>> { std::move(parts) }; },
+            },
+            tree.types()[type.id]);
+    }
+
+    /// Whether values of a type can cross.
+    /// @param seen The declared types that are being looked at.
+    bool canCross(Tree const& tree, Bound const& type, std::set<std::string>& seen)
+    {
+        auto const bound = resolved(tree.types(), type);
+        auto const& what = tree.types()[bound.id];
+        if (bound.variable || std::holds_alternative<PrimitiveType>(what))
+            return true;
+        if (std::holds_alternative<FunctionType>(what) || std::holds_alternative<RefType>(what)
+            || std::holds_alternative<LazyType>(what) || std::holds_alternative<SeqType>(what))
+            return false;
+        if (auto const* const named = std::get_if<NamedType>(&what);
+            named != nullptr && !seen.insert(std::format("{}.{}", named->module, named->name)).second)
+            return true;
+        return std::ranges::all_of(fieldsOf(tree, bound), [&](std::vector<Bound> const& fields) {
+            return std::ranges::all_of(fields,
+                                       [&](Bound const& field) { return canCross(tree, field, seen); });
+        });
     }
 
     /// @return A name that only equal types have.
     std::string nameOf(TypeTable const& types, Bound const& type)
     {
         auto const bound = resolved(types, type);
-        auto const ofParts = [&](std::string_view name, std::span<TypeId const> parts) {
+        auto const withParts = [&](std::string_view name) {
             auto text = std::format("{}<", name);
-            for (auto const part: parts)
-                text += nameOf(types, { .id = part, .around = bound.around }) + ",";
+            for (auto const& part: partsOf(types, bound))
+                text += nameOf(types, part) + ",";
             return text + ">";
         };
         return std::visit(
             core::Overloaded {
                 [](PrimitiveType const& it) { return std::format("{}", std::to_underlying(it.primitive)); },
-                [&](ListType const& it) { return ofParts("list", std::array { it.element }); },
-                [&](OptionType const& it) { return ofParts("option", std::array { it.value }); },
-                [&](ResultType const& it) { return ofParts("result", std::array { it.ok, it.error }); },
-                [&](TupleType const& it) { return ofParts("tuple", it.elements); },
-                [&](NamedType const& it) {
-                    return ofParts(std::format("{}.{}", it.module, it.name), it.arguments);
-                },
+                [&](ListType const&) { return withParts("list"); },
+                [&](OptionType const&) { return withParts("option"); },
+                [&](ResultType const&) { return withParts("result"); },
+                [&](TupleType const&) { return withParts("tuple"); },
+                [&](NamedType const& it) { return withParts(std::format("{}.{}", it.module, it.name)); },
                 [&](auto const&) -> std::string {
                     throw NotCountedYet { std::format("not supported yet: {} for the runtime",
                                                       describeValues(types[bound.id])) };
@@ -109,44 +202,99 @@ namespace
     class Copier
     {
       public:
-        Copier(Lowering& lowering, Bound type):
+        /// @param lowering The function under construction.
+        /// @param type The type.
+        /// @param description Pushes its description. Only needed for a type that has a type variable of the
+        /// function
+        ///                    inside.
+        Copier(Lowering& lowering, Bound type, std::function<void()> description):
             _lowering { lowering },
             _module { lowering.module() },
             _code { lowering.code() },
-            _type { resolved(lowering.module().tree().types(), std::move(type)) }
+            _type { resolved(lowering.module().tree().types(), std::move(type)) },
+            _pushDescription { std::move(description) }
         {
         }
 
-        /// Replaces a counted value, which stays as it is, with a collected copy in generic form.
+        /// @return How a counted value of the type looks.
+        [[nodiscard]] Representation representation()
+        {
+            if (!_type.variable)
+                return representationFor(_lowering, _type.id);
+            auto slot = SlotRepresentation;
+            slot.variable = *_type.variable;
+            return slot;
+        }
+
+        /// Pushes a collected copy, in generic form, of a counted value, which stays as it is.
+        /// @param push Pushes the value.
         void collect(std::function<void()> const& push)
         {
-            auto const representation = representationFor(_lowering, _type.id);
-            if (isBytes(representation))
+            auto const counted = representation();
+            if (isOpen())
             {
-                auto const text = _code.temporary(wasm::I32);
+                callOfDescription(CollectCodeInFront, slotToGeneric(), [&] {
+                    push();
+                    changeRepresentation(_module, _code, counted, SlotRepresentation);
+                });
+                return;
+            }
+            if (isBytes(counted))
+            {
+                auto const bytes = _code.temporary(wasm::I32);
                 push();
-                _code.emit(LocalSet, text);
-                keep(_lowering, text); // The copy takes it over.
-                _code.emit(LocalGet, text);
-                changeRepresentation(_module, _code, representation, GenericRepresentation);
+                _code.emit(LocalSet, bytes);
+                keep(_lowering, bytes); // The copy takes it over.
+                _code.emit(LocalGet, bytes);
+                changeRepresentation(_module, _code, counted, GenericRepresentation);
                 return;
             }
             push();
-            if (representation.layout == Layout::Counted)
+            if (counted.layout == Layout::Counted)
                 _code.emit(Call, function(Direction::Collect));
             else
-                changeRepresentation(_module, _code, representation, GenericRepresentation);
+                changeRepresentation(_module, _code, counted, GenericRepresentation);
         }
 
-        /// Pushes a counted copy of a collected value in generic form.
+        /// Pushes a counted copy of a collected value.
+        /// @param push Pushes the value in generic form.
         void count(std::function<void()> const& push)
         {
-            auto const representation = representationFor(_lowering, _type.id);
+            auto const counted = representation();
+            if (isOpen())
+            {
+                callOfDescription(CountCodeInFront, genericToSlot(), push);
+                changeRepresentation(_module, _code, SlotRepresentation, counted);
+                return;
+            }
             push();
-            if (representation.layout == Layout::Counted && !isBytes(representation))
+            if (counted.layout == Layout::Counted && !isBytes(counted))
                 _code.emit(Call, function(Direction::Count));
             else
-                changeRepresentation(_module, _code, GenericRepresentation, representation);
+                changeRepresentation(_module, _code, GenericRepresentation, counted);
+        }
+
+        /// The types of the functions that a description names.
+        [[nodiscard]] static wasm::FuncType slotToGeneric()
+        {
+            return { .params = { wasm::I32, wasm::I64 }, .results = { GenericValue } };
+        }
+
+        [[nodiscard]] static wasm::FuncType genericToSlot()
+        {
+            return { .params = { wasm::I32, GenericValue }, .results = { wasm::I64 } };
+        }
+
+        /// Writes the whole copy here, of an object or a list.
+        void collectParts(Local value) { isList() ? collectList(value) : collectCases(value); }
+
+        void countParts(Local value) { isList() ? countList(value) : countCases(value); }
+
+        /// @return Whether the values are objects or lists.
+        [[nodiscard]] bool hasParts()
+        {
+            auto const counted = representation();
+            return counted.layout == Layout::Counted && !isBytes(counted);
         }
 
       private:
@@ -174,21 +322,60 @@ namespace
             // Known before its body, as a value can have others of its type inside.
             known.emplace(key, code.ref());
             auto body = Lowering { _module, code, Representation {} };
-            auto copier = Copier { body, _type };
-            auto const isList = std::holds_alternative<ListType>(_module.tree().types()[_type.id]);
+            auto copier = Copier { body, _type, {} };
             if (isCollecting)
-                isList ? copier.collectList() : copier.collectCases();
+                copier.collectParts(code.parameter(0));
             else
-                isList ? copier.countList() : copier.countCases();
+                copier.countParts(code.parameter(0));
             return code.ref();
         }
 
-        Copier of(Bound type) { return Copier { _lowering, std::move(type) }; }
+        [[nodiscard]] bool isOpen() const { return hasOpenParts(_module.tree().types(), _type); }
 
-        Copier ofElement()
+        [[nodiscard]] bool isList() const
         {
-            auto const& list = std::get<ListType>(_module.tree().types()[_type.id]);
-            return of({ .id = list.element, .around = _type.around });
+            return std::holds_alternative<ListType>(_module.tree().types()[_type.id]);
+        }
+
+        /// Calls code that the description of the type names.
+        void callOfDescription(uint32_t inFront,
+                               wasm::FuncType const& signature,
+                               std::function<void()> const& push)
+        {
+            auto const description = _code.temporary(wasm::I32);
+            if (_type.variable)
+                pushDescriptionOf(_lowering, *_type.variable);
+            else
+                _pushDescription();
+            _code.emit(LocalTee, description);
+            push();
+            _code.emit(LocalGet, description);
+            _code.constI32(static_cast<int32_t>(inFront));
+            _code.emit(I32Sub);
+            _module.useHeap();
+            _code.emitAccess(I32Load, 0);
+            _module.builder().importTable("counted", "functions");
+            _code.emitCallOfTable(CallIndirect, _module.builder().internType(signature));
+        }
+
+        /// What copies something inside of the value.
+        /// @param offsets Where its description is: an offset from that of the type for each step.
+        Copier of(Bound type, std::vector<uint32_t> offsets)
+        {
+            return Copier { _lowering, std::move(type), [this, steps = std::move(offsets)] {
+                               _pushDescription();
+                               _module.useHeap();
+                               for (auto const offset: steps)
+                                   _code.emitAccess(I32Load, offset);
+                           } };
+        }
+
+        Copier ofElement() { return of(partsOf(_module.tree().types(), _type).front(), { 4 }); }
+
+        Copier ofField(Case const& which, std::size_t field)
+        {
+            return of(which.fields[field],
+                      { 8 + (4 * which.form.caseNumber), 4 + (4 * static_cast<uint32_t>(field)) });
         }
 
         /// How a collected value of the type looks where the type is known.
@@ -200,62 +387,24 @@ namespace
 
         std::vector<Case> cases()
         {
-            auto const& tree = _module.tree();
-            auto fields = std::vector<std::vector<Bound>> {};
-            auto const add = [&](std::span<TypeId const> types) {
-                fields.push_back(types | std::views::transform([&](TypeId id) {
-                                     return Bound { .id = id, .around = _type.around };
-                                 })
-                                 | std::ranges::to<std::vector>());
-            };
-            std::visit(core::Overloaded {
-                           [&](OptionType const& it) {
-                               add(std::array { it.value });
-                               add({});
-                           },
-                           [&](ResultType const& it) {
-                               add(std::array { it.ok });
-                               add(std::array { it.error });
-                           },
-                           [&](TupleType const& it) { add(it.elements); },
-                           [&](NamedType const& it) {
-                               auto arguments = std::vector<Bound> {};
-                               for (auto const argument: it.arguments)
-                                   arguments.push_back({ .id = argument, .around = _type.around });
-                               auto const inside =
-                                   std::make_shared<std::vector<Bound> const>(std::move(arguments));
-                               auto const addFields = [&](std::vector<Field> const& declared) {
-                                   auto& types = fields.emplace_back();
-                                   for (auto const& field: declared)
-                                       types.push_back({ .id = field.type, .around = inside });
-                               };
-                               auto const& definition = tree.findTypeDecl(it.module, it.name)->definition;
-                               if (auto const* const record = std::get_if<RecordDecl>(&definition))
-                                   addFields(record->fields);
-                               else
-                                   for (auto const& each: std::get<UnionDecl>(definition).cases)
-                                       addFields(each.fields);
-                           },
-                           [](auto const&) { throw BuilderMisuse { "a type was taken for one of objects" }; },
-                       },
-                       tree.types()[_type.id]);
             auto all = std::vector<Case> {};
-            for (auto&& [form, types]: std::views::zip(formsOf(_module, _type.id), fields))
+            for (auto&& [form, types]:
+                 std::views::zip(formsOf(_module, _type.id), fieldsOf(_module.tree(), _type)))
                 all.push_back({ .form = form, .fields = std::move(types) });
             return all;
         }
 
-        void collectList()
+        void collectList(Local value)
         {
             auto const list = _code.temporary(wasm::I32);
             auto const cell = _module.runtimeType("cell");
             auto const copy = _code.temporary(refOrNullTo(cell));
-            _code.emit(LocalGet, _code.parameter(0));
+            _code.emit(LocalGet, value);
             _code.emit(LocalSet, list);
             _code.emit(RefNull, refOrNullTo(cell));
             _code.emit(LocalSet, copy);
             auto element = ofElement();
-            auto const representation = representationFor(_lowering, element._type.id);
+            auto const representation = element.representation();
             _code.block({}, [&](Label end) {
                 _code.loop({}, [&](Label next) {
                     _code.emit(LocalGet, list);
@@ -278,18 +427,17 @@ namespace
             _code.emit(Call, _module.runtimeFunction("turned"));
         }
 
-        void countList()
+        void countList(Local value)
         {
             auto const list = _code.temporary(refOrNullTo(_module.runtimeType("cell")));
             auto const copy = _code.temporary(wasm::I32);
-            _code.emit(LocalGet, _code.parameter(0));
+            _code.emit(LocalGet, value);
             changeRepresentation(_module, _code, GenericRepresentation, collectedRepresentation());
             _code.emit(LocalSet, list);
             _code.constI32(0);
             _code.emit(LocalSet, copy);
             auto element = ofElement();
-            auto const parts =
-                std::array { representationFor(_lowering, element._type.id), CountedRepresentation };
+            auto const parts = std::array { element.representation(), CountedRepresentation };
             _code.block({}, [&](Label end) {
                 _code.loop({}, [&](Label next) {
                     _code.emit(LocalGet, list);
@@ -345,9 +493,8 @@ namespace
             _code.branchIf(other);
         }
 
-        void collectCases()
+        void collectCases(Local value)
         {
-            auto const value = _code.parameter(0);
             auto const all = cases();
             _code.block(GenericValue, [&](Label done) {
                 for (auto const& each: all)
@@ -372,8 +519,8 @@ namespace
                 return;
             for (auto const slot: std::views::iota(std::size_t { 0 }, which.fields.size()))
             {
-                auto field = of(which.fields[slot]);
-                auto const representation = representationFor(_lowering, field._type.id);
+                auto field = ofField(which, slot);
+                auto const representation = field.representation();
                 auto const push = [&] {
                     _code.emit(LocalGet, value);
                     loadSlot(_lowering, representation, slot);
@@ -389,18 +536,18 @@ namespace
             _code.emit(StructNew, layout.type);
         }
 
-        void countCases()
+        void countCases(Local value)
         {
             auto const collected = collectedRepresentation();
-            auto const value = _code.temporary(collected.value);
+            auto const object = _code.temporary(collected.value);
             auto const number = _code.temporary(wasm::I32);
-            _code.emit(LocalGet, _code.parameter(0));
+            _code.emit(LocalGet, value);
             changeRepresentation(_module, _code, GenericRepresentation, collected);
-            _code.emit(LocalSet, value);
+            _code.emit(LocalSet, object);
             auto const all = cases();
             if (all.size() > 1)
             {
-                _code.emit(LocalGet, value);
+                _code.emit(LocalGet, object);
                 readCaseNumber(_module, _code);
                 _code.emit(LocalSet, number);
             }
@@ -414,7 +561,7 @@ namespace
                             _code.emit(I32Ne);
                             _code.branchIf(other);
                         }
-                        countCase(value, each);
+                        countCase(object, each);
                         _code.branch(done);
                     });
                 _code.emit(Unreachable);
@@ -429,11 +576,11 @@ namespace
                 return;
             }
             auto slots = std::vector<Representation> {};
-            for (auto const& field: which.fields)
-                slots.push_back(representationFor(_lowering, of(field)._type.id));
+            for (auto const field: std::views::iota(std::size_t { 0 }, which.fields.size()))
+                slots.push_back(ofField(which, field).representation());
             auto const& layout = which.form.layout;
             pushObject(_lowering, which.form.caseNumber, slots, [&](std::size_t slot) {
-                of(which.fields[slot]).count([&] {
+                ofField(which, slot).count([&] {
                     _code.emit(LocalGet, value);
                     _code.emit(RefCast, refTo(layout.type));
                     readField(_module, _code, layout, static_cast<uint32_t>(slot), GenericRepresentation);
@@ -445,7 +592,56 @@ namespace
         ModuleContext& _module;
         FunctionBuilder& _code;
         Bound _type;
+        std::function<void()> _pushDescription; ///< See the constructor.
     };
+
+    /// What copies the values of a type of the function under construction.
+    Copier copierOf(Lowering& lowering, TypeId type)
+    {
+        return Copier { lowering, { .id = type, .around = nullptr }, [&lowering, type] {
+                           pushDescription(lowering, type);
+                       } };
+    }
+
+    /// Writes one of the functions that a description names.
+    /// @param writeCopy Writes the copy. Gets what copies, and the value.
+    FunctionRef addCopyFunction(ModuleContext& module,
+                                std::string_view name,
+                                wasm::FuncType const& signature,
+                                Bound const& type,
+                                std::size_t parts,
+                                std::function<void(Copier&, FunctionBuilder&, Local)> const& writeCopy)
+    {
+        auto& code = module.builder().addFunction(module.builder().internType(signature), name);
+        code.at(SourceRange {});
+        auto body = Lowering { module, code, Representation {} };
+        auto const description = code.parameter(0);
+        auto known = std::vector<Temporary> {};
+        for (auto const index: std::views::iota(std::size_t { 0 }, parts))
+        {
+            known.push_back(code.temporary(wasm::I32));
+            code.emit(LocalGet, description);
+            code.constI32(static_cast<int32_t>(DescriptionPrefix - (4 * index)));
+            code.emit(I32Sub);
+            module.useHeap();
+            code.emitAccess(I32Load, 0);
+            code.emit(LocalSet, known.back());
+        }
+        body.setDescriptions(known | std::views::transform([](Temporary const& it) { return it.local(); })
+                             | std::ranges::to<std::vector>());
+        auto seen = std::set<std::string> {};
+        if (canCross(module.tree(), type, seen))
+        {
+            auto copier = Copier { body, type, [&] { code.emit(LocalGet, description); } };
+            writeCopy(copier, code, code.parameter(1));
+        }
+        else
+        {
+            // Nobody hands such a value to the runtime where its type is known.
+            code.emit(Unreachable);
+        }
+        return code.ref();
+    }
 
     /// Replaces the counted value on the stack with a collected copy.
     void toCollected(Lowering& lowering, TypeId type)
@@ -467,11 +663,62 @@ namespace
         }
         auto const value = code.temporary(counted.value);
         code.emit(LocalSet, value);
-        Copier { lowering, { .id = type, .around = nullptr } }.collect([&] { code.emit(LocalGet, value); });
+        copierOf(lowering, type).collect([&] { code.emit(LocalGet, value); });
         release(lowering, counted, value);
         changeRepresentation(module, code, GenericRepresentation, collected);
     }
 } // namespace
+
+CopyFunctions copyFunctionsOf(ModuleContext& module, TypeId example, std::size_t parts)
+{
+    // Its parts are type variables of the functions, whatever they are in the example.
+    auto open = std::vector<Bound> {};
+    for (auto const index: std::views::iota(uint32_t { 0 }, static_cast<uint32_t>(parts)))
+        open.push_back({ .id = example, .around = nullptr, .variable = index });
+    auto const type =
+        Bound { .id = example,
+                .around = nullptr,
+                .variable = std::nullopt,
+                .parts = parts > 0 ? std::make_shared<std::vector<Bound> const>(std::move(open)) : nullptr };
+    return {
+        .collect = addCopyFunction(module,
+                                   "collect_any",
+                                   Copier::slotToGeneric(),
+                                   type,
+                                   parts,
+                                   [&](Copier& copier, FunctionBuilder& code, Local value) {
+                                       auto const counted = copier.representation();
+                                       auto const known = code.temporary(
+                                           counted.layout == Layout::Nothing ? wasm::I64 : counted.value);
+                                       code.emit(LocalGet, value);
+                                       if (counted.layout != Layout::Nothing)
+                                           changeRepresentation(module, code, SlotRepresentation, counted);
+                                       code.emit(LocalSet, known);
+                                       if (copier.hasParts())
+                                       {
+                                           copier.collectParts(known);
+                                           return;
+                                       }
+                                       copier.collect([&] {
+                                           if (counted.layout != Layout::Nothing)
+                                               code.emit(LocalGet, known);
+                                       });
+                                   }),
+        .count = addCopyFunction(module,
+                                 "count_any",
+                                 Copier::genericToSlot(),
+                                 type,
+                                 parts,
+                                 [&](Copier& copier, FunctionBuilder& code, Local value) {
+                                     if (copier.hasParts())
+                                         copier.countParts(value);
+                                     else
+                                         copier.count([&] { code.emit(LocalGet, value); });
+                                     changeRepresentation(
+                                         module, code, copier.representation(), SlotRepresentation);
+                                 }),
+    };
+}
 
 Lowered lowerAsIsland(Lowering& lowering, Expr const& expr, LowerFunction rule)
 {
@@ -484,7 +731,7 @@ Lowered lowerAsIsland(Lowering& lowering, Expr const& expr, LowerFunction rule)
             return lowered;
     }
     auto const counted = representationFor(lowering, expr.type);
-    if (counted.layout != Layout::Counted || isBytes(counted))
+    if (!canHaveUsers(counted) || isBytes(counted))
     {
         changeRepresentation(module, lowering.code(), collected, counted);
         return {};
@@ -493,7 +740,7 @@ Lowered lowerAsIsland(Lowering& lowering, Expr const& expr, LowerFunction rule)
     auto const value = code.temporary(GenericValue);
     changeRepresentation(module, code, collected, GenericRepresentation);
     code.emit(LocalSet, value);
-    Copier { lowering, { .id = expr.type, .around = nullptr } }.count([&] { code.emit(LocalGet, value); });
+    copierOf(lowering, expr.type).count([&] { code.emit(LocalGet, value); });
     return {};
 }
 

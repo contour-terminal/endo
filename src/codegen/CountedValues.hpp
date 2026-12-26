@@ -88,6 +88,9 @@ void accessSlot(Lowering& lowering, wasm::Opcode opcode, std::size_t slot);
 /// @param value How the value looks.
 void loadSlot(Lowering& lowering, Representation const& value, std::size_t slot);
 
+/// Pushes the number of some code in the table of counted.wat, which it gets at its first use.
+void pushNumberOf(Lowering& lowering, FunctionRef function);
+
 /// Stores the value on the stack into a slot of the object below it. What was there before gets no end.
 /// @param value How the value looks.
 void storeSlot(Lowering& lowering, Representation const& value, std::size_t slot);
