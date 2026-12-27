@@ -47,6 +47,8 @@ let at (xs: list<i64>) (n: i64): i64 = xs[n]
 let both (a: T) (b: T): i64 = look a + look b
 let take (t: own T): unit = println $"use {t.n}"
 let takeThen (t: own T) (n: i64): unit = println $"use {t.n}"
+let lookThen (t: T) (n: i64): i64 = look t + n
+let bothThen (a: T) (b: T) (n: i64): i64 = look a + look b + n
 let pass (t: own T): T = t
 let takeFirst (a: own T) (b: T): i64 = look a + look b
 let renew (t: mut T) (n: i64): unit = t <- make n
@@ -252,8 +254,14 @@ class Writer:
             return [f"{space}let {name} (): i64 = {body}"]
         if choice == 17:  # A check that fails in the middle, or not
             stop = self.random.choice([0, 0, 0, 9])
-            if self.random.random() < 0.5:
+            way = self.random.random()
+            if way < 0.3:
                 return [f"{space}renewOrStop (mut {self.variable()}) {stop}"]
+            if way < 0.5:
+                return [f"{space}ignore (lookThen {self.name()} (at [0] {stop}))"]
+            if way < 0.65:
+                lent = self.random.choice([self.name(), self.make()])
+                return [f"{space}ignore (bothThen {lent} {self.name()} (at [0] {stop}))"]
             return [f"{space}takeThen {self.owner()} (at [0] {stop})"]
         if choice == 18 and self.is_bold():  # One value for two owners
             first, second = f"v{self.number()}", f"v{self.number()}"

@@ -574,6 +574,10 @@ class Lowerer
         std::vector<typedtree::LocalCleanup> cleanup;
     };
 
+    /// @return Whether a value stands in a name or in a field of one, so that somebody else already closes
+    /// it.
+    [[nodiscard]] bool hasOwner(ExprId value) const;
+
     /// Makes sure that somebody closes each of several values if computing a later one fails.
     /// @param values The values, as they are computed; replaced by names if necessary.
     void protect(std::span<ExprId*> values, Protected& result);

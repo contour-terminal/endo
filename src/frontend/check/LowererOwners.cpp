@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <core/Overloaded.hpp>
+
 #include <optional>
 #include <ranges>
 #include <span>
@@ -141,6 +143,19 @@ ExprId Lowerer::lowerPart(syntax::Expr const& expr)
     return value;
 }
 
+bool Lowerer::hasOwner(ExprId value) const
+{
+    auto const& expr = _tree.expr(value);
+    return std::visit(core::Overloaded {
+                          [](typedtree::LocalExpr const&) { return true; },
+                          [](typedtree::TopLevelExpr const&) { return true; },
+                          [](typedtree::ImportExpr const&) { return true; },
+                          [&](typedtree::FieldExpr const&) { return hasOwner(expr.children.front()); },
+                          [](auto const&) { return false; },
+                      },
+                      expr.kind);
+}
+
 void Lowerer::protect(std::span<ExprId*> values, Protected& result)
 {
     auto const canFail = [&](ExprId value) {
@@ -152,8 +167,10 @@ void Lowerer::protect(std::span<ExprId*> values, Protected& result)
     {
         auto const isPending = _pending.contains(*values[index]);
         auto const later = values.subspan(index + 1);
+        // One that is lent has an owner, who closes it. A name that is given away is pending.
         auto const needsEnd =
-            !isPending && std::ranges::any_of(later, [&](ExprId const* value) { return canFail(*value); });
+            !isPending && !hasOwner(*values[index])
+            && std::ranges::any_of(later, [&](ExprId const* value) { return canFail(*value); });
         endings.push_back(needsEnd ? endingOf(_tree.expr(*values[index]).type) : std::nullopt);
         if (isPending)
             flags.push_back(_pending.at(*values[index]));
