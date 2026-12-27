@@ -160,7 +160,9 @@ cross, and c2 only adds `threads` and `shared n`.
 and all tests pass on Windows.
 
 - [x] Ten minutes on Linux (#300): 3,141,297 answers, none wrong, no report, and no growth of memory.
-- [ ] Ten minutes on macOS.
+- [x] Ten minutes on macOS (27 December, `scripts/soak-web-server.py`): 947,589 answers, no number missing or twice, 105,284 clients
+  that hung up in the middle, no report, and no growth of memory. One report was left out: `errno`, whose memory a new
+  thread gets from one that has ended.
 - [x] All tests on Windows.
 
 ---
