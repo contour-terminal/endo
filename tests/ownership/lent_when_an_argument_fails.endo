@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a value that is only lent is closed once, by its owner, also if the next argument fails
+# expect: closed inner
+# expect: closed other
+# expect: closed right
+# expect: closed left
+# expect: closed first
+# expect-exit: 1
+# mode: check
+
+uses console
+
+own type Job closed by Job.finish = { name: str }
+
+module Job =
+    let finish (job: own Job): unit = println $"closed {job.name}"
+
+own type Two closed by Two.finish = { left: Job; right: Job }
+
+module Two =
+    let finish (two: own Two): unit =
+        let { left = _left; right = _right } = two
+        ()
+
+let three (a: Job) (b: Job) (c: Job) (n: i64): i64 = byte_length (a.name + b.name + c.name) + n
+
+let inner (job: Job) (two: Two) (zero: i64): i64 =
+    let own = { name = "inner" }
+    three own job two.left (1 / zero)
+
+let run (zero: i64): i64 =
+    let first = { name = "first" }
+    let two = { left = { name = "left" }; right = { name = "right" } }
+    let other = { name = "other" }
+    three first other two.right (inner other two zero)
+
+println (run 0)
