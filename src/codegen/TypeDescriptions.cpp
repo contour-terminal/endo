@@ -510,6 +510,13 @@ void pushDescriptionOf(Lowering& lowering, uint32_t variable)
     lowering.code().emit(LocalGet, descriptionOf(lowering, variable));
 }
 
+std::optional<int32_t> knownElements(ModuleContext& module, TypeId type)
+{
+    if (std::holds_alternative<TypeVariable>(module.tree().types()[type]))
+        return std::nullopt;
+    return elementsOf(module, type);
+}
+
 void pushElements(Lowering& lowering, TypeId type)
 {
     auto& code = lowering.code();

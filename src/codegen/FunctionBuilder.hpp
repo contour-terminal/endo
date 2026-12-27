@@ -354,7 +354,7 @@ class ExpressionBuilder
     void emitCallOfTable(wasm::Opcode opcode, TypeRef type);
 
     /// Adds an instruction that reads or writes the memory of the module.
-    /// @param opcode A load or store of 4 or 8 bytes, whose address is a multiple of that.
+    /// @param opcode A load or store of an integer, whose address is a multiple of its size.
     /// @param offset What is added to the address on the stack.
     void emitAccess(wasm::Opcode opcode, uint32_t offset);
 

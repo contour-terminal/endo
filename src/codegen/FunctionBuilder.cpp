@@ -5,6 +5,7 @@
 #include <format>
 #include <iterator>
 #include <ranges>
+#include <span>
 
 #include <codegen/FunctionBuilder.hpp>
 #include <isoline/binary/ByteReader.hpp>
@@ -14,6 +15,29 @@ namespace endo::codegen
 
 namespace
 {
+    /// An instruction for memory, and what it aligns to.
+    struct MemoryAccess
+    {
+        wasm::Opcode opcode;
+        uint32_t alignment; ///< The logarithm of the number of bytes.
+    };
+
+    constexpr auto MemoryAccesses = std::to_array<MemoryAccess>({
+        { .opcode = wasm::Opcode::I32Load, .alignment = 2 },
+        { .opcode = wasm::Opcode::I64Load, .alignment = 3 },
+        { .opcode = wasm::Opcode::I64Load8S, .alignment = 0 },
+        { .opcode = wasm::Opcode::I64Load8U, .alignment = 0 },
+        { .opcode = wasm::Opcode::I64Load16S, .alignment = 1 },
+        { .opcode = wasm::Opcode::I64Load16U, .alignment = 1 },
+        { .opcode = wasm::Opcode::I64Load32S, .alignment = 2 },
+        { .opcode = wasm::Opcode::I64Load32U, .alignment = 2 },
+        { .opcode = wasm::Opcode::I32Store, .alignment = 2 },
+        { .opcode = wasm::Opcode::I64Store, .alignment = 3 },
+        { .opcode = wasm::Opcode::I64Store8, .alignment = 0 },
+        { .opcode = wasm::Opcode::I64Store16, .alignment = 1 },
+        { .opcode = wasm::Opcode::I64Store32, .alignment = 2 },
+    });
+
     /// Checks that @p opcode is followed by what @p expected says, as far as the binary format goes.
     /// @param opcode The instruction.
     /// @param expected What it has to take.
@@ -226,11 +250,11 @@ void ExpressionBuilder::emitCallOfTable(wasm::Opcode opcode, TypeRef type)
 
 void ExpressionBuilder::emitAccess(wasm::Opcode opcode, uint32_t offset)
 {
-    using enum wasm::Opcode;
-    auto const isWide = opcode == I64Load || opcode == I64Store;
-    if (!isWide && opcode != I32Load && opcode != I32Store)
+    auto const rows = std::span { MemoryAccesses };
+    auto const row = std::ranges::find(rows, opcode, &MemoryAccess::opcode);
+    if (row == rows.end())
         throw BuilderMisuse { "an instruction for memory was expected" };
-    append(wasm::Instruction { .opcode = opcode, .a = isWide ? 3U : 2U, .c = offset });
+    append(wasm::Instruction { .opcode = opcode, .a = row->alignment, .c = offset });
 }
 
 void ExpressionBuilder::constF64(double value)

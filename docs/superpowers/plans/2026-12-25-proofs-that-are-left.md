@@ -101,7 +101,8 @@ mistake would hurt most.
   `let mut`, a `fun` that is called on the spot, and that no list or text has 2^48 elements. One stays open: what is in a
   `ref`.
 - [x] `docs/language/contracts.md`: "What Does Not Work Yet" only keeps rules that are meant so.
-- [ ] Time of `endo check` on the corpus: at most 5 % more.
+- [x] Time of `endo check` on the corpus: at most 5 % more. **Measured on 27 December:** before and after endo#299, on the 1,683
+  test programs that both accept, 0.1 % more instructions.
 
 ## Left out on purpose
 

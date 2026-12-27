@@ -8,13 +8,14 @@
 ;;   slot 0  how many elements it has
 ;;   slot 1  the address of the block from memory.wat with the elements, or 0
 ;;   slot 2  what the elements are: bits 0 and 1 say by how many bits an index is shifted, bit 2 is set for signed
-;;           integers, and bit 3 for values that can have users to count
+;;           integers, and bit 3 for values that can have users to count. The upper half is for how many elements the block
+;;           has room, or 0 if nobody has asked yet
 ;;
 ;; An element takes as many bytes as its type needs, or 8 if it is no number. Outside of the block it is a slot, as
 ;; counted.wat has it. A buffer has one owner, who calls `free`, so nothing here has to end with the object.
 ;;
-;; A buffer that a function changes comes in a `ref`, as each argument with `mut`. All arguments are lent, only a new
-;; element is taken over.
+;; A buffer that a function changes comes itself and not in a `ref`, unlike other arguments with `mut`: it stays the same
+;; object. All arguments are lent, only a new element is taken over.
 (module
   ;; include: types.wat
   (import "memory" "memory" (memory 1 65536 shared))
@@ -124,6 +125,8 @@
   ;; Makes room for $needed elements in all, with $wanted places if there is not enough.
   (func $grow (param $buffer i32) (param $needed i64) (param $wanted i64)
     (local $old i32) (local $block i32) (local $elements i32) (local $shift i32)
+    ;; Until there is a new block, so that nobody has to look whether this is right.
+    (i32.store offset=28 (local.get $buffer) (i32.const 0))
     (local.set $old (i32.load offset=16 (local.get $buffer)))
     (local.set $elements (i32.load offset=24 (local.get $buffer)))
     (local.set $shift (i32.and (local.get $elements) (i32.const 3)))
@@ -132,27 +135,32 @@
         (if (i64.le_u
               (i64.shl (local.get $needed) (i64.extend_i32_u (local.get $shift)))
               (i64.extend_i32_u (call $room (local.get $old))))
-          (then (return)))))
+          (then
+            (i32.store offset=28 (local.get $buffer) (i32.shr_u (call $room (local.get $old)) (local.get $shift)))
+            (return)))))
     (local.set $block (call $new_block (local.get $wanted) (local.get $elements)))
     (memory.copy
       (local.get $block) (local.get $old) (i32.shl (i32.load offset=8 (local.get $buffer)) (local.get $shift)))
     (i32.store offset=16 (local.get $buffer) (local.get $block))
+    (i32.store offset=28 (local.get $buffer) (i32.shr_u (call $room (local.get $block)) (local.get $shift)))
     (if (local.get $old) (then (call $give (local.get $old)))))
 
   (func $add (param $buffer i32) (param $value i64)
     (local $count i32)
     (local.set $count (i32.load offset=8 (local.get $buffer)))
-    (call $grow
-      (local.get $buffer)
-      (i64.add (i64.extend_i32_u (local.get $count)) (i64.const 1))
-      (i64.add (i64.shl (i64.extend_i32_u (local.get $count)) (i64.const 1)) (i64.const 8)))
+    (if (i32.ge_u (local.get $count) (i32.load offset=28 (local.get $buffer)))
+      (then
+        (call $grow
+          (local.get $buffer)
+          (i64.add (i64.extend_i32_u (local.get $count)) (i64.const 1))
+          (i64.add (i64.shl (i64.extend_i32_u (local.get $count)) (i64.const 1)) (i64.const 8)))))
     (call $store
       (i32.load offset=24 (local.get $buffer))
       (call $address_of (local.get $buffer) (local.get $count))
       (local.get $value))
     (i32.store offset=8 (local.get $buffer) (i32.add (local.get $count) (i32.const 1))))
-  (func (export "append") (param $ref i32) (param $value i64)
-    (call $add (i32.load offset=8 (local.get $ref)) (local.get $value)))
+  (func (export "append") (param $buffer i32) (param $value i64)
+    (call $add (local.get $buffer) (local.get $value)))
 
   (func (export "of_list") (param $list i32) (param $elements i32) (result i32)
     (local $buffer i32)
@@ -202,19 +210,44 @@
     (i64.load32_u offset=8 (local.get $buffer)))
 
   ;; Replaces the element at $index, which there is.
-  (func (export "put_at") (param $ref i32) (param $index i64) (param $value i64)
-    (local $buffer i32) (local $elements i32) (local $address i32) (local $old i64)
-    (local.set $buffer (i32.load offset=8 (local.get $ref)))
+  (func $put_at (export "put_at") (param $buffer i32) (param $index i64) (param $value i64)
+    (local $elements i32) (local $address i32) (local $old i64)
     (local.set $elements (i32.load offset=24 (local.get $buffer)))
     (local.set $address (call $address_of (local.get $buffer) (i32.wrap_i64 (local.get $index))))
     (local.set $old (call $load (local.get $elements) (local.get $address)))
     (call $store (local.get $elements) (local.get $address) (local.get $value))
     (call $release_element (local.get $elements) (local.get $old)))
 
+  ;; `Buffer.set` and `Buffer.swap` of Buffer.endo, which says what they do.
+  (func (export "set") (param $buffer i32) (param $index i64) (param $value i64) (result i32)
+    (if (i64.ge_u (local.get $index) (i64.load32_u offset=8 (local.get $buffer)))
+      (then
+        (call $release_element (i32.load offset=24 (local.get $buffer)) (local.get $value))
+        (return (i32.const 0))))
+    (call $put_at (local.get $buffer) (local.get $index) (local.get $value))
+    (i32.const 1))
+  (func (export "swap") (param $buffer i32) (param $first i64) (param $second i64) (result i32)
+    (local $elements i32) (local $value i64)
+    (if (i32.or
+          (i64.ge_u (local.get $first) (i64.load32_u offset=8 (local.get $buffer)))
+          (i64.ge_u (local.get $second) (i64.load32_u offset=8 (local.get $buffer))))
+      (then (return (i32.const 0))))
+    (local.set $elements (i32.load offset=24 (local.get $buffer)))
+    (local.set $value
+      (call $load (local.get $elements) (call $address_of (local.get $buffer) (i32.wrap_i64 (local.get $first)))))
+    (call $store
+      (local.get $elements)
+      (call $address_of (local.get $buffer) (i32.wrap_i64 (local.get $first)))
+      (call $load (local.get $elements) (call $address_of (local.get $buffer) (i32.wrap_i64 (local.get $second)))))
+    (call $store
+      (local.get $elements)
+      (call $address_of (local.get $buffer) (i32.wrap_i64 (local.get $second)))
+      (local.get $value))
+    (i32.const 1))
+
   ;; Takes the last element out, which there is.
-  (func (export "shorten") (param $ref i32)
-    (local $buffer i32) (local $last i32) (local $elements i32)
-    (local.set $buffer (i32.load offset=8 (local.get $ref)))
+  (func (export "shorten") (param $buffer i32)
+    (local $last i32) (local $elements i32)
     (local.set $elements (i32.load offset=24 (local.get $buffer)))
     (local.set $last (i32.sub (i32.load offset=8 (local.get $buffer)) (i32.const 1)))
     (i32.store offset=8 (local.get $buffer) (local.get $last))
@@ -230,6 +263,7 @@
     (local.set $end (call $address_of (local.get $buffer) (i32.load offset=8 (local.get $buffer))))
     (i32.store offset=8 (local.get $buffer) (i32.const 0))
     (i32.store offset=16 (local.get $buffer) (i32.const 0))
+    (i32.store offset=28 (local.get $buffer) (i32.const 0))
     (if (i32.and (i32.load offset=24 (local.get $buffer)) (i32.const 8))
       (then
         (block $done
@@ -243,9 +277,8 @@
   ;; ---- Bytes for the system, see File.read
 
   ;; Makes room for $most more bytes, and gives the address of the first of them.
-  (func (export "reserve") (param $ref i32) (param $most i64) (result i64)
-    (local $buffer i32) (local $needed i64)
-    (local.set $buffer (i32.load offset=8 (local.get $ref)))
+  (func (export "reserve") (param $buffer i32) (param $most i64) (result i64)
+    (local $needed i64)
     (if (i64.gt_s (local.get $most) (i64.const 0))
       (then
         ;; Both are less than 2^31 before, or there cannot be so many anyway.
@@ -254,9 +287,7 @@
         (call $grow (local.get $buffer) (local.get $needed) (local.get $needed))))
     (i64.extend_i32_u (call $address_of (local.get $buffer) (i32.load offset=8 (local.get $buffer)))))
 
-  (func (export "extend") (param $ref i32) (param $more i64)
-    (local $buffer i32)
-    (local.set $buffer (i32.load offset=8 (local.get $ref)))
+  (func (export "extend") (param $buffer i32) (param $more i64)
     (i32.store offset=8 (local.get $buffer)
       (i32.add (i32.load offset=8 (local.get $buffer)) (i32.wrap_i64 (local.get $more)))))
 

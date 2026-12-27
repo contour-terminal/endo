@@ -1,0 +1,186 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: Elements of all kinds go into a buffer and out of it, by each way that the compiler has for it
+# expect: ("text 3 of 1", "text 3 of 1")
+# expect: there
+# expect: none
+# expect: none
+# expect: (true, false, false)
+# expect: (true, false, false, true)
+# expect: ["text 2 of 1"; "new 1"; "first 1"]
+# expect: Some "first 1"
+# expect: Some "text 2 of 1"
+# expect: (Some "new 1", ["text 2 of 1"])
+# expect: 1
+# expect: text 2 of 1
+# expect: empty
+# expect: ("text 3 of 2", "text 3 of 2")
+# expect: there
+# expect: none
+# expect: none
+# expect: (true, false, false)
+# expect: (true, false, false, true)
+# expect: ["text 2 of 2"; "new 2"; "first 2"]
+# expect: Some "first 2"
+# expect: Some "text 2 of 2"
+# expect: (Some "new 2", ["text 2 of 2"])
+# expect: 1
+# expect: text 2 of 2
+# expect: empty
+# expect: ("two", [3], { name = "one"; items = [3] })
+# expect: same
+# expect: [{ name = "same"; items = [1; 2] }; { name = "same"; items = [1; 2] }; { name = "one"; items = [3] }; { name = "same"; items = [1; 2] }]
+# expect: -100
+# expect: -1
+# expect: 4294967294
+# expect: 4294967195
+# expect: 0.75
+# expect: true
+# expect: ()
+# expect: ()
+# expect: None
+# expect: Some 100
+# expect: (99, 99)
+# expect: (Some "c", ["a"; "b"])
+# expect: (Some 3, [1; 2])
+# expect: ("top level", "top level")
+# expect: ("two", "two")
+# expect: none
+# expect: (2, ["top level"; "two"], Some "top level")
+# mode: check
+
+uses console
+
+type Pair = { name: str; items: list<i64> }
+
+let fill (b: mut Buffer<'a>) (xs: list<'a>): unit =
+    for x in xs do
+        Buffer.append (mut b) x
+
+let takeLast (b: mut Buffer<'a>): option<'a> = Buffer.pop (mut b)
+
+let texts (n: i64): unit =
+    let mut b = Buffer.ofList [$"first {n}"]
+    for i in 1..20 do
+        Buffer.append (mut b) $"text {i} of {n}"
+    match Buffer.get b 3 with
+    | Some x -> println (x, x)
+    | None -> println "none"
+    match Buffer.get b 3 with
+    | Some _ -> println "there"
+    | None -> println "none"
+    match Buffer.get b 21 with
+    | Some x -> println x
+    | _ -> println "none"
+    match Buffer.get b -1 with
+    | Some x -> println x
+    | None -> println "none"
+    for i in 1..18 do
+        match Buffer.pop (mut b) with
+        | Some _ -> ()
+        | None -> println "too few"
+    println (
+        Buffer.set (mut b) 1 $"new {n}",
+        Buffer.set (mut b) 3 $"lost {n}",
+        Buffer.set (mut b) -1 "lost"
+    )
+    println (
+        Buffer.swap (mut b) 0 2,
+        Buffer.swap (mut b) 0 3,
+        Buffer.swap (mut b) -1 0,
+        Buffer.swap (mut b) 1 1
+    )
+    println (Buffer.toList b)
+    let kept = Buffer.get b 0
+    println (Buffer.pop (mut b))
+    println kept
+    println (takeLast (mut b), Buffer.toList b)
+    println (Buffer.length b)
+    match Buffer.pop (mut b) with
+    | Some x -> println x
+    | None -> println "empty"
+    match Buffer.pop (mut b) with
+    | Some x -> println x
+    | None -> println "empty"
+
+let records (): unit =
+    let mut b = Buffer.make 2 { name = "same"; items = [1; 2] }
+    let one = { name = "one"; items = [3] }
+    Buffer.append (mut b) one
+    Buffer.append (mut b) { one with name = "two" }
+    match Buffer.pop (mut b) with
+    | Some p -> println (p.name, p.items, one)
+    | None -> ()
+    match Buffer.get b 1 with
+    | Some p ->
+        Buffer.append (mut b) p
+        println p.name
+    | None -> ()
+    println (Buffer.toList b)
+
+let numbers (): unit =
+    let mut small = Buffer.make 0 (i8 0)
+    let mut wide = Buffer.make 0 (u32 0)
+    let mut floats = Buffer.make 0 (f32 0.0)
+    let mut flags = Buffer.make 0 false
+    let mut units = Buffer.make 0 ()
+    let mut options: Buffer<option<i64>> = Buffer.ofList []
+    for i in 1..100 do
+        Buffer.append (mut small) (i8 (i - 101))
+        Buffer.append (mut wide) (u32 (4294967295 - i))
+        Buffer.append (mut floats) (f32 i / f32 4.0)
+        Buffer.append (mut flags) (i % 3 == 0)
+        Buffer.append (mut units) ()
+        Buffer.append (mut options) (if i % 2 == 0 then Some i else None)
+    match Buffer.get small 0 with
+    | Some x -> println x
+    | None -> ()
+    match Buffer.pop (mut small) with
+    | Some x -> println x
+    | None -> ()
+    match Buffer.get wide 0 with
+    | Some x -> println x
+    | None -> ()
+    match Buffer.pop (mut wide) with
+    | Some x -> println x
+    | None -> ()
+    match Buffer.get floats 2 with
+    | Some x -> println x
+    | None -> ()
+    match Buffer.get flags 2 with
+    | Some x -> println x
+    | None -> ()
+    match Buffer.get units 2 with
+    | Some x -> println x
+    | None -> ()
+    match Buffer.pop (mut units) with
+    | Some x -> println x
+    | None -> ()
+    match Buffer.get options 0 with
+    | Some x -> println x
+    | None -> println "none"
+    match Buffer.pop (mut options) with
+    | Some x -> println x
+    | None -> println "none"
+    println (Buffer.length small, Buffer.length units)
+
+let general (): unit =
+    let mut b: Buffer<str> = Buffer.ofList []
+    fill (mut b) ["a"; "b"; "c"]
+    println (takeLast (mut b), Buffer.toList b)
+    let mut n: Buffer<i64> = Buffer.ofList []
+    fill (mut n) [1; 2; 3]
+    println (takeLast (mut n), Buffer.toList n)
+
+texts 1
+texts 2
+records ()
+numbers ()
+general ()
+
+let t = Buffer.ofList [$"{"top"} level"; "two"]
+for i in 1..3 do
+    match Buffer.get t (i - 1) with
+    | Some x -> println (x, x)
+    | None -> println "none"
+println (Buffer.length t, Buffer.toList t, Buffer.get t 0)
