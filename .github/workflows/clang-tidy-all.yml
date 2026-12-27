@@ -1,0 +1,90 @@
+# clang-tidy over the whole tree takes one to two hours. So a pull request only has its changes checked (clang-tidy.yml), and
+# this finds the rest on master, such as a finding in a file that includes a changed header.
+name: Clang-Tidy (whole tree)
+
+on:
+  push:
+    branches: ["master"]
+  schedule:
+    - cron: "43 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+# One that runs goes on to its end, or many merges in a row would leave none. The newest commit is next.
+concurrency:
+  group: clang-tidy-all
+  cancel-in-progress: false
+
+env:
+  LLVM_VERSION: "22"
+
+jobs:
+  whole-tree:
+    # Forks have no use for it.
+    if: github.repository == 'contour-terminal/endo'
+    runs-on: ubuntu-latest
+    name: "clang-tidy (whole tree)"
+    timeout-minutes: 240
+
+    steps:
+    # At night, only if no run of the day was for this commit and green.
+    - name: Look for an earlier run
+      id: earlier
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        green=0
+        if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+          green=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/clang-tidy-all.yml/runs?head_sha=$GITHUB_SHA&status=success" \
+            --jq .total_count)
+        fi
+        echo "green runs of this commit: $green"
+        echo "green=$green" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/checkout@v4
+      if: steps.earlier.outputs.green == '0'
+      with:
+        fetch-depth: 0  # full history + tags so the version is derived correctly
+
+    - name: Install clang
+      if: steps.earlier.outputs.green == '0'
+      run: |
+        wget https://apt.llvm.org/llvm.sh
+        chmod +x llvm.sh
+        sudo ./llvm.sh ${{ env.LLVM_VERSION }}
+        sudo apt-get install -y clang-tidy-${{ env.LLVM_VERSION }}
+        # cmake/ClangTidy.cmake looks for an unversioned binary, which apt.llvm.org does not install.
+        sudo ln -sf /usr/bin/clang-tidy-${{ env.LLVM_VERSION }} /usr/local/bin/clang-tidy
+
+    - name: ccache
+      if: steps.earlier.outputs.green == '0'
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: ccache-linux-no-agent-clang-tidy
+        max-size: 1G
+
+    - name: Install CMake
+      if: steps.earlier.outputs.green == '0'
+      uses: ssrobins/install-cmake@v1
+
+    - name: Install Ninja
+      if: steps.earlier.outputs.green == '0'
+      uses: seanmiddleditch/gha-setup-ninja@master
+
+    # The clang-debug preset enables clang-tidy. The sanitizers have a job of their own in build.yml.
+    - name: Configure CMake
+      if: steps.earlier.outputs.green == '0'
+      run: >
+        cmake --preset clang-debug
+        -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
+        -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
+        -DENDO_ENABLE_AGENT=OFF
+        -DENABLE_ASAN=OFF -DENABLE_UBSAN=OFF
+
+    # Goes on after a finding, so that one run shows all.
+    - name: Build
+      if: steps.earlier.outputs.green == '0'
+      run: cmake --build --preset clang-debug -- -k 0

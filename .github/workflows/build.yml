@@ -136,21 +136,10 @@ jobs:
         retention-days: 30
 
   # The AI agent features are experimental and off by default (ENDO_ENABLE_AGENT), in CI and in
-  # releases as well. This job checks with sanitizers and clang-tidy, and makes sure that the features
-  # really are absent.
+  # releases as well. This job checks with sanitizers, and makes sure that the features really are absent.
   linux-no-agent:
     runs-on: ubuntu-latest
-    name: "Linux x86_64 (${{ matrix.check }})"
-    # Two jobs, so that a finding of clang-tidy, which ends the build, does not keep the tests from
-    # running under the sanitizers.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - check: sanitizers
-          options: -DENABLE_CLANG_TIDY=OFF
-        - check: clang-tidy
-          options: -DENABLE_ASAN=OFF -DENABLE_UBSAN=OFF
+    name: "Linux x86_64 (sanitizers)"
 
     steps:
     - uses: actions/checkout@v4
@@ -162,15 +151,11 @@ jobs:
         wget https://apt.llvm.org/llvm.sh
         chmod +x llvm.sh
         sudo ./llvm.sh ${{ env.LLVM_VERSION }}
-        sudo apt-get install -y clang-tidy-${{ env.LLVM_VERSION }}
-        # The clang-debug preset enables clang-tidy, and cmake/ClangTidy.cmake looks for
-        # an unversioned binary, which apt.llvm.org does not install.
-        sudo ln -sf /usr/bin/clang-tidy-${{ env.LLVM_VERSION }} /usr/local/bin/clang-tidy
 
     - name: ccache
       uses: hendrikmuhs/ccache-action@v1.2
       with:
-        key: ccache-linux-no-agent-${{ matrix.check }}
+        key: ccache-linux-no-agent-sanitizers
         max-size: 1G
 
     - name: Install CMake
@@ -179,23 +164,21 @@ jobs:
     - name: Install Ninja
       uses: seanmiddleditch/gha-setup-ninja@master
 
-    # clang-debug brings ASAN, UBSAN and clang-tidy, so the stub path is not merely
-    # compiled but exercised and linted, each in a job of its own. ENDO_ENABLE_AGENT=OFF is
-    # the default; it is spelled out so the job's purpose survives a future change of that
-    # default.
+    # clang-debug brings ASAN and UBSAN, so the stub path is not merely compiled but exercised.
+    # ENDO_ENABLE_AGENT=OFF is the default; it is spelled out so the job's purpose survives a
+    # future change of that default. clang-tidy has workflows of its own, see clang-tidy-all.yml.
     - name: Configure CMake
       run: >
         cmake --preset clang-debug
         -DCMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }}
         -DCMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
         -DENDO_ENABLE_AGENT=OFF
-        ${{ matrix.options }}
+        -DENABLE_CLANG_TIDY=OFF
 
     - name: Build
       run: cmake --build --preset clang-debug
 
     - name: Test
-      if: matrix.check == 'sanitizers'
       run: ctest --preset clang-debug
       # Between 25 and 40 minutes, and more than 45 on a slow runner.
       timeout-minutes: 70
@@ -203,7 +186,6 @@ jobs:
     # A build that silently re-enabled the agent would pass everything above, so
     # assert the feature really is gone from the binary.
     - name: Verify AI features are absent
-      if: matrix.check == 'sanitizers'
       run: |
         set -e
         endo=build/clang-debug/src/shell/endo
