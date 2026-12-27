@@ -63,9 +63,6 @@ jobs:
         key: ccache-${{ matrix.os }}
         max-size: 1G
 
-    - name: Install CMake
-      uses: ssrobins/install-cmake@v1
-
     - name: Install Ninja (Linux)
       if: runner.os == 'Linux'
       uses: seanmiddleditch/gha-setup-ninja@master
@@ -158,9 +155,6 @@ jobs:
         key: ccache-linux-no-agent-sanitizers
         max-size: 1G
 
-    - name: Install CMake
-      uses: ssrobins/install-cmake@v1
-
     - name: Install Ninja
       uses: seanmiddleditch/gha-setup-ninja@master
 
@@ -214,9 +208,6 @@ jobs:
       with:
         key: ccache-linux-threads
         max-size: 1G
-
-    - name: Install CMake
-      uses: ssrobins/install-cmake@v1
 
     - name: Install Ninja
       uses: seanmiddleditch/gha-setup-ninja@master
@@ -359,9 +350,6 @@ jobs:
       with:
         key: ccache-windows-clangcl
         max-size: 1G
-
-    - name: Install CMake
-      uses: ssrobins/install-cmake@v1
 
     - name: Install Ninja
       uses: seanmiddleditch/gha-setup-ninja@master

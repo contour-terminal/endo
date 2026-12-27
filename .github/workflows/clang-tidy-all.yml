@@ -66,10 +66,6 @@ jobs:
         key: ccache-linux-no-agent-clang-tidy
         max-size: 1G
 
-    - name: Install CMake
-      if: steps.earlier.outputs.green == '0'
-      uses: ssrobins/install-cmake@v1
-
     - name: Install Ninja
       if: steps.earlier.outputs.green == '0'
       uses: seanmiddleditch/gha-setup-ninja@master

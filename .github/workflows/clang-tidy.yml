@@ -27,9 +27,6 @@ jobs:
         key: ccache-clang-tidy
         max-size: 1G
 
-    - name: Install CMake
-      uses: ssrobins/install-cmake@v1
-
     - name: Install Ninja
       uses: seanmiddleditch/gha-setup-ninja@master
 
