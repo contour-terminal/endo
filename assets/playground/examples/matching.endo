@@ -1,0 +1,12 @@
+# description: Pattern matching
+# expect: ["1"; "2"; "Fizz"; "4"; "Buzz"; "Fizz"; "7"; "8"; "Fizz"; "Buzz"; "11"; "Fizz"; "13"; "14"; "FizzBuzz"]
+uses console
+
+let fizzbuzz (n: i64): str =
+    match (n % 3, n % 5) with
+    | (0, 0) -> "FizzBuzz"
+    | (0, _) -> "Fizz"
+    | (_, 0) -> "Buzz"
+    | _ -> toText n
+
+println ([1..15] |> map fizzbuzz)

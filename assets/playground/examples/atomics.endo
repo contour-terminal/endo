@@ -1,0 +1,13 @@
+# description: Atomics
+# expect: 33
+uses console, shared, threads
+
+let hits = Atomic.make 0
+
+# At most 100, so the number always fits.
+let count (): unit = ignore (Atomic.change hits (fun h -> if h < 100 then h + 1 else h))
+
+[1..100] |> Thread.each (fun n -> if n % 3 == 0 then count ())
+println (Atomic.get hits)
+
+// Without the limit of 100, an installed endo does not start this: the number could get too large.

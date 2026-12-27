@@ -1,0 +1,9 @@
+# description: Results
+# expect: Ok 42
+# expect: Error "not a whole number"
+uses console
+
+let double (text: str): result<i64, str> = Ok (2 * (parseI64 text)?)
+
+println (double "21")
+println (double "many")

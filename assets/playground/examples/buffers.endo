@@ -1,0 +1,29 @@
+# description: Buffers
+# expect: [250; 255; 45]
+# expect: 3
+# expect: Some 250
+uses console
+
+/// Makes each pixel brighter, in place. 255 is the brightest.
+let brighten (pixels: mut Buffer<u8>) (by: u8): unit =
+    for i in 0..Buffer.length pixels - 1 do
+        match Buffer.get pixels i with
+        | Some value ->
+            let sum = i64 value + i64 by
+            let brighter =
+                if sum > 255 then u8 255
+                else u8 sum
+            ignore (Buffer.set (mut pixels) i brighter)
+        | None -> ()
+
+let run (): unit =
+    let mut pixels: Buffer<u8> = Buffer.ofList [210; 230]
+    Buffer.append (mut pixels) 5
+    brighten (mut pixels) 40
+    println (Buffer.toList pixels)
+    println (Buffer.length pixels)
+    println (Buffer.get pixels 0)
+
+run ()
+
+// A u8 takes one byte. Try Buffer.ofList [300]: it does not fit, and is refused.
