@@ -461,9 +461,9 @@ set(THIRDPARTY_BUILTIN_core_cpp "CPM (v0.27.0)")
 # ==============================================================================
 # Isoline - WebAssembly runtime
 # ==============================================================================
-# Endo's runtime. Pinned to a commit: Isoline has no
-# release yet. Fetched as an archive, since CPM would clone the whole history to reach a commit. A defect
-# in Isoline is fixed there and picked up by moving the pin, never worked around here.
+# Endo's runtime. Pinned to the commit of a release. Fetched as an archive, since CPM would clone the whole
+# history to reach a commit. A defect in Isoline is fixed there and picked up by moving the pin, never worked
+# around here.
 #
 # ISOLINE_BUILD_IDENTITY_WITHOUT_CORE_CPP: Isoline hashes core-cpp's MANIFEST into the identity of
 # compiled code it caches, and only a vendored core-cpp has that file. With this switch a changed
@@ -482,8 +482,8 @@ if(EMSCRIPTEN)
     set(ENDO_ISOLINE_LIBRARY isoline::binary)
     set(_endo_isoline_binary_only ON)
 endif()
-# 7ce85274ea2b and isoline#544, without which a program does not link against musl.
-set(_endo_isoline_commit fbcec01c3c612eab4f8b55f693aeeae17801d558)
+# v1.0.0-beta.1.
+set(_endo_isoline_commit d17233d158ea08df63c77effb1c4186f4af9658e)
 # Isoline has to know about the sanitizer itself: it reserves more stack per nested call and tells
 # the sanitizer about its stack switches. So enable_sanitizers() is not applied to its targets.
 set(_endo_isoline_sanitize "")
@@ -495,7 +495,7 @@ endif()
 CPMAddPackage(
     NAME isoline
     URL https://github.com/contour-terminal/isoline/archive/${_endo_isoline_commit}.tar.gz
-    URL_HASH SHA256=66680527ba3a82c8588521af95f6b9ce25838ac06ee1f39011b8787e24265844
+    URL_HASH SHA256=8a1f1dcb4896660bfbdb3ca49d7b613c966c2b8fe58f8c916a0cf63ac7b2657f
     EXCLUDE_FROM_ALL YES
     SYSTEM YES
     OPTIONS

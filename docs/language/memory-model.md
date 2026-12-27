@@ -68,10 +68,6 @@ last.next <- Some first
 Counting alone would never give the memory of such values back. So Endo looks for them now and then, and only among
 values that a `ref` leads to. To do without it, refer to other values by a number or a name instead of a `ref`.
 
-`endo --memory=collected` runs the prompt, or a script behind it, with a garbage collector. If something then happens
-that does not without the option, that is a mistake in Endo: please [report
-it](https://github.com/contour-terminal/endo/issues).
-
 ## Files That Must Be Closed
 
 `File.open` gives a `FileHandle`, which has to be closed. In most programs, that happens by itself:

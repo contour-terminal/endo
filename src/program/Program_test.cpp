@@ -102,7 +102,7 @@ class CountingLibrary final: public program::LibraryModules
 };
 
 [[nodiscard]] std::expected<program::Program, program::Rejection> compiled(
-    std::string source, program::Libraries libraries = program::EmbeddedLibrary::instance())
+    std::string source, program::LibraryModules& libraries = program::EmbeddedLibrary::instance())
 {
     auto const files = moduleFiles();
     auto modules = frontend::FileModuleSource { files, {} };
@@ -487,11 +487,11 @@ TEST_CASE("Program.the_code_generator_knows_every_function_of_the_library")
 
 TEST_CASE("Program.the_library_in_endo_is_that_of_its_source")
 {
-    auto const memory = GENERATE(codegen::ValueMemory::Collected, codegen::ValueMemory::Counted);
-    auto const isCounted = memory == codegen::ValueMemory::Counted;
-    auto& library = isCounted ? program::EmbeddedLibrary::counted() : program::EmbeddedLibrary::instance();
-    auto& compiler = isCounted ? program::LibraryCompiler::counted() : program::LibraryCompiler::instance();
-    auto const embedded = program::embeddedModules(memory);
+    auto& library = program::EmbeddedLibrary::counted();
+    auto& compiler = program::LibraryCompiler::counted();
+    auto const embedded = program::embeddedModules(codegen::ValueMemory::Counted);
+    // Only the tests use the other one, which is compiled when it is needed.
+    CHECK(program::embeddedModules(codegen::ValueMemory::Collected).empty());
     if (runtime::precompilation() == runtime::Precompilation::CrossCompiled)
         SKIP("a cross-compiled build compiles the library when it needs it");
     REQUIRE(embedded.size() == frontend::builtInLibrary().files.size());
@@ -526,10 +526,8 @@ TEST_CASE("Program.the_machine_code_of_the_library_in_endo_is_used")
     auto const isThere = runtime::sharedRuntime(Compiled).code == runtime::CodeOrigin::Embedded;
     if (!isThere)
         SKIP("this build or this machine has no such code");
-    auto const memory = GENERATE(codegen::ValueMemory::Collected, codegen::ValueMemory::Counted);
-    auto& library = memory == codegen::ValueMemory::Counted ? program::EmbeddedLibrary::counted()
-                                                            : program::EmbeddedLibrary::instance();
-    for (auto const& each: program::embeddedModules(memory))
+    auto& library = program::EmbeddedLibrary::counted();
+    for (auto const& each: program::embeddedModules(codegen::ValueMemory::Counted))
     {
         CAPTURE(each.name);
         auto const module = library.find(each.name);
@@ -548,40 +546,6 @@ TEST_CASE("Program.what_is_not_supported_is_no_mistake")
     // Those that only the code generator refuses.
     CHECK(kindOf("let f (x: seq<(i64 where self > 0)>) = x\nprintln 1")
           == program::RejectionKind::NotSupported);
-}
-
-TEST_CASE("Program.what_counted_values_cannot_do_yet_runs_with_collected_ones")
-{
-    auto& counted = program::EmbeddedLibrary::counted();
-    auto& collected = program::EmbeddedLibrary::instance();
-    // Each kind of memory has its own prelude, so the bytes of the library tell which one it is.
-    auto const usesOf = [](program::Program const& program, program::LibraryModules& library) {
-        return std::ranges::all_of(program.library, [&](program::LibraryModule const& each) {
-            return library.find(each->compiled().name) == each;
-        });
-    };
-    // Once this can be counted, something else takes its place.
-    auto cases = std::string {};
-    for (auto const index: std::views::iota(0, 300))
-        cases += std::format(" | C{}", index);
-    auto const missing = std::format("type Many ={}\nprintln (map (fun (x: Many) -> x) [C299])", cases);
-    auto const refused = compiled(missing, counted);
-    REQUIRE_FALSE(refused.has_value());
-    CHECK(refused.error().kind == program::RejectionKind::NotSupported);
-    auto const other = compiled(missing, { counted, collected });
-    REQUIRE(other.has_value());
-    REQUIRE_FALSE(other->library.empty());
-    CHECK(usesOf(*other, collected));
-
-    auto const usual = compiled("println (map (fun (x: i64) -> x) [1])", { counted, collected });
-    REQUIRE(usual.has_value());
-    REQUIRE_FALSE(usual->library.empty());
-    CHECK(usesOf(*usual, counted));
-
-    // A mistake is one with both.
-    auto const mistaken = compiled("println nothing", { counted, collected });
-    REQUIRE_FALSE(mistaken.has_value());
-    CHECK(mistaken.error().kind == program::RejectionKind::Mistake);
 }
 
 TEST_CASE("Program.a_server_answers_on_several_threads_and_closes_each_connection")

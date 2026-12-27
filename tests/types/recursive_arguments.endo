@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a type can have itself inside with other arguments that do not grow, and another type with any
+# expect: true false
+# expect: [Pair (1, "a", Pair ("b", 2, Last))]
+# expect: Node (true, Node (7, Leaf))
+# mode: check
+
+uses console
+
+let same (a: 'a) (b: 'a): bool = a == b
+
+# They change places.
+type Swap<'a, 'b> =
+    | Last
+    | Pair of 'a * 'b * Swap<'b, 'a>
+
+let swap = Pair (1, "a", Pair ("b", 2, Last))
+println $"{same swap swap} {same swap Last}"
+println [swap]
+
+# From here on always the same.
+type Fixed<'a> =
+    | Leaf
+    | Node of 'a * Fixed<i64>
+
+let fixed = Node (true, Node (7, Leaf))
+println (if same fixed fixed then fixed else Leaf)

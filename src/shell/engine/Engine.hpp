@@ -112,7 +112,7 @@ struct Surroundings
     core::tui::KeyBindings* bindings = nullptr;
     /// Shows the values of bare expressions; null if they are printed as text.
     runtime::ValueDisplay* display = nullptr;
-    /// Where programs keep their values.
+    /// Where programs keep their values. Only tests use the other kind, to compare both.
     codegen::ValueMemory memory = codegen::ValueMemory::Counted;
 };
 

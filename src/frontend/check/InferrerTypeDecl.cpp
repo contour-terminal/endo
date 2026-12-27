@@ -21,6 +21,10 @@ namespace endo::frontend
 
 namespace
 {
+    /// How many cases a union can have. A value has one byte for the number of its case, and one number
+    /// stands for none.
+    constexpr auto MostCases = std::size_t { 255 };
+
     /// Calls a function for each type declaration in a list of statements, also in inline modules.
     /// @param prefix The inline modules around it, each with a dot behind it.
     template <typename Visit>
@@ -109,6 +113,15 @@ void Inferrer::declareTypes()
     addAliases(std::move(aliases));
     _typeUse = TypeUse::Check;
     _declared.findLimits(_unifier);
+    auto const growing = _declared.findGrowing(_unifier);
+    forEachType(statements, {}, [&](syntax::TypeDecl const& type, TypeName const& name) {
+        if (declarations.contains(&type) && growing.contains(name))
+            _errors.report(type.name.range,
+                           std::format("the type '{}' has itself inside with larger and larger arguments, "
+                                       "which is not supported yet",
+                                       type.name.name),
+                           "give it its own type parameters there, or types without any");
+    });
 }
 
 void Inferrer::declareBuiltinRecords()
@@ -196,6 +209,13 @@ void Inferrer::declareUnion(syntax::TypeDecl const& type,
         std::vector<TermId> parts; ///< See DeclaredField::type.
         TermId make;               ///< See DeclaredCase::make.
     };
+
+    if (cases.cases.size() > MostCases)
+        _errors.report(cases.cases[MostCases].name.range,
+                       std::format("the type '{}' has more than {} cases, which is not supported yet",
+                                   type.name.name,
+                                   MostCases),
+                       "divide them among several types, or use a number");
 
     ++_level;
     auto const self = _unifier.named(name, enterTypeParameters(type));

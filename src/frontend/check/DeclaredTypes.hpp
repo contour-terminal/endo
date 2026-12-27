@@ -155,6 +155,12 @@ class DeclaredTypes
     /// @param unifier Has their types.
     void findLimits(Unifier& unifier);
 
+    /// @param unifier Has their types.
+    /// @return The types that have themselves inside with arguments that grow, such as `N<list<'a>>` in
+    /// `N<'a>`, also
+    ///         through other types. What describes such a type to a running program has no end.
+    [[nodiscard]] std::set<TypeName> findGrowing(Unifier& unifier) const;
+
     /// @param type A type of the program.
     /// @param limit Comparable, Ordered or FunctionFree.
     /// @return Whether it meets the limit, apart from its type arguments; see NamedTypeRule.

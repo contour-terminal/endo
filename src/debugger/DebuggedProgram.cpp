@@ -86,15 +86,14 @@ std::expected<std::unique_ptr<IDebugSession>, std::vector<std::string>> DebugLau
     auto sources = std::make_unique<KeptSources>(_surroundings.files, options.moduleFolders);
     sources->keep(path, *source);
     // Who ends a stopped program does not want the next line to run.
-    auto& collected = program::EmbeddedLibrary::instance();
-    auto const libraries = options.memory == codegen::ValueMemory::Counted
-                               ? program::Libraries { program::EmbeddedLibrary::counted(), collected }
-                               : program::Libraries { collected };
+    auto const isCounted = options.memory == codegen::ValueMemory::Counted;
+    auto& modulesOfLibrary =
+        isCounted ? program::EmbeddedLibrary::counted() : program::EmbeddedLibrary::instance();
     // A variable is shown until its block ends, also if nobody uses it any more.
     auto program = program::compile(path,
                                     *std::move(source),
                                     *sources,
-                                    libraries,
+                                    modulesOfLibrary,
                                     frontend::DefaultEffectChecks,
                                     codegen::InterruptChecks::Everywhere,
                                     { .choice = {}, .solver = verifier::openInstalledSolver },
@@ -106,8 +105,7 @@ std::expected<std::unique_ptr<IDebugSession>, std::vector<std::string>> DebugLau
     sources->close();
 
     // An expression can use a part of the library that the program does not.
-    auto const isCounted = program->modules.back().debug.isCounted;
-    auto library = program::wholeLibrary(isCounted ? program::EmbeddedLibrary::counted() : collected);
+    auto library = program::wholeLibrary(modulesOfLibrary);
     if (!library)
         return refused(std::move(library).error());
     program->library = *std::move(library);

@@ -6,7 +6,8 @@
 # This file defines what the functions do, and the verifier proves things about them. So it is written to
 # be proven, not to be fast: with recursion over the list, one element at a time. Only sorting goes over
 # lists of sorted lists, and merges two of them at a time. The runtime may replace a function by a faster one
-# that gives the same results and calls the functions passed to it in the same order and equally often.
+# that gives the same results and calls the functions passed to it in the same order and equally often. It does so
+# for `distinct` and `grouped`, see FasterFunctions in src/codegen/Compiler.cpp.
 #
 # A list can be long, but the stack is short. So every recursive call is the last thing that its function
 # does. What was found so far is passed on in a parameter. In many functions this is `taken`: it has the
@@ -25,7 +26,8 @@ let old (value: 'a): 'a = value
 
 /// @return The opposite of a truth value.
 let not (value: bool): bool =
-    if value then false else true
+    if value then false
+    else true
 
 /// @return The first part of a pair.
 let fst (pair: ('a, 'b)): 'a =
@@ -74,12 +76,13 @@ let rec nth (index: i64) (xs: list<'a>): option<'a> =
     match xs with
     | [] -> None
     | first :: rest ->
-        if index < 0 then None
+        if index < 0 then
+            None
         elif index == 0 then Some first
         else nth (index - 1) rest
 
 /// @return The elements of `taken` in the opposite order, and then those of `behind`.
-let rec private reverseOnto (behind: list<'a>) (taken: list<'a>): list<'a>
+let private rec reverseOnto (behind: list<'a>) (taken: list<'a>): list<'a>
     ensures length result == length behind + length taken
   =
     match taken with
@@ -91,7 +94,7 @@ let reverse (xs: list<'a>): list<'a>
     ensures length result == length xs
   = reverseOnto [] xs
 
-let rec private takeOnto (taken: list<'a>) (count: i64) (xs: list<'a>): list<'a> =
+let private rec takeOnto (taken: list<'a>) (count: i64) (xs: list<'a>): list<'a> =
     match xs with
     | [] -> turned taken
     | first :: rest ->
@@ -112,7 +115,7 @@ let rec drop (count: i64) (xs: list<'a>): list<'a> =
 # --- New lists ---
 
 /// @return `count` times `value`, and then the elements of `behind`.
-let rec private replicateOnto (behind: list<'a>) (count: i64) (value: 'a): list<'a>
+let private rec replicateOnto (behind: list<'a>) (count: i64) (value: 'a): list<'a>
     decreases count
   =
     if count <= 0 then behind
@@ -124,7 +127,7 @@ let replicate (count: i64) (value: 'a): list<'a> = replicateOnto [] count value
 /// @return The elements of `xs` and then those of `ys`, which is what `xs @ ys` means.
 let append (xs: list<'a>) (ys: list<'a>): list<'a> = reverseOnto ys (reverse xs)
 
-let rec private flattenOnto (taken: list<'a>) (lists: list<list<'a>>): list<'a> =
+let private rec flattenOnto (taken: list<'a>) (lists: list<list<'a>>): list<'a> =
     match lists with
     | [] -> turned taken
     | first :: rest -> flattenOnto (reverseOnto taken first) rest
@@ -132,7 +135,7 @@ let rec private flattenOnto (taken: list<'a>) (lists: list<list<'a>>): list<'a> 
 /// @return The elements of all lists, one list after the other.
 let flatten (lists: list<list<'a>>): list<'a> = flattenOnto [] lists
 
-let rec private zipOnto (taken: list<('a, 'b)>) (xs: list<'a>) (ys: list<'b>): list<('a, 'b)> =
+let private rec zipOnto (taken: list<('a, 'b)>) (xs: list<'a>) (ys: list<'b>): list<('a, 'b)> =
     match xs with
     | [] -> turned taken
     | x :: otherXs ->
@@ -153,7 +156,7 @@ let rec each (action: 'a -> unit) (xs: list<'a>): unit =
         action first
         each action rest
 
-let rec private mapOnto (taken: list<'b>) (convert: 'a -> 'b) (xs: list<'a>): list<'b> =
+let private rec mapOnto (taken: list<'b>) (convert: 'a -> 'b) (xs: list<'a>): list<'b> =
     match xs with
     | [] -> turned taken
     | first :: rest -> mapOnto (convert first :: taken) convert rest
@@ -161,7 +164,7 @@ let rec private mapOnto (taken: list<'b>) (convert: 'a -> 'b) (xs: list<'a>): li
 /// @return What a function returns for each element. It is called from the first to the last.
 let map (convert: 'a -> 'b) (xs: list<'a>): list<'b> = mapOnto [] convert xs
 
-let rec private filterOnto (taken: list<'a>) (isWanted: 'a -> bool) (xs: list<'a>): list<'a> =
+let private rec filterOnto (taken: list<'a>) (isWanted: 'a -> bool) (xs: list<'a>): list<'a> =
     match xs with
     | [] -> turned taken
     | first :: rest ->
@@ -210,15 +213,17 @@ let rec forall (isWanted: 'a -> bool) (xs: list<'a>): bool =
 /// @return The larger of two values, or the first if they are equal. Not-a-number counts as the largest, as in
 ///         `sort`.
 let max (a: 'a) (b: 'a): 'a =
-    if a >= b || not (a <= a) then a else b
+    if a >= b || not (a <= a) then a
+    else b
 
 /// @return The smaller of two values, or the first if they are equal. Not-a-number counts as the largest, as in
 ///         `sort`.
 let min (a: 'a) (b: 'a): 'a =
-    if a <= b || not (b <= b) then a else b
+    if a <= b || not (b <= b) then a
+    else b
 
 /// Goes through the elements from the last to the first. `later` are those without repetitions so far.
-let rec private distinctBefore (later: list<'a>) (reversed: list<'a>): list<'a> =
+let private rec distinctBefore (later: list<'a>) (reversed: list<'a>): list<'a> =
     match reversed with
     | [] -> later
     | first :: rest -> distinctBefore (first :: filter (fun other -> other != first) later) rest
@@ -234,8 +239,7 @@ let private isInOrder (left: ('k, 'a)) (right: ('k, 'a)): bool =
 
 /// Merges two sorted lists. Of pairs with the same key, those of `left` come first. Each call takes one pair
 /// from one of the lists.
-let rec private mergeOnto (taken: list<('k, 'a)>) (left: list<('k, 'a)>) (right: list<('k, 'a)>)
-    : list<('k, 'a)> =
+let private rec mergeOnto (taken: list<('k, 'a)>) (left: list<('k, 'a)>) (right: list<('k, 'a)>): list<('k, 'a)> =
     match left with
     | [] -> reverseOnto right taken
     | first :: otherLeft ->
@@ -246,7 +250,7 @@ let rec private mergeOnto (taken: list<('k, 'a)>) (left: list<('k, 'a)>) (right:
             else mergeOnto (second :: taken) left otherRight
 
 /// Merges each two neighbours of sorted lists, so that about half as many are left.
-let rec private mergePairs (taken: list<list<('k, 'a)>>) (runs: list<list<('k, 'a)>>): list<list<('k, 'a)>>
+let private rec mergePairs (taken: list<list<('k, 'a)>>) (runs: list<list<('k, 'a)>>): list<list<('k, 'a)>>
     ensures length result == length taken + (length runs + 1) / 2
   =
     match runs with
@@ -255,7 +259,7 @@ let rec private mergePairs (taken: list<list<('k, 'a)>>) (runs: list<list<('k, '
     | first :: second :: rest -> mergePairs (mergeOnto [] first second :: taken) rest
 
 /// Merges sorted lists until one is left.
-let rec private mergeAll (runs: list<list<('k, 'a)>>): list<('k, 'a)>
+let private rec mergeAll (runs: list<list<('k, 'a)>>): list<('k, 'a)>
     decreases length runs
   =
     match runs with
@@ -264,8 +268,7 @@ let rec private mergeAll (runs: list<list<('k, 'a)>>): list<('k, 'a)>
     | _ -> mergeAll (mergePairs [] runs)
 
 /// Cuts pairs into lists that are sorted already. `run` is the one at which it works, in the opposite order.
-let rec private runsOnto (taken: list<list<('k, 'a)>>) (run: list<('k, 'a)>) (entries: list<('k, 'a)>)
-    : list<list<('k, 'a)>> =
+let private rec runsOnto (taken: list<list<('k, 'a)>>) (run: list<('k, 'a)>) (entries: list<('k, 'a)>): list<list<('k, 'a)>> =
     match entries with
     | [] -> turned (turned run :: taken)
     | next :: rest ->
@@ -279,17 +282,13 @@ let rec private runsOnto (taken: list<list<('k, 'a)>>) (run: list<('k, 'a)>) (en
 /// key is not-a-number come last, also in their order.
 /// `key` is called once for each element, from the first to the last.
 let sortBy (key: 'a -> 'k) (xs: list<'a>): list<'a> =
-    xs
-        |> map (fun x -> (key x, x))
-        |> runsOnto [] []
-        |> mergeAll
-        |> map snd
+    xs |> map (fun x -> (key x, x)) |> runsOnto [] [] |> mergeAll |> map snd
 
 /// @return The elements in order, the smallest first. Equal ones keep their order, and not-a-number comes last.
 let sort (xs: list<'a>): list<'a> = sortBy (fun x -> x) xs
 
 /// @return The values of the group with a key, or an empty list if there is no such group.
-let rec private valuesOf (key: 'k) (groups: list<('k, list<'a>)>): list<'a> =
+let private rec valuesOf (key: 'k) (groups: list<('k, list<'a>)>): list<'a> =
     match groups with
     | [] -> []
     | (other, values) :: rest ->
@@ -298,22 +297,22 @@ let rec private valuesOf (key: 'k) (groups: list<('k, list<'a>)>): list<'a> =
 
 /// Collects the values of pairs with the same key. Goes through the pairs from the last to the first, and
 /// `groups` are those of the pairs so far.
-let rec private groupsBefore (groups: list<('k, list<'a>)>) (reversed: list<('k, 'a)>): list<('k, list<'a>)> =
+let private rec groupsBefore (groups: list<('k, list<'a>)>) (reversed: list<('k, 'a)>): list<('k, list<'a>)> =
     match reversed with
     | [] -> groups
     | (key, value) :: rest ->
         let others = filter (fun group -> fst group != key) groups
         groupsBefore ((key, value :: valuesOf key groups) :: others) rest
 
+/// Collects the values of pairs with the same key. Keys and values are in the order in which they first occur.
+let private grouped (pairs: list<('k, 'a)>): list<('k, list<'a>)> = groupsBefore [] (reverse pairs)
+
 /// Collects the elements for which `key` returns the same. `key` is called once for each element, from
 /// the first to the last.
 /// @return Each key with its elements. Both are in the order in which they first occur in the list. Not-a-number
 ///         equals nothing, so each such key has a group of its own.
 let groupBy (key: 'a -> 'k) (xs: list<'a>): list<('k, list<'a>)> =
-    xs
-        |> map (fun x -> (key x, x))
-        |> reverse
-        |> groupsBefore []
+    xs |> map (fun x -> (key x, x)) |> grouped
 
 # --- Optional values ---
 
@@ -342,7 +341,8 @@ module Command =
     /// Lets nothing start with a text that must not be empty, such as the folder of `$DIR/x` at the prompt.
     /// @return The text, or an `Error` with the code 1 and the message if it is empty.
     let notEmpty (message: str) (text: str): result<str, Error> =
-        if text == "" then Error { code = 1; message = message } else Ok text
+        if text == "" then Error { code = 1; message = message }
+        else Ok text
 
 # --- Permissions of a file ---
 

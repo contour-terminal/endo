@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: Apache-2.0
 ;;
 ;; What generic code does with the values of heap.wat. Those do not say what they are, so each function here gets a
-;; description of their type. No program uses it yet.
+;; description of their type.
 ;;
 ;; A value whose type is not known takes 8 bytes: a signed integer with its sign in all higher bits, an unsigned one or a
 ;; `bool` with zeros there, the bits of a float, or a value of heap.wat.
@@ -1795,7 +1795,7 @@
   ;;
   ;; It does not call itself, since a value can be deep and the stack is not. What is still to be compared stands in
   ;; objects: a description, a value of each side, and the next such object, which alone counts as a value.
-  (func (export "equal") (param $type i32) (param $left i64) (param $right i64) (result i32)
+  (func $equal (export "equal") (param $type i32) (param $left i64) (param $right i64) (result i32)
     (local $kind i32) (local $later i32) (local $new i32) (local $a i32) (local $b i32) (local $fields i32) (local $index i32)
     (block $different
       (loop $next
@@ -1881,6 +1881,265 @@
         (br $next)))
     (call $release (local.get $later))
     (i32.const 0))
+
+  ;; ---- Values that occur more than once
+
+  ;; A number for a value, the same for all that are equal to it. $value is lent, and of a type that can be compared. As
+  ;; `equal`, it does not call itself: what is left to do stands in objects.
+  (func $hash (export "hash") (param $type i32) (param $value i64) (result i32)
+    (local $hash i64) (local $kind i32) (local $later i32) (local $new i32) (local $object i32) (local $index i32)
+    (local $fields i32) (local $number f64)
+    (local.set $hash (i64.const 0x9e3779b97f4a7c15))
+    (loop $next
+      (block $done
+        (local.set $kind (i32.load (local.get $type)))
+        (br_if $done (i32.eqz (local.get $kind)))
+        (local.set $object (i32.wrap_i64 (local.get $value)))
+        (if (i32.eq (i32.shr_u (i32.add (local.get $kind) (i32.const 1)) (i32.const 1)) (i32.const 2))
+          (then
+            (local.set $number
+              (if (result f64) (i32.eq (local.get $kind) (i32.const 3))
+                (then (f64.promote_f32 (f32.reinterpret_i32 (local.get $object))))
+                (else (f64.reinterpret_i64 (local.get $value)))))
+            ;; 0.0 and -0.0 are equal. Not-a-number equals nothing, so each one gets a number of its own: with the same one,
+            ;; many of them would be compared with each other.
+            (local.set $value (i64.reinterpret_f64 (f64.add (local.get $number) (f64.const 0))))
+            (if (f64.ne (local.get $number) (local.get $number))
+              (then
+                (global.set $nans (i64.add (global.get $nans) (i64.const 1)))
+                (local.set $value (global.get $nans))))))
+        (if (i32.ge_u (local.get $kind) (i32.const 5))
+          (then
+            (if (i32.or (i32.eq (local.get $kind) (i32.const 5)) (i32.eq (local.get $kind) (i32.const 9)))
+              (then
+                (local.set $index (i32.load offset=8 (local.get $object)))
+                (local.set $value (i64.extend_i32_u (local.get $index)))
+                (block $end
+                  (loop $bytes
+                    (br_if $end (i32.lt_u (local.get $index) (i32.const 8)))
+                    (local.set $hash
+                      (i64.mul
+                        (i64.xor (i64.rotl (local.get $hash) (i64.const 27)) (i64.load offset=16 align=1 (local.get $object)))
+                        (i64.const 0x9fb21c651e98df25)))
+                    (local.set $object (i32.add (local.get $object) (i32.const 8)))
+                    (local.set $index (i32.sub (local.get $index) (i32.const 8)))
+                    (br $bytes)))
+                (block $end
+                  (loop $bytes
+                    (br_if $end (i32.eqz (local.get $index)))
+                    (local.set $value
+                      (i64.xor (i64.rotl (local.get $value) (i64.const 8)) (i64.load8_u offset=16 (local.get $object))))
+                    (local.set $object (i32.add (local.get $object) (i32.const 1)))
+                    (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+                    (br $bytes))))
+              (else
+                (call $count)
+                (if (i32.eq (local.get $kind) (i32.const 6))
+                  (then
+                    (local.set $value (i64.extend_i32_u (i32.ne (local.get $object) (i32.const 0))))
+                    (if (local.get $object)
+                      (then
+                        (local.set $later
+                          (call $hash_later
+                            (local.get $type) (i64.load32_u offset=16 (local.get $object)) (local.get $later)))
+                        (local.set $later
+                          (call $hash_later
+                            (i32.load offset=4 (local.get $type)) (i64.load offset=8 (local.get $object))
+                            (local.get $later))))))
+                  (else
+                    (local.set $index (call $case_of (local.get $object)))
+                    (local.set $value (i64.extend_i32_u (local.get $index)))
+                    (if (i32.ge_u (local.get $object) (i32.const 256))
+                      (then
+                        (local.set $fields
+                          (i32.load offset=8 (i32.add (local.get $type) (i32.shl (local.get $index) (i32.const 2)))))
+                        (local.set $index (i32.load (local.get $fields)))
+                        (block $end
+                          (loop $field
+                            (br_if $end (i32.eqz (local.get $index)))
+                            (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+                            (local.set $later
+                              (call $hash_later
+                                (i32.load offset=4
+                                  (i32.add (local.get $fields) (i32.shl (local.get $index) (i32.const 2))))
+                                (i64.load offset=8
+                                  (i32.add (local.get $object) (i32.shl (local.get $index) (i32.const 3))))
+                                (local.get $later)))
+                            (br $field)))))))))))
+        (local.set $hash
+          (i64.mul
+            (i64.xor (i64.rotl (local.get $hash) (i64.const 27)) (local.get $value))
+            (i64.const 0x9fb21c651e98df25))))
+      (if (local.get $later)
+        (then
+          ;; Its next one is taken out before it is released.
+          (local.set $new (local.get $later))
+          (local.set $type (i32.load offset=8 (local.get $new)))
+          (local.set $value (i64.load offset=16 (local.get $new)))
+          (local.set $later (i32.load offset=24 (local.get $new)))
+          (i32.store offset=24 (local.get $new) (i32.const 0))
+          (call $release (local.get $new))
+          (br $next))))
+    ;; The higher bits depend on all of the value.
+    (i32.wrap_i64
+      (i64.shr_u
+        (i64.mul (i64.xor (local.get $hash) (i64.shr_u (local.get $hash) (i64.const 32))) (i64.const 0x9e3779b97f4a7c15))
+        (i64.const 32))))
+
+  ;; Notes a value for `hash`, in front of $later. Only $later counts as a value.
+  (func $hash_later (param $type i32) (param $value i64) (param $later i32) (result i32)
+    (local $new i32)
+    (local.set $new (call $make (i32.const 0x403)))
+    (if (i32.eqz (local.get $new)) (then (unreachable)))
+    (i32.store offset=8 (local.get $new) (local.get $type))
+    (i64.store offset=16 (local.get $new) (local.get $value))
+    (i32.store offset=24 (local.get $new) (local.get $later))
+    (local.get $new))
+
+  ;; How many not-a-numbers `hash` has seen.
+  (global $nans (mut i64) (i64.const 0))
+
+  ;; A table for as many objects as $list has elements: an object for bytes. Slot 0 is the number
+  ;; of its places, a power of two, less one.
+  ;; A place has the hash and the address of an object whose slot 0 is the value, or 0.
+  (func $new_table (param $list i32) (result i32)
+    (local $length i32) (local $places i32) (local $table i32)
+    (block $end
+      (loop $next
+        (br_if $end (i32.eqz (local.get $list)))
+        (local.set $length (i32.add (local.get $length) (i32.const 1)))
+        (local.set $list (i32.load offset=16 (local.get $list)))
+        (br $next)))
+    ;; At most two thirds of them are used.
+    (local.set $places (i32.const 4))
+    (block $end
+      (loop $next
+        (br_if $end
+          (i32.ge_u (local.get $places) (i32.add (local.get $length) (i32.shr_u (local.get $length) (i32.const 1)))))
+        (local.set $places (i32.shl (local.get $places) (i32.const 1)))
+        (br $next)))
+    (if (i32.gt_u (local.get $places) (i32.const 0x7ffffff)) (then (unreachable)))
+    (local.set $table (call $make_bytes (i32.add (i32.shl (local.get $places) (i32.const 3)) (i32.const 8))))
+    (if (i32.eqz (local.get $table)) (then (unreachable)))
+    (i32.store offset=8 (local.get $table) (i32.sub (local.get $places) (i32.const 1)))
+    (memory.fill (i32.add (local.get $table) (i32.const 16)) (i32.const 0) (i32.shl (local.get $places) (i32.const 3)))
+    (local.get $table))
+
+  ;; The place in $table of what is equal to $value, or the free one where it belongs.
+  (func $place_of (param $table i32) (param $type i32) (param $value i64) (param $hash i32) (result i32)
+    (local $index i32) (local $place i32) (local $object i32)
+    (local.set $index (local.get $hash))
+    (loop $next
+      (local.set $index (i32.and (local.get $index) (i32.load offset=8 (local.get $table))))
+      (local.set $place (i32.add (i32.add (local.get $table) (i32.const 16)) (i32.shl (local.get $index) (i32.const 3))))
+      (local.set $object (i32.load offset=4 (local.get $place)))
+      (if (i32.eqz (local.get $object)) (then (return (local.get $place))))
+      (if (i32.eq (i32.load (local.get $place)) (local.get $hash))
+        (then
+          (if (call $equal (local.get $type) (i64.load offset=8 (local.get $object)) (local.get $value))
+            (then (return (local.get $place))))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $next))
+    (unreachable))
+
+  ;; `distinct` of Prelude.endo, which says what it does. $type describes the elements. It takes $list over.
+  (func (export "distinct") (param $list i32) (param $type i32) (result i32)
+    (local $table i32) (local $rest i32) (local $hash i32) (local $place i32) (local $cell i32) (local $first i32)
+    (local $last i32) (local $info i32)
+    (local.set $table (call $new_table (local.get $list)))
+    (local.set $rest (local.get $list))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eqz (local.get $rest)))
+        (call $count)
+        (local.set $hash (call $hash (local.get $type) (i64.load offset=8 (local.get $rest))))
+        (local.set $place
+          (call $place_of (local.get $table) (local.get $type) (i64.load offset=8 (local.get $rest)) (local.get $hash)))
+        (if (i32.eqz (i32.load offset=4 (local.get $place)))
+          (then
+            (local.set $info (i32.load offset=4 (local.get $rest)))
+            (local.set $cell (call $make (local.get $info)))
+            (if (i32.eqz (local.get $cell)) (then (unreachable)))
+            (i64.store offset=8 (local.get $cell) (i64.load offset=8 (local.get $rest)))
+            (i64.store offset=16 (local.get $cell) (i64.const 0))
+            (if (i32.and (local.get $info) (i32.const 0x100))
+              (then (call $keep (i32.load offset=8 (local.get $rest)))))
+            (i32.store (local.get $place) (local.get $hash))
+            (i32.store offset=4 (local.get $place) (local.get $cell))
+            (if (local.get $last)
+              (then (i32.store offset=16 (local.get $last) (local.get $cell)))
+              (else (local.set $first (local.get $cell))))
+            (local.set $last (local.get $cell))))
+        (local.set $rest (i32.load offset=16 (local.get $rest)))
+        (br $next)))
+    (call $release (local.get $table))
+    (call $release (local.get $list))
+    (local.get $first))
+
+  ;; `grouped` of Prelude.endo, which says what it does. $type describes the keys. It takes $pairs over.
+  ;;
+  ;; Meanwhile, a group has the last cell of its list, and that has the first one behind it.
+  (func (export "grouped") (param $pairs i32) (param $type i32) (result i32)
+    (local $table i32) (local $rest i32) (local $hash i32) (local $place i32) (local $cell i32) (local $first i32)
+    (local $last i32) (local $info i32) (local $pair i32) (local $group i32) (local $before i32)
+    (local.set $table (call $new_table (local.get $pairs)))
+    (local.set $rest (local.get $pairs))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eqz (local.get $rest)))
+        (call $count)
+        (local.set $pair (i32.load offset=8 (local.get $rest)))
+        (local.set $info (i32.load offset=4 (local.get $pair)))
+        ;; A cell for the value, whose users the second bit tells.
+        (local.set $cell
+          (call $make (i32.or (i32.const 0x202) (i32.and (i32.shr_u (local.get $info) (i32.const 1)) (i32.const 0x100)))))
+        (if (i32.eqz (local.get $cell)) (then (unreachable)))
+        (i64.store offset=8 (local.get $cell) (i64.load offset=16 (local.get $pair)))
+        (i64.store offset=16 (local.get $cell) (i64.extend_i32_u (local.get $cell)))
+        (if (i32.and (local.get $info) (i32.const 0x200))
+          (then (call $keep (i32.load offset=16 (local.get $pair)))))
+        (local.set $hash (call $hash (local.get $type) (i64.load offset=8 (local.get $pair))))
+        (local.set $place
+          (call $place_of (local.get $table) (local.get $type) (i64.load offset=8 (local.get $pair)) (local.get $hash)))
+        (local.set $group (i32.load offset=4 (local.get $place)))
+        (if (local.get $group)
+          (then
+            (local.set $before (i32.load offset=16 (local.get $group)))
+            (i32.store offset=16 (local.get $cell) (i32.load offset=16 (local.get $before)))
+            (i32.store offset=16 (local.get $before) (local.get $cell))
+            (i32.store offset=16 (local.get $group) (local.get $cell)))
+          (else
+            (local.set $group (call $make (i32.or (i32.const 0x202) (i32.and (local.get $info) (i32.const 0x100)))))
+            (if (i32.eqz (local.get $group)) (then (unreachable)))
+            (i64.store offset=8 (local.get $group) (i64.load offset=8 (local.get $pair)))
+            (i64.store offset=16 (local.get $group) (i64.extend_i32_u (local.get $cell)))
+            (if (i32.and (local.get $info) (i32.const 0x100))
+              (then (call $keep (i32.load offset=8 (local.get $pair)))))
+            (i32.store (local.get $place) (local.get $hash))
+            (i32.store offset=4 (local.get $place) (local.get $group))
+            (local.set $cell (call $make (i32.const 0x302)))
+            (if (i32.eqz (local.get $cell)) (then (unreachable)))
+            (i64.store offset=8 (local.get $cell) (i64.extend_i32_u (local.get $group)))
+            (i64.store offset=16 (local.get $cell) (i64.const 0))
+            (if (local.get $last)
+              (then (i32.store offset=16 (local.get $last) (local.get $cell)))
+              (else (local.set $first (local.get $cell))))
+            (local.set $last (local.get $cell))))
+        (local.set $rest (i32.load offset=16 (local.get $rest)))
+        (br $next)))
+    (local.set $rest (local.get $first))
+    (block $end
+      (loop $next
+        (br_if $end (i32.eqz (local.get $rest)))
+        (local.set $group (i32.load offset=8 (local.get $rest)))
+        (local.set $before (i32.load offset=16 (local.get $group)))
+        (i32.store offset=16 (local.get $group) (i32.load offset=16 (local.get $before)))
+        (i32.store offset=16 (local.get $before) (i32.const 0))
+        (local.set $rest (i32.load offset=16 (local.get $rest)))
+        (br $next)))
+    (call $release (local.get $table))
+    (call $release (local.get $pairs))
+    (local.get $first))
 
   ;; How two values of a type with an order compare: 1 less, 2 equal, 4 greater, 0 none of them, as with nan. Both are
   ;; lent. The type is of the kinds 1 to 5, or one of the records Size, TimeSpan and DateTime.

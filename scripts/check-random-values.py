@@ -48,6 +48,11 @@ let small (n: i64): i64 = n % 1000
 let rec grow (text: str) (left: i64): str = if left <= 0 then text else grow (text + "abcdefg") (left - 1)
 # The heap has objects of its own for up to about 2,000 bytes.
 let wide (n: i64): str = grow "" (n % 320)
+let rec flat (taken: list<'a>) (groups: list<('k, list<'a>)>): list<'a> =
+    match groups with
+    | [] -> taken
+    | (_, xs) :: rest -> flat (taken @ xs) rest
+let regrouped (key: 'a -> 'k) (xs: list<'a>): list<'a> = flat [] (groupBy key xs)
 let known = fresh 0
 """
 
@@ -149,7 +154,10 @@ class Writer:
         its = element(kind)
         ways = [lambda: "[" + "; ".join(inner(its) for _ in range(some.randrange(1, 4))) + "]",
                 lambda: f"short (({inner(its)}) :: ({inner(kind)}))",
-                lambda: f"filter ({self.function(its, 'bool')}) ({inner(kind)})"]
+                lambda: f"filter ({self.function(its, 'bool')}) ({inner(kind)})",
+                lambda: f"distinct ({inner(kind)} @ {inner(kind)})",
+                lambda: f"regrouped ({self.function(its, some.choice(['i64', 'str', 'list<i64>', 'option<str>']))}) "
+                        f"({inner(kind)} @ {inner(kind)})"]
         other = some.choice([each for each in TYPES if each.startswith("list")])
         ways.append(lambda: f"map ({self.function(element(other), its)}) ({inner(other)})")
         return some.choice(ways)()
