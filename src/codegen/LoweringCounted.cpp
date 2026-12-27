@@ -87,6 +87,137 @@ namespace
         return operands;
     }
 
+    template <typename Node, typename... Kinds>
+    constexpr auto IsOneOf = (std::same_as<Node, Kinds> || ...);
+
+    /// Whether computing an expression leaves all locals as they are, and always comes to its end, unless the
+    /// program fails.
+    bool isPlain(Tree const& tree, ExprId id)
+    {
+        auto const& expr = tree.expr(id);
+        auto const isKind = std::visit(
+            []<typename Node>(Node const&) {
+                return IsOneOf<Node,
+                               IntExpr,
+                               FloatExpr,
+                               StringExpr,
+                               BoolExpr,
+                               UnitExpr,
+                               LocalExpr,
+                               TopLevelExpr,
+                               ImportExpr,
+                               CallDirectExpr,
+                               ArithExpr,
+                               NegateExpr,
+                               CompareExpr,
+                               ConvertExpr,
+                               TupleExpr,
+                               RecordExpr,
+                               CaseExpr,
+                               FieldExpr>;
+            },
+            expr.kind);
+        return isKind
+               && std::ranges::all_of(expr.children, [&](ExprId child) { return isPlain(tree, child); });
+    }
+
+    /// @param id An expression.
+    /// @return Where its value stays, if that is a local that is used again later or a top-level name that
+    /// never changes: one
+    ///         can look at it without being another user meanwhile.
+    std::optional<LocalStorage> staysIn(Lowering& lowering, ExprId id)
+    {
+        auto const& kind = lowering.expr(id).kind;
+        auto& module = lowering.module();
+        if (auto const* const value = std::get_if<TopLevelExpr>(&kind))
+        {
+            auto const binding = value->target.binding;
+            if (!value->typeArguments.empty() || module.tree().binding(binding).isMutable)
+                return std::nullopt;
+            return module.value(binding);
+        }
+        auto const* const local = std::get_if<LocalExpr>(&kind);
+        auto const use = usesOf(lowering).uses.find(id);
+        if (local == nullptr || use == usesOf(lowering).uses.end() || use->second == LocalUse::Moves)
+            return std::nullopt;
+        return lowering.storageOf(local->local);
+    }
+
+    /// A call with a local as its first argument, which it changes: `f (mut x) y`. In the tree, it is a block
+    /// with a cell for the local, whose content the local gets back.
+    struct ChangingCall
+    {
+        Expr const* call = nullptr; ///< The call.
+        LocalId local {};           ///< What it changes.
+        Locals ended;               ///< The locals that end behind it.
+    };
+
+    /// @param id An expression.
+    /// @return The call, if the expression is one, and nothing else than the local and the cell has to end
+    /// with it.
+    std::optional<ChangingCall> changingCall(Lowering& lowering, ExprId id)
+    {
+        auto const& uses = usesOf(lowering);
+        auto const isQuiet = [&](ExprId each) {
+            return !uses.atStart.contains(each) && !uses.atEnd.contains(each) && !uses.atExit.contains(each)
+                   && !uses.replacing.contains(each) && !uses.unused.contains(each);
+        };
+        // The only child of a node of this kind.
+        auto const inside = [&]<typename Node>(std::type_identity<Node>,
+                                               ExprId each) -> std::optional<ExprId> {
+            auto const& expr = lowering.expr(each);
+            if (!std::holds_alternative<Node>(expr.kind) || expr.children.size() != 1 || !isQuiet(each))
+                return std::nullopt;
+            return expr.children.front();
+        };
+        auto const localIn = [&](ExprId each) -> std::optional<LocalId> {
+            auto const* const local = std::get_if<LocalExpr>(&lowering.expr(each).kind);
+            return local != nullptr && isQuiet(each) ? std::optional { local->local } : std::nullopt;
+        };
+
+        auto const& block = lowering.expr(id);
+        auto const* const kind = std::get_if<BlockExpr>(&block.kind);
+        if (kind == nullptr || !kind->cleanup.empty() || block.children.size() != 2)
+            return std::nullopt;
+        auto const& both = lowering.expr(block.children[1]);
+        if (!std::holds_alternative<TryFinallyExpr>(both.kind) || !isQuiet(block.children[1]))
+            return std::nullopt;
+        auto const& call = lowering.expr(both.children[0]);
+        if (!std::holds_alternative<CallDirectExpr>(call.kind) || call.children.empty()
+            || !isQuiet(both.children[0]))
+            return std::nullopt;
+
+        auto const* const let = std::get_if<LetExpr>(&lowering.expr(block.children[0]).kind);
+        auto const cell = inside(std::type_identity<LetExpr> {}, block.children[0]);
+        auto const given =
+            cell.and_then([&](ExprId it) { return inside(std::type_identity<NewRefExpr> {}, it); });
+        auto const local = given.and_then(localIn);
+        auto const* const assign = std::get_if<AssignExpr>(&lowering.expr(both.children[1]).kind);
+        auto const content =
+            inside(std::type_identity<AssignExpr> {}, both.children[1]).and_then([&](ExprId it) {
+                return inside(std::type_identity<ReadRefExpr> {}, it);
+            });
+        if (let == nullptr || assign == nullptr || !local || !content)
+            return std::nullopt;
+        // The local gives its value away, so that it has none until it gets it back.
+        auto const use = uses.uses.find(*given);
+        auto const isGiven = use != uses.uses.end() && use->second == LocalUse::Moves;
+        auto const* const target = std::get_if<LocalRef>(&assign->target);
+        auto const isSame = target != nullptr && target->local == *local && localIn(*content) == let->local
+                            && localIn(call.children.front()) == let->local;
+        auto const arePlain = std::ranges::all_of(call.children | std::views::drop(1), [&](ExprId each) {
+            return isPlain(lowering.module().tree(), each);
+        });
+        if (!isGiven || !isSame || !arePlain)
+            return std::nullopt;
+        auto ended = Locals {};
+        if (auto const* const noted = find(uses.afterFinally, block.children[1]))
+            ended = *noted;
+        // It is not even made.
+        ended.erase(let->local);
+        return ChangingCall { .call = &call, .local = *local, .ended = std::move(ended) };
+    }
+
     /// Pushes an object whose slots are the children of a node.
     Lowered pushWithChildren(Lowering& lowering,
                              Expr const& expr,
@@ -1929,13 +2060,189 @@ namespace
         return {};
     }
 
+    // How a buffer looks, see countedBuffers.wat.
+    constexpr auto CountSlot = std::size_t { 0 };
+    constexpr auto BlockSlot = std::size_t { 1 };
+    constexpr auto RoomOffset = uint32_t { 28 };
+    constexpr auto ShiftBits = int32_t { 0b0011 };
+    constexpr auto LoadBits = int32_t { 0b0111 };
+
+    /// How an element is read, by the lowest three bits of what the elements are.
+    constexpr auto ElementLoads = std::array {
+        I64Load8U, I64Load16U, I64Load32U, I64Load, I64Load8S, I64Load16S, I64Load32S, I64Load,
+    };
+
+    /// How an element is written, by the lowest two bits.
+    constexpr auto ElementStores = std::array { I64Store8, I64Store16, I64Store32, I64Store };
+
+    /// Pushes the address of an element.
+    /// @param position A local with its index.
+    void pushElementAddress(Lowering& lowering, LocalStorage const& buffer, Local position, int32_t elements)
+    {
+        auto& code = lowering.code();
+        buffer.read(code);
+        accessSlot(lowering, I32Load, BlockSlot);
+        code.emit(LocalGet, position);
+        code.constI32(elements & ShiftBits);
+        code.emit(I32Shl);
+        code.emit(I32Add);
+    }
+
+    /// A `match` that only asks whether a buffer has an element: `match Buffer.get b i with | Some x -> … |
+    /// None -> …`, and the same with `Buffer.pop`. It needs no object for the `Some`.
+    struct MatchedElement
+    {
+        LocalStorage buffer;         ///< Where the buffer is.
+        std::optional<ExprId> index; ///< The index; nothing for `Buffer.pop`, which takes the last one out.
+        int32_t elements = 0;        ///< What the elements are, see countedBuffers.wat.
+        TypeId type {};              ///< The type of the element.
+        Arm some;                    ///< The arm with an element, whose pattern is that of the element.
+        Arm none;                    ///< The other one.
+    };
+
+    /// @return The arms of a `match`, if it is `Some` with a name or `_`, and then `None` or `_`.
+    std::optional<std::pair<Arm, Arm>> someAndNone(Lowering& lowering, Expr const& expr)
+    {
+        auto const& tree = lowering.module().tree();
+        auto const arms = armsOf(expr);
+        if (arms.size() != 2 || arms[0].guard || arms[1].guard)
+            return std::nullopt;
+        auto const& some = tree.pattern(arms[0].pattern);
+        auto const* const isSome = std::get_if<CasePattern>(&some.kind);
+        if (isSome == nullptr || isSome->name != "Some" || some.children.size() != 1)
+            return std::nullopt;
+        auto const& inside = tree.pattern(some.children.front()).kind;
+        auto const& none = tree.pattern(arms[1].pattern).kind;
+        auto const* const isNone = std::get_if<CasePattern>(&none);
+        if ((!std::holds_alternative<BindPattern>(inside) && !std::holds_alternative<WildcardPattern>(inside))
+            || (!std::holds_alternative<WildcardPattern>(none)
+                && (isNone == nullptr || isNone->name != "None")))
+            return std::nullopt;
+        auto element = arms[0];
+        element.pattern = some.children.front();
+        return std::pair { element, arms[1] };
+    }
+
+    std::optional<MatchedElement> matchedElement(Lowering& lowering, Expr const& expr)
+    {
+        auto const arms = someAndNone(lowering, expr);
+        if (!arms)
+            return std::nullopt;
+        auto const id = expr.children.front();
+        auto const& uses = usesOf(lowering);
+        if (uses.atStart.contains(id) || uses.atEnd.contains(id))
+            return std::nullopt;
+        auto const changing = changingCall(lowering, id);
+        auto const& subject = changing ? *changing->call : lowering.expr(id);
+        auto const* const call = std::get_if<CallDirectExpr>(&subject.kind);
+        auto const* const function = call != nullptr ? std::get_if<BuiltinRef>(&call->target) : nullptr;
+        if (function == nullptr || function->name != (changing ? "Buffer.pop" : "Buffer.get"))
+            return std::nullopt;
+        auto const type = call->typeArguments.front();
+        auto const elements = knownElements(lowering.module(), type);
+        if (!elements)
+            return std::nullopt;
+        auto const found = [&](LocalStorage const& storage, std::optional<ExprId> index) {
+            return MatchedElement { .buffer = storage,
+                                    .index = index,
+                                    .elements = *elements,
+                                    .type = type,
+                                    .some = arms->first,
+                                    .none = arms->second };
+        };
+        if (changing)
+            return changing->ended.empty()
+                       ? std::optional { found(lowering.storageOf(changing->local), std::nullopt) }
+                       : std::nullopt;
+        auto const index = subject.children[1];
+        return isPlain(lowering.module().tree(), index)
+                   ? staysIn(lowering, subject.children[0]).transform([&](LocalStorage const& storage) {
+                         return found(storage, index);
+                     })
+                   : std::nullopt;
+    }
+
+    Lowered matchElement(Lowering& lowering,
+                         MatchedElement const& matched,
+                         Representation const& result,
+                         WriteArm const& write)
+    {
+        auto& code = lowering.code();
+        auto const& storage = matched.buffer;
+        auto const pushCount = [&] {
+            storage.read(code);
+            accessSlot(lowering, I32Load, CountSlot);
+        };
+        auto const representation = representationFor(lowering, matched.type);
+        auto const position = code.temporary(wasm::I32);
+        return code.block(shapeOf(result), [&](Label done) {
+            return code
+                .block({},
+                       [&](Label none) -> Lowered {
+                           if (matched.index)
+                           {
+                               auto const index = code.temporary(wasm::I64);
+                               if (auto lowered = lowering.lower(*matched.index); !lowered)
+                                   return lowered;
+                               code.emit(LocalSet, index);
+                               code.emit(LocalGet, index);
+                               pushCount();
+                               code.emit(I64ExtendI32U);
+                               code.emit(I64GeU);
+                               code.branchIf(none);
+                               code.emit(LocalGet, index);
+                               code.emit(I32WrapI64);
+                               code.emit(LocalSet, position);
+                           }
+                           else
+                           {
+                               pushCount();
+                               code.emit(I32Eqz);
+                               code.branchIf(none);
+                               pushCount();
+                               code.constI32(1);
+                               code.emit(I32Sub);
+                               code.emit(LocalSet, position);
+                               storage.read(code);
+                               code.emit(LocalGet, position);
+                               accessSlot(lowering, I32Store, CountSlot);
+                           }
+                           auto subject = Subject { .representation = representation, .value = std::nullopt };
+                           pushElementAddress(lowering, storage, position, matched.elements);
+                           code.emitAccess(
+                               ElementLoads.at(static_cast<std::size_t>(matched.elements & LoadBits)), 0);
+                           changeRepresentation(lowering.module(), code, SlotRepresentation, representation);
+                           if (representation.layout != Layout::Nothing)
+                           {
+                               subject.value.emplace(code.temporary(representation.value));
+                               code.emit(LocalSet, *subject.value);
+                               // What `Buffer.pop` takes out has no other user.
+                               if (matched.index)
+                                   keep(lowering, representation, *subject.value);
+                           }
+                           return lowerArm(lowering, subject, matched.some, write, done).transform([&] {
+                               code.emit(Unreachable);
+                           });
+                       })
+                .and_then([&] { return write(matched.none); })
+                .transform([&] {
+                    code.branch(done);
+                    code.emit(Unreachable);
+                });
+        });
+    }
+
     Lowered lowerMatch(Lowering& lowering, Expr const& expr, MatchExpr const& /*kind*/)
     {
         if (auto* const sequence = pausingIn(lowering, lowering.current()))
             return matchPausing(lowering, expr, *sequence);
         auto const result = representationFor(lowering, expr.type);
-        return matchWith(
-            lowering, expr, result, [&](Arm const& arm) { return lowering.lowerAs(arm.body, result); });
+        auto const write = [&](Arm const& arm) {
+            return lowering.lowerAs(arm.body, result);
+        };
+        if (auto const element = matchedElement(lowering, expr))
+            return matchElement(lowering, *element, result, write);
+        return matchWith(lowering, expr, result, write);
     }
 
     Lowered lowerIf(Lowering& lowering, Expr const& expr)
@@ -1961,11 +2268,17 @@ namespace
             });
     }
 
+    std::optional<Lowered> lowerBufferChange(Lowering& lowering, ExprId id);
+
     Lowered lowerBlock(Lowering& lowering, Expr const& expr)
     {
         auto* const sequence = pausingIn(lowering, lowering.current());
         if (sequence == nullptr)
+        {
+            if (auto changed = lowerBufferChange(lowering, lowering.current()))
+                return *std::move(changed);
             return collectedRule<BlockExpr>(lowering, expr);
+        }
         if (!std::get<BlockExpr>(expr.kind).cleanup.empty())
             throw NotCountedYet { "not supported yet: a sequence that closes something" };
         for (auto const statement: expr.children)
@@ -2562,6 +2875,7 @@ namespace
         /// looks at all the others.
         uint8_t elements = 0;
         bool makesBuffer = false; ///< Whether it also gets how the elements are, as it makes a buffer.
+        bool changes = false; ///< Whether the first argument comes with `mut`. The function gets its content.
         Gives gives = Gives::Nothing;
     };
 
@@ -2591,8 +2905,8 @@ namespace
           .import = "address",
           .elements = 0,
           .gives = BufferFunction::Gives::Value },
-        { .name = "Buffer.append", .import = "append", .elements = 0b010 },
-        { .name = "Buffer.extend", .import = "extend", .elements = 0 },
+        { .name = "Buffer.append", .import = "append", .elements = 0b010, .changes = true },
+        { .name = "Buffer.extend", .import = "extend", .elements = 0, .changes = true },
         { .name = "Buffer.free", .import = "free", .elements = 0 },
         { .name = "Buffer.itemAt",
           .import = "item_at",
@@ -2609,38 +2923,85 @@ namespace
           .elements = 0,
           .makesBuffer = true,
           .gives = BufferFunction::Gives::Value },
-        { .name = "Buffer.putAt", .import = "put_at", .elements = 0b100 },
+        { .name = "Buffer.putAt", .import = "put_at", .elements = 0b100, .changes = true },
         { .name = "Buffer.reserve",
           .import = "reserve",
           .elements = 0,
+          .changes = true,
           .gives = BufferFunction::Gives::Value },
-        { .name = "Buffer.shorten", .import = "shorten", .elements = 0 },
+        // These two stand in Buffer.endo as well, for the proofs.
+        { .name = "Buffer.set",
+          .import = "set",
+          .elements = 0b100,
+          .changes = true,
+          .gives = BufferFunction::Gives::Value },
+        { .name = "Buffer.shorten", .import = "shorten", .elements = 0, .changes = true },
+        { .name = "Buffer.swap",
+          .import = "swap",
+          .elements = 0,
+          .changes = true,
+          .gives = BufferFunction::Gives::Value },
         { .name = "Buffer.toList",
           .import = "to_list",
           .elements = 0,
           .gives = BufferFunction::Gives::Value },
     });
 
+    /// @return The function that a call is for, or null if it is none for buffers.
+    BufferFunction const* bufferFunctionOf(CallDirectExpr const& call)
+    {
+        auto const* const reference = std::get_if<BuiltinRef>(&call.target);
+        auto const rows = std::span { BufferFunctions };
+        auto const row = reference != nullptr
+                             ? std::ranges::find(rows, reference->name, &BufferFunction::name)
+                             : rows.end();
+        return row != rows.end() ? &*row : nullptr;
+    }
+
+    /// Writes a call of a function of countedBuffers.wat.
+    /// @param expr The call.
+    /// @param function The function.
+    /// @param changed The storage of what it changes, if that is no cell.
     Lowered lowerBufferCall(Lowering& lowering,
                             Expr const& expr,
-                            CallDirectExpr const& call,
-                            BufferFunction const& function)
+                            BufferFunction const& function,
+                            std::optional<LocalStorage> const& changed = std::nullopt)
     {
+        auto const& call = std::get<CallDirectExpr>(expr.kind);
         auto const isElement = [&](std::size_t position) {
             return ((function.elements >> position) & 1) != 0;
         };
-        return evaluate(lowering, expr.children).transform([&](Operands const& operands) {
+        // A buffer that stays in its local needs no other user for the time of the call.
+        auto const arguments = std::span { expr.children };
+        auto const canLook = !arguments.empty() && !isElement(0)
+                             && std::ranges::all_of(arguments | std::views::drop(1), [&](ExprId each) {
+                                    return isPlain(lowering.module().tree(), each);
+                                });
+        auto looked = changed;
+        if (!looked && canLook)
+            looked = staysIn(lowering, arguments.front());
+        auto const first = std::size_t { looked ? 1U : 0U };
+        return evaluate(lowering, arguments.subspan(first)).transform([&](Operands const& operands) {
             auto& code = lowering.code();
             auto& module = lowering.module();
             auto type = wasm::FuncType {};
+            if (looked)
+            {
+                looked->read(code);
+                if (function.changes && !changed)
+                    accessSlot(lowering, I32Load, 0);
+                type.params.push_back(looked->representation().value);
+            }
             for (auto const& [index, value]: std::views::enumerate(operands.values))
             {
-                auto const position = static_cast<std::size_t>(index);
-                auto const& representation = operands.representations[position];
+                auto const position = first + static_cast<std::size_t>(index);
+                auto const& representation = operands.representations[static_cast<std::size_t>(index)];
                 if (value)
                     code.emit(LocalGet, *value);
                 if (isElement(position))
                     changeRepresentation(module, code, representation, SlotRepresentation);
+                if (position == 0 && function.changes)
+                    accessSlot(lowering, I32Load, 0);
                 type.params.push_back(isElement(position) ? wasm::I64 : representation.value);
             }
             if (function.makesBuffer)
@@ -2658,15 +3019,79 @@ namespace
             if (function.gives == BufferFunction::Gives::Element)
                 changeRepresentation(module, code, SlotRepresentation, result);
             for (auto const& [index, value]: std::views::enumerate(operands.values))
-                if (auto const position = static_cast<std::size_t>(index); value && !isElement(position))
+                if (auto const position = static_cast<std::size_t>(index);
+                    value && !isElement(first + position))
                     release(lowering, operands.representations[position], *value);
         });
+    }
+
+    /// Writes `Buffer.append` for a buffer in a local. While there is room, no function is called.
+    /// @param elements What the elements are.
+    Lowered lowerAppend(Lowering& lowering, Expr const& call, LocalStorage const& buffer, int32_t elements)
+    {
+        auto& code = lowering.code();
+        auto& module = lowering.module();
+        auto const representation = representationOfExpr(lowering, call.children[1]);
+        return lowering.lower(call.children[1]).transform([&] {
+            auto const value = code.temporary(wasm::I64);
+            auto const count = code.temporary(wasm::I32);
+            changeRepresentation(module, code, representation, SlotRepresentation);
+            code.emit(LocalSet, value);
+            buffer.read(code);
+            accessSlot(lowering, I32Load, CountSlot);
+            code.emit(LocalSet, count);
+            code.emit(LocalGet, count);
+            buffer.read(code);
+            code.emitAccess(I32Load, RoomOffset);
+            code.emit(I32LtU);
+            code.ifElse(
+                {},
+                [&] {
+                    pushElementAddress(lowering, buffer, count, elements);
+                    code.emit(LocalGet, value);
+                    code.emitAccess(ElementStores.at(static_cast<std::size_t>(elements & ShiftBits)), 0);
+                    buffer.read(code);
+                    code.emit(LocalGet, count);
+                    code.constI32(1);
+                    code.emit(I32Add);
+                    accessSlot(lowering, I32Store, CountSlot);
+                },
+                [&] {
+                    auto const type = wasm::FuncType { .params = { wasm::I32, wasm::I64 }, .results = {} };
+                    auto const target = module.builder().importFunction(
+                        "counted_buffers", "append", module.builder().internType(type));
+                    buffer.read(code);
+                    code.emit(LocalGet, value);
+                    lowering.countdown().call([&] { code.emit(Call, target); });
+                });
+        });
+    }
+
+    /// Writes a block that is a call which changes a buffer in a local, without a cell for it.
+    /// @return Nothing if it is something else.
+    std::optional<Lowered> lowerBufferChange(Lowering& lowering, ExprId id)
+    {
+        auto const found = changingCall(lowering, id);
+        if (!found)
+            return std::nullopt;
+        auto const* const function = bufferFunctionOf(std::get<CallDirectExpr>(found->call->kind));
+        if (function == nullptr || !function->changes)
+            return std::nullopt;
+        auto const buffer = lowering.storageOf(found->local);
+        auto const elements = knownElements(
+            lowering.module(), std::get<CallDirectExpr>(found->call->kind).typeArguments.front());
+        auto lowered = function->name == "Buffer.append" && elements
+                           ? lowerAppend(lowering, *found->call, buffer, *elements)
+                           : lowerBufferCall(lowering, *found->call, *function, buffer);
+        return std::move(lowered).transform([&] { releaseLocals(lowering, &found->ended); });
     }
 
     Lowered lowerCallDirect(Lowering& lowering, Expr const& expr)
     {
         auto const& call = std::get<CallDirectExpr>(expr.kind);
         auto const& target = call.target;
+        if (auto const* const function = bufferFunctionOf(call))
+            return lowerBufferCall(lowering, expr, *function);
         if (auto const function = functionOf(lowering.module(), target))
             return lowerOwnCall(lowering, expr, call, *function);
         if (auto const* const reference = std::get_if<BuiltinRef>(&target))
@@ -2688,10 +3113,6 @@ namespace
                 });
             if (auto lowered = lowerCountedThreads(lowering, expr))
                 return *std::move(lowered);
-            auto const buffers = std::span { BufferFunctions };
-            if (auto const row = std::ranges::find(buffers, reference->name, &BufferFunction::name);
-                row != buffers.end())
-                return lowerBufferCall(lowering, expr, call, *row);
             if (reference->name == IntegerText
                 && isInteger(lowering, lowering.expr(expr.children.front()).type))
                 return lowerIntegerText(lowering, expr);

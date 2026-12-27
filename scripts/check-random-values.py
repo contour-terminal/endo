@@ -56,6 +56,9 @@ let regrouped (key: 'a -> 'k) (xs: list<'a>): list<'a> = flat [] (groupBy key xs
 let known = fresh 0
 """
 
+# What a program can be too large for.
+LIMITS = ("out of memory", "compiled code too large")
+
 # With both sanitizers, one takes up to 15 s on a busy machine.
 SECONDS_FOR_ONE = 60
 
@@ -219,7 +222,7 @@ class Writer:
         room = " " * indent
         kind = some.choice(TYPES)
         changing = [(name, its) for name, its, can_change in self.names if can_change]
-        what = some.randrange(13)
+        what = some.randrange(15)
         if what < 3:
             return [self.let(indent, kind, self.expression(kind, 3), some.random() < 0.5)]
         if what < 5 and changing:
@@ -262,6 +265,8 @@ class Writer:
                     self.let(indent, kind, f"{cell}.value")]
         if kind == "N":
             kind = "R"  # what follows cannot use a `ref`
+        if what > 12 and 0 < indent < 8:
+            return self.buffer(indent, kind, is_loop)
         if what == 11:
             late = self.new()
             value = self.inside(lambda: self.pure(lambda: self.expression(kind, 2)))
@@ -276,6 +281,37 @@ class Writer:
         self.names = outside
         if f"list<{kind}>" in TYPES:
             lines.append(self.let(indent, f"list<{kind}>", f"Seq.take {some.randrange(5)} {name}"))
+        return lines
+
+
+    def buffer(self, indent: int, kind: str, is_loop: bool) -> list[str]:
+        """A buffer whose elements come and go."""
+        some, room, name = self.source, " " * indent, self.new()
+        # The type, as nothing else may say it.
+        first = "; ".join(self.expression(kind, 1) for _ in range(some.randrange(4)))
+        lines = [f"{room}let mut {name}: Buffer<{kind}> = Buffer.ofList [{first}]"]
+        for _ in range(some.randrange(2, 7)):
+            index = f"({self.expression('i64', 1)} % 4)"
+            what = some.randrange(6)
+            if what < 2:
+                lines.append(f"{room}Buffer.append (mut {name}) ({self.expression(kind, 2)})")
+            elif what == 2:
+                lines.append(f"{room}ignore (Buffer.set (mut {name}) {index} ({self.expression(kind, 2)}))")
+            elif what == 3:
+                lines.append(f"{room}ignore (Buffer.swap (mut {name}) {index} {some.randrange(3)})")
+            else:
+                asked = f"Buffer.get {name} {index}" if some.random() < 0.6 else f"Buffer.pop (mut {name})"
+                outside, taken = list(self.names), self.new()
+                lines += [f"{room}match {asked} with", f"{room}| Some {taken if some.random() < 0.9 else '_'} ->"]
+                if f"Some {taken}" in lines[-1]:
+                    self.names.append((taken, kind, False))
+                lines += [*self.block(indent + 4, some.randrange(1, 3), is_loop), f"{room}    ()"]
+                self.names = outside
+                lines += [f"{room}| None ->", *self.block(indent + 4, 1, is_loop), f"{room}    ()"]
+        if f"list<{kind}>" in TYPES:
+            lines.append(self.let(indent, f"list<{kind}>", f"Buffer.toList {name}"))
+        else:
+            lines.append(self.let(indent, "i64", f"Buffer.length {name}"))
         return lines
 
 
@@ -342,6 +378,10 @@ def examine(runner: str, seeds: range) -> tuple[int, list[str]]:
     ran = 0
     for each in sorted(collected.keys() | counted.keys()):
         expected, found = collected.get(each, "nothing"), counted.get(each, "nothing")
+        # Some programs are too large for the memory of a test, or for the machine code of one function. Which of the two
+        # says so first depends on the memory, but one that counts has to run whatever the other one can.
+        if any(limit in expected for limit in LIMITS):
+            continue
         ran += "Output mismatch" in expected
         if expected != found:
             wrong.append(f"--- {each}\ncollected: {expected[:1500]}\ncounted:   {found[:1500]}")

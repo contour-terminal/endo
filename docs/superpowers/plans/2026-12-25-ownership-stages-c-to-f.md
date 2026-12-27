@@ -160,7 +160,9 @@ cross, and c2 only adds `threads` and `shared n`.
 and all tests pass on Windows.
 
 - [x] Ten minutes on Linux (#300): 3,141,297 answers, none wrong, no report, and no growth of memory.
-- [ ] Ten minutes on macOS.
+- [x] Ten minutes on macOS (27 December, `scripts/soak-web-server.py`): 947,589 answers, no number missing or twice, 105,284 clients
+  that hung up in the middle, no report, and no growth of memory. One report was left out: `errno`, whose memory a new
+  thread gets from one that has ended.
 - [x] All tests on Windows.
 
 ---
@@ -192,9 +194,22 @@ and all tests pass on Windows.
 - [x] Before d2, measure: `Buffer` against `list`. Today, 1,000,000 appends and reads take 234 ms with a `Buffer` and 140 ms
   with a list (endo daa2f0c6), so today's `Buffer` is no gain yet.
   **Measured (#301)**, in millions of instructions for 1,000,000 numbers: filling takes 844 and 1,361 with a list, reading 686 and 1,553.
-- [ ] After d4, measure: a sum over 10^8 numbers on 1, 2, 4 and 8 threads.
+- [x] After d4, measure: a sum over 10^8 numbers on 1, 2, 4 and 8 threads.
+  **Measured on 27 December,** ten rounds over 10^8 numbers on 16 cores that were also in use: 1.98 s on one thread, 1.08 s on
+  2, 0.71 s on 4 and 0.50 s on 8.
 
 **(d) is done when** `Buffer` is faster than `list` for every operation that both have, and d4 grows with the threads.
+
+**It is, since 27 December.** Counting had made lists much faster than when this was written, and then buffers were slower:
+each `Buffer.get` made an object for its `Some`, and each `Buffer.append` a cell for the `mut`. Neither is needed any more.
+In millions of instructions for 1,000,000 numbers:
+
+| | Buffer before | Buffer now | List |
+|---|---|---|---|
+| Make | 41 | 41 | 2,183 |
+| Fill | 1,122 | 101 | 213 |
+| Read, 20 times | 16,840 | 1,172 | 2,758 |
+| Make, and take out one by one | 3,028 | 107 | 2,423 |
 
 ---
 

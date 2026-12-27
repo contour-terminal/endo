@@ -49,6 +49,11 @@ void pushDescriptionOf(Lowering& lowering, uint32_t variable);
 /// @param type The type of the elements.
 void pushElements(Lowering& lowering, typedtree::TypeId type);
 
+/// @param type A type.
+/// @return What pushElements() pushes for it; nothing for a type variable, where only the running program
+/// knows.
+[[nodiscard]] std::optional<int32_t> knownElements(ModuleContext& module, typedtree::TypeId type);
+
 /// Pushes whether the values of a type variable have users to count, as an `i32`.
 /// @param lowering The function under construction.
 /// @param variable The number of the variable.

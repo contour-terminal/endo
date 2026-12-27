@@ -5,7 +5,9 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <format>
 #include <ranges>
 #include <string>
@@ -185,6 +187,36 @@ let g (ts: own list<T>) =
         "let f (xs: list<i64>) = xs @ xs",
         "let f (t: T) = t.s",
         "let f (t: T) = (t.n, t.s)",
+        // Conditions only look.
+        "let f () =\n    let t = make 1\n    assert look t == 1\n    take t",
+        "let f (t: T): i64\n    requires t.n > 0\n    ensures result == t.n\n  = look t",
+        "let f (t: mut T): unit\n    ensures t.n == old t.n\n  = change (mut t)",
+        "let f (t: own T): unit\n    requires look t > 0\n  = take t",
+        "let f (t: own T): unit\n    ensures old (look t) > 0\n  = take t",
+        R"(let f (t: T) =
+    let mut n = 3
+    while n > 0 do
+        invariant look t > 0
+        decreases n
+        n <- n - 1)",
+        "let f (t: T) =\n    let g (n: i64): i64\n        requires n > t.n\n      = n\n    g 5",
+        "type Small = i64 where self < 10\nlet f (t: T) = Small (look t)",
+        // Out of a round, with nothing on its way
+        R"(let f () =
+    for i in [1..3] do
+        let c = makeC i
+        if i == 2 then break
+        takeC c)",
+        // Closing, once it is said
+        R"(own type W closed by W.close = { c: C; m: i64 }
+module W =
+    let close (w: own W): unit =
+        println $"closing {w.m}"
+        let { c = _c; m = _ } = w
+        ())",
+        "let some (): option<C> = None\nlet f () = some () ?| makeC 1",
+        // A function of a module, with the name of that in front
+        "module N =\n    let t = make 1\n    let show (): i64 = look t\nignore (N.show ())",
         // Cleaning up
         R"(let f () =
     let t = make 1
@@ -381,6 +413,49 @@ TEST_CASE("Lending: programs that are refused")
           "2: this value is closed at the end of its name" },
         { "let f (c: own C) (o: option<i64>) = Some (c, o?)",
           "1: if this leaves the function, nobody closes" },
+        // What a reader of the checker found: the same value with another type,
+        { "type Pos = T where self.n > 0\nlet f (t: own T) = Pos t",
+          "2: a value with one owner cannot be converted" },
+        { "type Pos = T where self.n > 0\nlet f (t: T) = tryPos t",
+          "2: a value with one owner cannot be converted" },
+        { "type Pos = T where self.n > 0\nlet f (t: own T) = t |> Pos",
+          "2: a value with one owner cannot be converted" },
+        { "type Pos = T where self.n > 0\nlet f (ts: list<T>) = map Pos ts",
+          "2: a value with one owner cannot be converted" },
+        // conditions,
+        { "let f (t: own T) =\n    take t\n    assert look t == 1", "3: 't' was handed over in line 4" },
+        { "let eat (t: own T): bool = true\nlet f (t: own T) =\n    assert eat t\n    look t",
+          "3: a condition only looks at values" },
+        { "let inc (t: mut T): bool = true\nlet f (t: mut T) =\n    assert inc (mut t)",
+          "3: a condition only looks at values" },
+        { "let f () =\n    assert lookC (makeC 1) == 1", "2: nobody closes this value" },
+        { "let f (t: own T): unit\n    ensures look t == 1\n  = take t", "2: 't' was handed over in line 5" },
+        { "let f (t: mut T): unit\n    ensures look (old t) == 1\n  = change (mut t)",
+          "2: 'old' does not copy" },
+        { "let f (t: own T) =\n    take t\n    while true do\n        invariant look t == 1\n        ()",
+          "4: 't' was handed over in line 4" },
+        { "let f () =\n    let t = make 1\n    let g (n: i64): i64\n        requires look t == n\n      = "
+          "n\n    g",
+          "6: this uses 't', and can still be there" },
+        { "let f () =\n    let t = make 1\n    let g (n: (i64 where self > t.n)): i64 = n\n    take t\n    g "
+          "3",
+          "5: this function uses 't.n', which was handed over in line 6" },
+        { "let f () =\n    let t = make 1\n    let mut n: (i64 where self > t.n) = 5\n    take t\n    n <- 0",
+          "3: the condition of a type cannot use a value with one owner" },
+        // rounds that end while a value is on its way,
+        { "let f () =\n    for i in [1..3] do\n        let c = makeC i\n        match (Some c, (if i < 3 "
+          "then\n"
+          "            continue\n            0\n          else 0)) with\n        | (Some x, _) -> ignore "
+          "(lookC x)\n"
+          "        | (None, _) -> ()",
+          "5: if this leaves the round, nobody closes" },
+        // errors that get lost,
+        { "let bad (): result<i64, C> = Error (makeC 1)\nlet f () = bad () ?| 3",
+          "2: the 'Error' of this can hold" },
+        // and functions that close, and can fail before they do.
+        { "own type W closed by W.close = { c: C; m: i64 }\nmodule W =\n    let close (w: own W): unit =\n"
+          "        println (1 / w.m)\n        let { c = _c; m = _ } = w\n        ()",
+          "3: nobody would close the values" },
         // Functions that outlive what they use
         { "let f (t: own T) = fun () -> look t", "1: this uses 't', and can still be there" },
         { "let f (t: T) = fun () -> look t", "1: this uses 't', and can still be there" },
@@ -404,6 +479,80 @@ TEST_CASE("Lending: programs that are refused")
     CAPTURE(text);
     CHECK(std::format("\n{}", text).contains(std::format("\n{}", message)));
     CHECK_FALSE(text.contains("not inferred"));
+}
+
+TEST_CASE("Lending: what the library does with values that it is lent")
+{
+    enum class Does : uint8_t
+    {
+        Looks,  ///< It only looks at them.
+        Keeps,  ///< It can keep them, so it is refused.
+        NoCall, ///< There is no such call: it is for numbers or for what has an order, or its name has
+                ///< another meaning here.
+    };
+
+    /// A call with `ts`, a list of values that are only lent.
+    struct Row
+    {
+        std::string_view name;
+        std::string_view call;
+        Does does;
+    };
+    using enum Does;
+    // Another rule refuses both functions for threads, since those get copies.
+    constexpr auto Rows = std::to_array<Row>({
+        { .name = "Buffer.ofList", .call = "Buffer.ofList ts", .does = Keeps },
+        { .name = "Thread.each", .call = "Thread.each (fun t -> ignore (look t)) ts", .does = Looks },
+        { .name = "Thread.map", .call = "Thread.map (fun t -> look t) ts", .does = Keeps },
+        { .name = "append", .call = "append ts ts", .does = Keeps },
+        { .name = "checkedSum", .call = "", .does = NoCall },
+        { .name = "distinct", .call = "distinct ts", .does = Keeps },
+        { .name = "drop", .call = "drop 1 ts", .does = Keeps },
+        { .name = "each", .call = "each (fun t -> ignore (look t)) ts", .does = Looks },
+        { .name = "exists", .call = "exists (fun t -> look t > 0) ts", .does = Looks },
+        { .name = "filter", .call = "filter (fun t -> look t > 0) ts", .does = Keeps },
+        { .name = "find", .call = "find (fun t -> look t > 0) ts", .does = Keeps },
+        { .name = "flatten", .call = "flatten [ts]", .does = Keeps },
+        { .name = "fold", .call = "fold 0 (fun sum t -> sum + look t) ts", .does = Keeps },
+        { .name = "forall", .call = "forall (fun t -> look t > 0) ts", .does = Looks },
+        { .name = "groupBy", .call = "groupBy look ts", .does = Keeps },
+        { .name = "head", .call = "head ts", .does = Keeps },
+        { .name = "isEmpty", .call = "isEmpty ts", .does = Looks },
+        { .name = "last", .call = "last ts", .does = Keeps },
+        { .name = "length", .call = "length ts", .does = Looks },
+        { .name = "map", .call = "map look ts", .does = Looks },
+        { .name = "nth", .call = "nth 1 ts", .does = Keeps },
+        { .name = "reduce", .call = "reduce (fun a b -> a) ts", .does = Keeps },
+        { .name = "reverse", .call = "reverse ts", .does = Keeps },
+        { .name = "sort", .call = "", .does = NoCall },
+        { .name = "sortBy", .call = "sortBy look ts", .does = Keeps },
+        { .name = "sum", .call = "", .does = NoCall },
+        { .name = "tail", .call = "tail ts", .does = Keeps },
+        { .name = "take", .call = "", .does = NoCall },
+        { .name = "turned", .call = "", .does = NoCall },
+        { .name = "zip", .call = "zip ts [1]", .does = Keeps },
+    });
+    for (auto const& row: Rows)
+    {
+        if (row.does == NoCall)
+            continue;
+        CAPTURE(row.call);
+        auto const text = mistakesIn(std::format("let f (ts: list<T>) = ignore ({})", row.call));
+        CAPTURE(text);
+        CHECK(text.empty() == (row.does == Looks));
+        CHECK_FALSE(text.contains("not inferred"));
+    }
+    // Each function that gets a list of any type stands above.
+    for (auto const& function: builtInLibrary().catalogue.functions())
+    {
+        auto const type = toString(function.type);
+        auto const result = type.rfind("-> ");
+        if (type.substr(0, result).contains("list<'"))
+        {
+            CAPTURE(function.name, type);
+            CHECK(std::ranges::contains(Rows, function.name, &Row::name));
+        }
+    }
 }
 
 TEST_CASE("Lending: the time grows with the size of the function")
