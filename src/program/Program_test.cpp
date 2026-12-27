@@ -548,6 +548,46 @@ TEST_CASE("Program.what_is_not_supported_is_no_mistake")
           == program::RejectionKind::NotSupported);
 }
 
+TEST_CASE("Program.a_failure_on_a_thread_is_told_by_its_reason")
+{
+    // The others find the locks broken, but only because of it.
+    auto const failing = GENERATE(1, 32, 64);
+    auto variables = core::platform::testing::TestProcessEnvironment {};
+    auto directory = core::platform::testing::TestWorkingDirectory { "/w" };
+    auto system = program::System {
+        { .variables = variables,
+          .directory = directory,
+          .terminal = {},
+          .standard = {},
+          .endoProgram = "endo" },
+        std::make_shared<runtime::natives::NetConnections>(),
+    };
+    for ([[maybe_unused]] auto const round: std::views::iota(0, 30))
+    {
+        auto program = compiled(std::format("let first = Lock.at 10 0\n"
+                                            "let second = Lock.at 20 0\n"
+                                            "let work (n: i64): unit =\n"
+                                            "    Lock.change first (fun (a: mut i64) ->\n"
+                                            "        a <- a + 1\n"
+                                            "        Lock.change second (fun (b: mut i64) ->\n"
+                                            "            b <- b + (if n == {} then 100 / (n - n) else 1)))\n"
+                                            "Thread.each (fun n -> work n) [1 .. 64]\n",
+                                            failing));
+        if (!program)
+            for (auto const& diagnostic: program.error().diagnostics)
+                UNSCOPED_INFO(program::toLine(diagnostic));
+        REQUIRE(program.has_value());
+        auto host = TestHost {};
+        auto session = system.createSession(host);
+        REQUIRE(session.has_value());
+        auto const ending = program::run(*session, *std::move(program));
+        REQUIRE(ending.has_value());
+        auto const [code, message] = program::exitOf(*ending, "t.endo");
+        CHECK(code == 1);
+        CHECK(message.contains("division by zero"));
+    }
+}
+
 TEST_CASE("Program.a_server_answers_on_several_threads_and_closes_each_connection")
 {
     constexpr auto Clients = 8;

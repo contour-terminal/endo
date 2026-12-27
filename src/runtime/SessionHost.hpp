@@ -37,8 +37,9 @@ class SessionHost final: public Host
     /// What a call for threads that runs here is stopped with.
     struct Stop
     {
-        std::atomic<bool> const* isStopped =
-            nullptr; ///< See ThreadWorker::call(); null outside of such calls.
+        /// See ThreadWorker::call(); null outside of such calls.
+        std::atomic<bool> const* isStopped = nullptr;
+        bool wasTold = false; ///< Whether takeInterrupt() has said so.
     };
 
     /// Lets takeInterrupt() answer CtrlC::NotNeeded while such a call is to stop.

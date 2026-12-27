@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: a function that puts its argument into a lazy cannot get a ref, although no type shows it
+# mode: check
+# expect-error: 'hide' keeps this, so it cannot hold a ref
+
+uses console, state
+
+let hide (x: 'a) (wrap: lazy<i64> -> 'b): 'b = wrap (lazy (snd (x, 1)))
+let r: ref<option<lazy<i64>>> = ref None
+r.value <- Some (hide r (fun l -> l))

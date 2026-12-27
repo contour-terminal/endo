@@ -42,7 +42,10 @@ std::expected<std::string, LockRefusal> Locks::take(int64_t lock,
     }
     auto& known = _locks.at(number);
     if (known.state == State::Broken)
+    {
+        held.hasMetBroken = true;
         return std::unexpected { LockRefusal::Broken };
+    }
     held.locks.push_back({ .lock = lock, .level = level });
     known.state = State::Held;
     return known.content;

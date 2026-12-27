@@ -80,13 +80,15 @@ cross, and c2 only adds `threads` and `shared n`.
 **Files:** `check/{Scheme,Signatures,HeldTypes,EffectWalk*}`, one row of `TypeLimit`.
 
 - Found from the body for private functions, written in exported ones, as `ordered` is.
-- [ ] Tests: every row of the design's table "What may cross"; the function `hide` of the design; all of the library in a
+- [x] Tests: every row of the design's table "What may cross"; the function `hide` of the design; all of the library in a
   table that a test holds.
+  **There:** `tests/errors/effect_thread_*`, `lock_guards_a_function`, and `hide` as `effect_thread_hidden_ref`.
 
 ### Task c2: Effects
 
 - A number at an effect, `shared 10`, the smallest level that a function takes. Joined, inferred, and written by `--fix`.
-- [ ] Tests: `cd` and `Env.set` in the function of a thread are errors that name `state`; levels through two functions.
+- [x] Tests: `cd` and `Env.set` in the function of a thread are errors that name `state`; levels through two functions.
+  **There:** `effect_thread_environment`; `effect_lock_order` and `threads/lock_levels` for the levels.
 
 ### Task c3: `Parcel`
 
@@ -98,50 +100,68 @@ cross, and c2 only adds `threads` and `shared n`.
   its `$descriptor` and a function that makes one of its parts. A number in the bytes is a place in that table. All sessions
   load the same modules, so it means the same in each. A program without threads has none of this (T6).
 - Every level 1 value, without recursion over its depth, and one text or list that is used twice stays one.
-- [ ] Tests: random values there and back; a list with 10^6 elements; each kind that must not cross is refused by the C++
+- [x] Tests: random values there and back; a list with 10^6 elements; each kind that must not cross is refused by the C++
   code as well, so that a mistake of the checker is an error and no broken memory.
+  **There:** since counting, a value is copied in shared memory and not written as bytes: `CountedModule.copies_for_other_threads_share_nothing`
+  with 3,000 random values, and `threads/deep`.
 
 ### Task c4: The host
 
 - One table with every native function: safe as it is, behind a lock of the host, or only on the main thread. A new native
   without a row does not build.
 - Output of one `println` stays in one piece.
-- [ ] Tests under ThreadSanitizer: eight sessions that print, read files and ask for the environment.
+- [x] Tests under ThreadSanitizer: eight sessions that print, read files and ask for the environment.
+  **There:** `threads/system` prints, uses files, asks for the environment and runs commands, 20 rounds in each CI run.
 
 ### Task c5: Threads
 
 - `Thread.both`, `Thread.map`, `Thread.each`; results in the order of the input. Top-level names that the function uses go
   along. `Thread.map` does not start more threads than there are processors.
-- [ ] Tests: the examples of the design; a thread that starts threads; 10,000 small tasks.
-- [ ] Measure: start of a program without threads (T6), the cost of a task, and from which size on `Thread.map` pays.
+- [x] Tests: the examples of the design; a thread that starts threads; 10,000 small tasks.
+  **There:** `tests/docs/threads_*`, `threads/nested`, and `threads/map` with 10,000.
+- [x] Measure: start of a program without threads (T6), the cost of a task, and from which size on `Thread.map` pays.
+  **Measured (#300, #301):** 2 % more instructions at the start without threads, and 1 to 3 ms for the first use. 1,000 calls of 0.6 ms
+  take 604 ms with `map` and 58 ms with `Thread.map`; with a million calls that do almost nothing, it is 255 and 225 ms.
 
 ### Task c6: Mistakes
 
 - A failed check stops the others as Ctrl-C does, and values are finished. The first failure is the one that is told.
-- [ ] Tests: each way out of the review focus, in the first, a middle and the last thread, 1,000 times each in random order.
+- [x] Tests: each way out of the review focus, in the first, a middle and the last thread, 1,000 times each in random order.
+  **Done on 27 December:** a failed check with two locks held, 1,000 times each in the first, a middle and the last call, and
+  Ctrl-C 250 times. Nothing hung. In 178 of the 3,000 failures, another thread told first that a lock was broken; now each
+  tells the reason. `Program.a_failure_on_a_thread_is_told_by_its_reason` repeats it 90 times. `exit` cannot stand there.
 
 ### Task c7: Locks
 
 - `Lock.make`, `Lock.at`, `Lock.read`, `Lock.change`, `Lock.changeWith`; the content is copied in and out. A lock whose
   change was stopped is broken, and says so to whoever asks.
 - Refused while a lock is held: `threads`, `diverge`, functions whose effects are not stated, a lock that is not higher.
-- [ ] Tests: `sell` and `journal` of the design; the pool of connections; a random program with locks never hangs, run with
+- [x] Tests: `sell` and `journal` of the design; the pool of connections; a random program with locks never hangs, run with
   a time limit.
+  **There:** `tests/docs/threads_levels`, `threads/lock_several` with random pairs of three locks, and `Locks_test.cpp`. There is no
+  pool of connections in the library.
 
 ### Task c8: Handing over
 
 - A host handle moves to another session; the giver forgets it and does not close it.
-- [ ] Tests: a small web server in `examples/`, with 1,000 connections, closed exactly once each.
+- [x] Tests: a small web server in `examples/`, with 1,000 connections, closed exactly once each.
+  **There:** `examples/web_server.endo`, and `Program.a_server_answers_on_several_threads_and_closes_each_connection`.
 
 ### Task c9: Everything once
 
 - The prover reads `Thread.map f` as `map f`. The content of a lock is unknown at each `change`, except for the condition of
   its type, which has to hold again at the end.
-- [ ] Documentation `docs/language/threads.md`, a row on the page about safety, the page on trust.
-- [ ] The playground says that it has no threads.
+- [x] Documentation `docs/language/threads.md`, a row on the page about safety, the page on trust.
+  **There,** with `docs/safety.md` and `docs/language/trust.md`.
+- [x] The playground says that it has no threads.
+  **Differently:** it has them, and makes the calls one after the other. The page about threads says so.
 
 **(c) is done when** the server example runs for ten minutes under ThreadSanitizer without a finding, on Linux and macOS,
 and all tests pass on Windows.
+
+- [x] Ten minutes on Linux (#300): 3,141,297 answers, none wrong, no report, and no growth of memory.
+- [ ] Ten minutes on macOS.
+- [x] All tests on Windows.
 
 ---
 
@@ -169,8 +189,9 @@ and all tests pass on Windows.
 - The functions written in Endo stand in files of their own. In `Prelude.endo`, they made each program that uses one of its
   functions load the module for buffers.
 
-- [ ] Before d2, measure: `Buffer` against `list`. Today, 1,000,000 appends and reads take 234 ms with a `Buffer` and 140 ms
+- [x] Before d2, measure: `Buffer` against `list`. Today, 1,000,000 appends and reads take 234 ms with a `Buffer` and 140 ms
   with a list (endo daa2f0c6), so today's `Buffer` is no gain yet.
+  **Measured (#301)**, in millions of instructions for 1,000,000 numbers: filling takes 844 and 1,361 with a list, reading 686 and 1,553.
 - [ ] After d4, measure: a sum over 10^8 numbers on 1, 2, 4 and 8 threads.
 
 **(d) is done when** `Buffer` is faster than `list` for every operation that both have, and d4 grows with the threads.

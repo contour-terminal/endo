@@ -34,7 +34,8 @@ struct HeldLocks
         uint32_t level = 0; ///< Its level.
     };
 
-    std::vector<Held> locks; ///< Their levels ascend.
+    std::vector<Held> locks;   ///< Their levels ascend.
+    bool hasMetBroken = false; ///< Whether the thread was refused one that is broken, in its current call.
 };
 
 /// The locks that the threads of a program share. Any thread may use it.

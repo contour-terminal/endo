@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
@@ -45,6 +46,26 @@ struct ThreadEnding
     std::string complaint;                      ///< Why it could not run, which is a mistake of endo.
 };
 
+/// Why a call threw something on the thread that waits.
+enum class ThrownFor : uint8_t
+{
+    Stop,   ///< It was stopped, since another one had failed.
+    Itself, ///< It has the reason.
+    /// It met a lock whose change was stopped in the middle. Another call may have the reason, and tells it
+    /// only when it has cleaned up.
+    BrokenLock,
+};
+
+/// What Threads::RunHere throws.
+struct ThrownHere
+{
+    std::exception_ptr cause; ///< What the call threw.
+    ThrownFor reason = ThrownFor::Stop;
+};
+
+/// @return Whether a call ended since it met such a lock.
+[[nodiscard]] bool hasMetBrokenLock(ThreadEnding const& ending) noexcept;
+
 /// What one thread runs calls with. It is made, used and destroyed by that thread.
 class ThreadWorker
 {
@@ -77,8 +98,8 @@ class Threads
     /// Makes what a new thread works with; null if that is not possible.
     using MakeWorker = std::function<std::unique_ptr<ThreadWorker>()>;
 
-    /// Runs a call on the thread that waits, as ThreadWorker::call(). What it throws goes to whoever waits,
-    /// unless another call has failed before.
+    /// Runs a call on the thread that waits, as ThreadWorker::call(). If the call does not return, it throws
+    /// ThrownHere, whose cause goes to whoever waits, unless another call has the reason.
     using RunHere = std::function<ThreadEnding(std::shared_ptr<ThreadFunction const> const&,
                                                std::string const& argument,
                                                std::atomic<bool> const& isStopped)>;
@@ -110,7 +131,8 @@ class Threads
     void give(int32_t work, std::string argument);
 
     /// Waits for the next result of a work, in the order of the calls. If one ended in another way than by
-    /// returning, that is the result at once.
+    /// returning, that is the result at once. Only one that met a broken lock is not told before the others
+    /// have ended, as one of them may have the reason.
     /// @param work The number of the work.
     /// @param runHere Runs calls that nobody has started.
     /// @param isStopped Asked again and again whether to give up.
@@ -157,7 +179,7 @@ class Threads
         std::deque<std::shared_ptr<Call>> calls;   ///< Those whose results nobody has taken, in their order.
         std::deque<std::shared_ptr<Call>> waiting; ///< Those of them that nobody has started.
         std::size_t running = 0;                   ///< How many have started and not ended.
-        std::optional<ThreadEnding> failure;       ///< The first that did not return.
+        std::optional<ThreadEnding> failure;       ///< The first that did not return; see hasReason().
         std::atomic<bool> isStopped = false;       ///< See ThreadWorker::call().
         bool isServed = false; ///< Whether waitForFewer() is used: nobody waits for the result of a call.
     };
@@ -172,6 +194,10 @@ class Threads
 
     /// Starts a call of a work that has one left. The mutex is locked.
     [[nodiscard]] static Started start(std::shared_ptr<Work> const& work);
+
+    /// @return Whether the failure of a work can be told: not while another call may still have the reason
+    /// for a broken lock. The mutex is locked.
+    [[nodiscard]] static bool hasReason(Work const& work);
 
     /// Notes how a call ended. The mutex is locked.
     void finish(Started const& started, ThreadEnding ending);
