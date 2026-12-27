@@ -8,7 +8,7 @@ on:
     types: [closed]
   # Each run leaves new ones, and a job only ever gets the newest of a branch.
   workflow_run:
-    workflows: [Build, Deploy Documentation]
+    workflows: [Build, Deploy Documentation, "Clang-Tidy (whole tree)"]
     types: [completed]
 
 permissions:
