@@ -157,6 +157,8 @@ memory is used again as soon as the owner of the buffer ends. `Buffer.free buffe
 - Handing over, at the prompt, a value that an earlier line has made. Do both in one function.
 - Properties that use a value with one owner, and types of your own with parameters and `closed by`.
 - A `Buffer` of values with one owner.
+- `Thread.map` and `Thread.each` over a list of values with one owner, as threads get copies. Take out what they need
+  before, or hand each value over with [`Thread.serve`](threads.md).
 - A lambda that changes a `let mut` of the function around it. Give the value along as a parameter with `mut`, or use a
   `ref`.
 - What a function with a `mut` parameter does to the value is not known to [`endo check --prove`](check.md) after the

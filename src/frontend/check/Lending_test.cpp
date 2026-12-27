@@ -5,7 +5,9 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <format>
 #include <ranges>
 #include <string>
@@ -404,6 +406,80 @@ TEST_CASE("Lending: programs that are refused")
     CAPTURE(text);
     CHECK(std::format("\n{}", text).contains(std::format("\n{}", message)));
     CHECK_FALSE(text.contains("not inferred"));
+}
+
+TEST_CASE("Lending: what the library does with values that it is lent")
+{
+    enum class Does : uint8_t
+    {
+        Looks,  ///< It only looks at them.
+        Keeps,  ///< It can keep them, so it is refused.
+        NoCall, ///< There is no such call: it is for numbers or for what has an order, or its name has
+                ///< another meaning here.
+    };
+
+    /// A call with `ts`, a list of values that are only lent.
+    struct Row
+    {
+        std::string_view name;
+        std::string_view call;
+        Does does;
+    };
+    using enum Does;
+    // Another rule refuses both functions for threads, since those get copies.
+    constexpr auto Rows = std::to_array<Row>({
+        { .name = "Buffer.ofList", .call = "Buffer.ofList ts", .does = Keeps },
+        { .name = "Thread.each", .call = "Thread.each (fun t -> ignore (look t)) ts", .does = Looks },
+        { .name = "Thread.map", .call = "Thread.map (fun t -> look t) ts", .does = Keeps },
+        { .name = "append", .call = "append ts ts", .does = Keeps },
+        { .name = "checkedSum", .call = "", .does = NoCall },
+        { .name = "distinct", .call = "distinct ts", .does = Keeps },
+        { .name = "drop", .call = "drop 1 ts", .does = Keeps },
+        { .name = "each", .call = "each (fun t -> ignore (look t)) ts", .does = Looks },
+        { .name = "exists", .call = "exists (fun t -> look t > 0) ts", .does = Looks },
+        { .name = "filter", .call = "filter (fun t -> look t > 0) ts", .does = Keeps },
+        { .name = "find", .call = "find (fun t -> look t > 0) ts", .does = Keeps },
+        { .name = "flatten", .call = "flatten [ts]", .does = Keeps },
+        { .name = "fold", .call = "fold 0 (fun sum t -> sum + look t) ts", .does = Keeps },
+        { .name = "forall", .call = "forall (fun t -> look t > 0) ts", .does = Looks },
+        { .name = "groupBy", .call = "groupBy look ts", .does = Keeps },
+        { .name = "head", .call = "head ts", .does = Keeps },
+        { .name = "isEmpty", .call = "isEmpty ts", .does = Looks },
+        { .name = "last", .call = "last ts", .does = Keeps },
+        { .name = "length", .call = "length ts", .does = Looks },
+        { .name = "map", .call = "map look ts", .does = Looks },
+        { .name = "nth", .call = "nth 1 ts", .does = Keeps },
+        { .name = "reduce", .call = "reduce (fun a b -> a) ts", .does = Keeps },
+        { .name = "reverse", .call = "reverse ts", .does = Keeps },
+        { .name = "sort", .call = "", .does = NoCall },
+        { .name = "sortBy", .call = "sortBy look ts", .does = Keeps },
+        { .name = "sum", .call = "", .does = NoCall },
+        { .name = "tail", .call = "tail ts", .does = Keeps },
+        { .name = "take", .call = "", .does = NoCall },
+        { .name = "turned", .call = "", .does = NoCall },
+        { .name = "zip", .call = "zip ts [1]", .does = Keeps },
+    });
+    for (auto const& row: Rows)
+    {
+        if (row.does == NoCall)
+            continue;
+        CAPTURE(row.call);
+        auto const text = mistakesIn(std::format("let f (ts: list<T>) = ignore ({})", row.call));
+        CAPTURE(text);
+        CHECK(text.empty() == (row.does == Looks));
+        CHECK_FALSE(text.contains("not inferred"));
+    }
+    // Each function that gets a list of any type stands above.
+    for (auto const& function: builtInLibrary().catalogue.functions())
+    {
+        auto const type = toString(function.type);
+        auto const result = type.rfind("-> ");
+        if (type.substr(0, result).contains("list<'"))
+        {
+            CAPTURE(function.name, type);
+            CHECK(std::ranges::contains(Rows, function.name, &Row::name));
+        }
+    }
 }
 
 TEST_CASE("Lending: the time grows with the size of the function")
