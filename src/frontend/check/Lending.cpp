@@ -23,6 +23,7 @@
 #include <frontend/check/Lending.hpp>
 #include <frontend/check/LendingPaths.hpp>
 #include <frontend/check/OwnTypes.hpp>
+#include <frontend/check/RuleParts.hpp>
 #include <frontend/check/ValueParts.hpp>
 
 namespace endo::frontend
@@ -301,12 +302,35 @@ namespace
                       });
         }
 
+        /// @return Whether a name converts to a type, as in `Port n` or `tryPort n`.
+        [[nodiscard]] bool isConversion(syntax::NodeId callee) const
+        {
+            auto const target = _file.resolved.targets.find(callee);
+            return target != _file.resolved.targets.end()
+                   && (std::holds_alternative<TypeRef>(target->second)
+                       || std::holds_alternative<TryRef>(target->second));
+        }
+
+        /// Reports a conversion that gives the same value with another type, which would have two owners
+        /// then.
+        void conversionOfOwned(SourceRange const& range)
+        {
+            error(range,
+                  "a value with one owner cannot be converted to another type yet",
+                  "write the condition where the value is used, or in its own type");
+        }
+
         /// A generic function is passed on as a value, so nobody sees any more what it does with an owned
         /// one.
         void checkFunctionValue(syntax::Expr const& expr)
         {
             auto const target = _file.resolved.targets.find(expr.id);
             auto const type = _file.typeOf.find(expr.id);
+            if (isConversion(expr.id) && type != _file.typeOf.end())
+                if (auto const* const function =
+                        std::get_if<typedtree::FunctionType>(&_file.types[type->second]);
+                    function != nullptr && _owned.holds(function->result))
+                    conversionOfOwned(expr.range);
             // `None` has type arguments, too, but gets nothing.
             if (target == _file.resolved.targets.end() || type == _file.typeOf.end() || !isForOwned(expr.id)
                 || !std::holds_alternative<typedtree::FunctionType>(_file.types[type->second]))
@@ -496,7 +520,8 @@ namespace
             if (!isMade || !holdsClosing(expr.id))
                 return;
             auto const* const kind = kindOf(expr.id);
-            if (_looksAt == expr.id && kind != nullptr && kind->rules == FinishingRules::Ownership)
+            if (!_isInCondition && _looksAt == expr.id && kind != nullptr
+                && kind->rules == FinishingRules::Ownership)
                 _ends.unnamed.insert(expr.id);
             else
                 error(expr.range,
@@ -841,6 +866,17 @@ namespace
                 std::ignore = _failures.back().join(_paths);
         }
 
+        /// A `break` or `continue` leaves the round here.
+        /// @param range Where that is.
+        void leavesRound(SourceRange const& range)
+        {
+            if (_isOnItsWay)
+                error(range,
+                      "if this leaves the round, nobody closes the value that is handed over in the same "
+                      "expression",
+                      "put this into a 'let' in front of it");
+        }
+
         /// The ways that leave a loop, or go on with its next round.
         struct Loop
         {
@@ -1036,7 +1072,8 @@ namespace
             auto used = std::optional<decltype(LentPlace::name)> {}; // A function with a name
             auto const lookAtCallee = [&] {
                 // What a function with a name does with its arguments is looked at below.
-                if (!isCase && !std::holds_alternative<syntax::Name>(callee.node))
+                if (!isCase && !std::holds_alternative<syntax::Name>(callee.node)
+                    && function == _file.resolved.targets.end())
                 {
                     through(callee, Want::Look);
                 }
@@ -1065,6 +1102,10 @@ namespace
                     paren != nullptr && paren->lending)
                     if (auto const place = placeOf(*paren->inner))
                         _reserved.push_back({ .argument = argument, .place = place->place });
+            if (isConversion(callee.id) && isOwned(whole.id)
+                && std::ranges::any_of(application.arguments,
+                                       [&](syntax::Expr const* each) { return isOwned(each->id); }))
+                conversionOfOwned(whole.range);
             auto const isGeneric = !isCase && isForOwned(callee.id);
             auto const modes = _file.passing.find(callee.id);
             // The function starts when all arguments are there. So the others can still look at what it
@@ -1208,7 +1249,7 @@ namespace
             auto const place = placeOf(expr);
             auto captures = std::optional<Captures> {};
             if (auto const* const lambda = std::get_if<syntax::Lambda>(&expr.node))
-                captures = function(lambda->parameters, [&] { through(*lambda->body, Want::Keep); });
+                captures = function(lambda->parameters, [&] { throughBody(lambda->clauses, *lambda->body); });
             else if (auto const* const short_ = std::get_if<syntax::PlaceholderLambda>(&expr.node))
                 captures = function({}, [&] { through(*short_->body, Want::Keep); });
             else if (place && place->place.parts.empty() && _captured.contains(place->place.name))
@@ -1264,9 +1305,75 @@ namespace
                       "put this into a 'let' in front of the call");
         }
 
+        /// Goes through a condition or a measure. It only looks at values, and nothing closes a new one in
+        /// it.
+        void condition(syntax::Expr const& expr)
+        {
+            auto const outside = std::exchange(_isInCondition, true);
+            through(expr, Want::Look);
+            _isInCondition = outside;
+        }
+
+        /// Goes through the `old …` in a condition, which is computed when the function starts.
+        void oldValuesIn(syntax::Expr const& expr)
+        {
+            if (auto const* const value = valueOfOld(expr))
+            {
+                condition(*value);
+                if (canBeOwned(value->id))
+                    error(expr.range,
+                          "'old' does not copy a value with one owner, so this is what it has become",
+                          "write what is needed of it, as in: old (Buffer.length b)");
+                return;
+            }
+            std::visit(
+                [&](auto const& node) {
+                    syntax::forEachChild(node, [&](auto const& child) {
+                        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Expr>)
+                            oldValuesIn(child);
+                    });
+                },
+                expr.node);
+        }
+
+        /// @return The value in `old value`, or null if an expression is something else.
+        [[nodiscard]] syntax::Expr const* valueOfOld(syntax::Expr const& expr) const
+        {
+            auto const application = applicationOf(withoutParens(expr));
+            if (!application || application->arguments.size() != 1)
+                return nullptr;
+            auto const target = _file.resolved.targets.find(withoutParens(*application->callee).id);
+            auto const* const builtin = target == _file.resolved.targets.end()
+                                            ? nullptr
+                                            : std::get_if<typedtree::BuiltinRef>(&target->second);
+            return builtin != nullptr && builtin->name == OldValue ? application->arguments.front() : nullptr;
+        }
+
+        /// Goes through the body of a function and its conditions, in the order in which they are computed.
+        void throughBody(syntax::Clauses const& clauses, syntax::Expr const& body)
+        {
+            for (auto const& each: clauses.conditions)
+                if (each.kind == syntax::ClauseKind::Ensures)
+                    oldValuesIn(*each.condition);
+                else
+                    condition(*each.condition);
+            through(body, Want::Keep);
+            for (auto const& each: clauses.conditions)
+                if (each.kind == syntax::ClauseKind::Ensures)
+                    condition(*each.condition);
+        }
+
         /// Gives an argument to a function.
         void give(syntax::Expr const& argument, Passing passing)
         {
+            if (_isInCondition
+                && (passing == Passing::Change || (passing == Passing::Take && canBeOwned(argument.id))))
+            {
+                error(argument.range,
+                      "a condition only looks at values, and cannot change them or hand them over",
+                      "put the call in front of it, and give its result a name");
+                return;
+            }
             auto const* const paren = std::get_if<syntax::Paren>(&argument.node);
             auto const isLent = paren != nullptr && paren->lending.has_value();
             if (isLent && passing != Passing::Change)
@@ -1540,6 +1647,16 @@ namespace
                       "write a 'fun' with the calls");
         }
 
+        /// @return Whether the `Error` of a result can hold something that has to be closed.
+        [[nodiscard]] bool losesError(syntax::NodeId node)
+        {
+            auto const type = _file.typeOf.find(node);
+            auto const* const result = type == _file.typeOf.end()
+                                           ? nullptr
+                                           : std::get_if<typedtree::ResultType>(&_file.types[type->second]);
+            return result != nullptr && _closing.holds(result->error);
+        }
+
         void through(syntax::Binary const& node, Want /*want*/)
         {
             using enum syntax::BinaryOp;
@@ -1552,6 +1669,11 @@ namespace
                     maybe([&] { through(*node.right, Want::Look); });
                     break;
                 case Default:
+                    if (losesError(node.left->id))
+                        error(node.left->range,
+                              "the 'Error' of this can hold a value that has to be closed, and it gets lost "
+                              "here",
+                              "write a 'match' with an arm for the 'Error'");
                     through(*node.left, Want::Keep);
                     maybe([&] { through(*node.right, Want::Keep); });
                     break;
@@ -1595,6 +1717,9 @@ namespace
                 checkFunctionValue(expr);
                 return;
             }
+            // See oldValuesIn().
+            if (_isInCondition && valueOfOld(expr) != nullptr)
+                return;
             checkFunctionValue(expr);
             checkUnknown(expr, want);
             if (want == Want::Look)
@@ -1631,7 +1756,8 @@ namespace
                         canFail(expr.range);
                     },
                     [&](syntax::Lambda const& node) {
-                        checkKept(expr, function(node.parameters, [&] { through(*node.body, Want::Keep); }));
+                        checkKept(expr,
+                                  function(node.parameters, [&] { throughBody(node.clauses, *node.body); }));
                     },
                     [&](syntax::PlaceholderLambda const& node) {
                         checkKept(expr, function({}, [&] { through(*node.body, Want::Keep); }));
@@ -1788,19 +1914,45 @@ namespace
                               parts->second.definition);
         }
 
-        /// @return Whether a statement has a `?` or a command, which can leave the function.
-        [[nodiscard]] static bool canLeave(syntax::Stmt const& statement)
+        /// @return Whether a statement is a `println` or `print` of texts, names and their fields: then no
+        /// check can fail in it,
+        ///         and it cannot leave the function.
+        [[nodiscard]] bool onlyPrints(syntax::Stmt const& statement) const
         {
-            auto isFound = false;
-            auto const look = [&](this auto const& self, auto const& part) -> void {
-                using Part = std::remove_cvref_t<decltype(part)>;
-                if constexpr (std::is_same_v<Part, syntax::Unary>)
-                    isFound = isFound || part.op == syntax::UnaryOp::Propagate;
-                isFound = isFound || std::is_same_v<Part, syntax::CommandExpr>;
-                syntax::forEachChild(part, [&](auto const& child) { std::visit<void>(self, child.node); });
-            };
-            std::visit<void>(look, statement.node);
-            return isFound;
+            auto const* const node = std::get_if<syntax::ExprStmt>(&statement.node);
+            auto const application =
+                node == nullptr ? std::nullopt : applicationOf(withoutParens(*node->expr));
+            if (!application)
+                return false;
+            auto const target = _file.resolved.targets.find(withoutParens(*application->callee).id);
+            auto const* const builtin = target == _file.resolved.targets.end()
+                                            ? nullptr
+                                            : std::get_if<typedtree::BuiltinRef>(&target->second);
+            return builtin != nullptr && (builtin->name == "println" || builtin->name == "print")
+                   && std::ranges::all_of(application->arguments,
+                                          [&](syntax::Expr const* each) { return cannotFail(*each); });
+        }
+
+        /// @return Whether an expression has only texts, numbers, names and fields.
+        [[nodiscard]] bool cannotFail(syntax::Expr const& expr) const
+        {
+            // `xs.length` is a call.
+            if (_file.members.contains(expr.id))
+                return false;
+            return std::visit(
+                [&]<typename Node>(Node const& node) {
+                    auto isFine = std::is_same_v<Node, syntax::Paren> || std::is_same_v<Node, syntax::Name>
+                                  || std::is_same_v<Node, syntax::Field>
+                                  || std::is_same_v<Node, syntax::StringLit>
+                                  || std::is_same_v<Node, syntax::NumberLit>
+                                  || std::is_same_v<Node, syntax::Interpolation>;
+                    syntax::forEachChild(node, [&](auto const& child) {
+                        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(child)>, syntax::Expr>)
+                            isFine = isFine && cannotFail(child);
+                    });
+                    return isFine;
+                },
+                expr.node);
         }
 
         /// @return Whether a function takes its parameter apart before it does anything that could lose it.
@@ -1827,8 +1979,7 @@ namespace
             {
                 // Before that, it can say something, but not leave.
                 auto const first = std::ranges::find_if(block->statements, [&](syntax::StmtPtr const& each) {
-                    return takesApart(*each) || !std::holds_alternative<syntax::ExprStmt>(each->node)
-                           || canLeave(*each);
+                    return takesApart(*each) || !onlyPrints(*each);
                 });
                 return first != block->statements.end() && takesApart(**first);
             }
@@ -1851,7 +2002,8 @@ namespace
                 auto const outside = std::exchange(
                     _closingDepth,
                     isClosingFunction(binding.target->id) ? std::optional { _depth + 1 } : std::nullopt);
-                auto captures = function(binding.parameters, [&] { through(*binding.body, Want::Keep); });
+                auto captures =
+                    function(binding.parameters, [&] { throughBody(binding.clauses, *binding.body); });
                 _closingDepth = outside;
                 if (isClosingFunction(binding.target->id)
                     && hasPartsToClose(binding.parameters.front().pattern->id)
@@ -1871,12 +2023,29 @@ namespace
             _isTakenApart = !isName;
             through(*binding.body, Want::Keep);
             _isTakenApart = false;
+            // Later, too, each time that a `let mut` gets another value.
+            for (auto const& each: binding.clauses.conditions)
+                ofType(*each.condition);
             auto const source = placeOf(*binding.body);
             auto captures = source ? capturesOf(source->place) : Captures {};
             defineOwner(*binding.target, kind);
             // Another name for a function
             if (auto const name = nameOf(binding.target->id); name && !captures.empty())
                 _captured.insert_or_assign(*name, std::move(captures));
+        }
+
+        /// Goes through the condition of a type. It is computed wherever a value gets the type, also when
+        /// what it uses has ended.
+        void ofType(syntax::Expr const& expr)
+        {
+            auto const captures = function({}, [&] { condition(expr); });
+            if (std::ranges::any_of(captures, [&](auto const& capture) {
+                    auto const holder = _holders.find(capture.first.name);
+                    return holder != _holders.end() && holder->second.isOwned;
+                }))
+                error(expr.range,
+                      "the condition of a type cannot use a value with one owner, since that can have ended",
+                      "give what it needs of the value a name in front of it");
         }
 
         /// Reading or setting a property looks like a use of a name, so nobody would see what it does to
@@ -1903,6 +2072,13 @@ namespace
                       "write functions for it");
         }
 
+        /// Goes through what holds before and after each round of a loop.
+        void throughClauses(syntax::Clauses const& clauses)
+        {
+            for (auto const& each: clauses.conditions)
+                condition(*each.condition);
+        }
+
         void through(syntax::Stmt const& statement, Want want)
         {
             std::visit(core::Overloaded {
@@ -1922,24 +2098,39 @@ namespace
                            },
                            [&](syntax::ModuleDecl const& node) { through(statementsOf(node), Want::Look); },
                            [&](syntax::While const& node) {
-                               loop([&] { through(*node.condition, Want::Look); },
-                                    [&] { through(*node.body, Want::Look); });
+                               loop(
+                                   [&] {
+                                       throughClauses(node.clauses);
+                                       through(*node.condition, Want::Look);
+                                   },
+                                   [&] { through(*node.body, Want::Look); });
                            },
                            [&](syntax::For const& node) {
-                               throughRounds(
-                                   *node.source, *node.pattern, [&] { through(*node.body, Want::Look); });
+                               throughRounds(*node.source, *node.pattern, [&] {
+                                   throughClauses(node.clauses);
+                                   through(*node.body, Want::Look);
+                                   throughClauses(node.clauses);
+                               });
                            },
                            [&](syntax::Break const& /*node*/) {
+                               leavesRound(statement.range);
                                if (!_loops.empty())
                                    std::ignore = _loops.back().broken.join(_paths);
                                _paths.leave();
                            },
                            [&](syntax::Continue const& /*node*/) {
+                               leavesRound(statement.range);
                                if (!_loops.empty())
                                    std::ignore = _loops.back().continued.join(_paths);
                                _paths.leave();
                            },
                            [&](syntax::Yield const& node) { through(*node.value, Want::Keep); },
+                           [&](syntax::Assert const& node) { condition(*node.condition); },
+                           [&](syntax::Assume const& node) { condition(*node.condition); },
+                           [&](syntax::TypeDecl const& node) {
+                               if (node.condition)
+                                   ofType(*node.condition);
+                           },
                            [](auto const& /*node*/) {},
                        },
                        statement.node);
@@ -1968,6 +2159,7 @@ namespace
         /// Whether a value that has to be closed was handed over already in the current expression, but
         /// nobody has it yet.
         bool _isOnItsWay = false;
+        bool _isInCondition = false; ///< Whether condition() is at work.
 
         /// What a call at hand lends for a change.
         struct Reserved
