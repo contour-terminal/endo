@@ -142,9 +142,6 @@ jobs:
           key: ccache-release-macos-arm64
           max-size: 1G
 
-      - name: Install CMake
-        uses: ssrobins/install-cmake@v1
-
       - name: Configure
         run: cmake --preset clang-release -DENDO_BUNDLE_RUNTIME=ON
 
@@ -193,9 +190,6 @@ jobs:
         with:
           ref: ${{ env.RELEASE_TAG }}
           fetch-depth: 0
-
-      - name: Install CMake
-        uses: ssrobins/install-cmake@v1
 
       - name: Install Ninja
         uses: seanmiddleditch/gha-setup-ninja@master
