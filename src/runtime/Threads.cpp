@@ -18,6 +18,12 @@ namespace
     constexpr auto Patience = std::chrono::milliseconds { 20 };
 } // namespace
 
+bool hasMetBrokenLock(ThreadEnding const& ending) noexcept
+{
+    return ending.kind == EndingKind::Failure && ending.first == RuntimeModuleNumber
+           && std::cmp_equal(ending.second, std::to_underlying(RuntimeCheck::LockBroken));
+}
+
 Threads::~Threads()
 {
     {
@@ -87,14 +93,21 @@ Threads::Started Threads::start(std::shared_ptr<Work> const& work)
     return { .work = work, .call = std::move(call), .argument = std::move(argument) };
 }
 
+bool Threads::hasReason(Work const& work)
+{
+    return work.failure && (!hasMetBrokenLock(*work.failure) || work.running == 0);
+}
+
 void Threads::finish(Started const& started, ThreadEnding ending)
 {
     auto& work = *started.work;
     --work.running;
-    if (ending.kind != EndingKind::Returned && !work.failure)
+    if (ending.kind != EndingKind::Returned)
     {
-        // One that was stopped because of another says nothing.
-        if (!work.isStopped)
+        // One that was stopped because of another says nothing, unless it is why that one met a broken lock.
+        auto const isReason = work.failure && hasMetBrokenLock(*work.failure) && !hasMetBrokenLock(ending)
+                              && ending.kind != EndingKind::Cancelled;
+        if (!work.isStopped || isReason)
             work.failure = ending;
         work.isStopped = true;
     }
@@ -113,14 +126,27 @@ std::optional<ThreadEnding> Threads::runOne(std::shared_ptr<Work> const& work,
     {
         ending = runHere(work->function, started.argument, work->isStopped);
     }
-    catch (...)
+    catch (ThrownHere const& thrown)
     {
         lock.lock();
-        auto failure = work->failure;
-        finish(started, { .kind = EndingKind::Cancelled });
-        if (failure)
-            return failure;
-        throw;
+        auto const isLockBroken = [&] {
+            return work->failure && hasMetBrokenLock(*work->failure);
+        };
+        auto const hasMetLock = thrown.reason == ThrownFor::BrokenLock;
+        // Another call may have met the lock that this one broke.
+        auto const isReason = thrown.reason == ThrownFor::Itself && (!work->failure || isLockBroken());
+        finish(started,
+               hasMetLock ? ThreadEnding { .kind = EndingKind::Failure,
+                                           .first = RuntimeModuleNumber,
+                                           .second = std::to_underlying(RuntimeCheck::LockBroken) }
+                          : ThreadEnding { .kind = EndingKind::Cancelled });
+        if (isReason)
+            std::rethrow_exception(thrown.cause);
+        if (isLockBroken())
+            _hasEnded.wait(lock, [&] { return work->running == 0; });
+        if (hasMetLock ? !isLockBroken() : work->failure.has_value())
+            return work->failure;
+        std::rethrow_exception(thrown.cause);
     }
     lock.lock();
     finish(started, std::move(ending));
@@ -184,15 +210,15 @@ std::optional<ThreadEnding> Threads::take(int32_t work,
     auto const known = _works.at(work);
     while (true)
     {
-        if (known->failure)
+        if (hasReason(*known))
             return known->failure;
-        if (auto& first = known->calls.front(); first->ending)
+        if (auto& first = known->calls.front(); !known->failure && first->ending)
         {
             auto ending = *std::move(first->ending);
             known->calls.pop_front();
             return ending;
         }
-        if (!known->waiting.empty())
+        if (!known->failure && !known->waiting.empty())
         {
             if (auto failure = runOne(known, runHere, lock))
                 return failure;
@@ -218,18 +244,18 @@ std::optional<ThreadEnding> Threads::waitForFewer(int32_t work,
         _most = std::max(_most, limit);
     while (true)
     {
-        if (known->failure)
+        if (hasReason(*known))
             return known->failure;
         std::erase_if(known->calls,
                       [](std::shared_ptr<Call> const& call) { return call->ending.has_value(); });
         startThread(0);
-        if (!known->waiting.empty() && _threads.size() == _gone)
+        if (!known->failure && !known->waiting.empty() && _threads.size() == _gone)
         {
             if (auto failure = runOne(known, runHere, lock))
                 return failure;
             continue;
         }
-        if (known->calls.size() < limit)
+        if (!known->failure && known->calls.size() < limit)
             return ThreadEnding {};
         _hasEnded.wait_for(lock, Patience);
         lock.unlock();

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# description: threads take several locks at once in random combinations, and none waits forever or loses a change
+# mode: check
+# expect: (2000, 2000, 3000)
+
+uses console, shared 0, threads
+let first = Lock.at 10 0
+let second = Lock.at 20 0
+let third = Lock.at 30 0
+
+let step (n: i64): unit =
+    match n % 4 with
+    | 0 ->
+        Lock.change first (fun (a: mut i64) ->
+            a <- a + 1
+            Lock.change second (fun (b: mut i64) -> b <- b + 1))
+    | 1 ->
+        Lock.change second (fun (b: mut i64) ->
+            b <- b + 1
+            Lock.change third (fun (c: mut i64) -> c <- c + 1))
+    | 2 ->
+        Lock.change first (fun (a: mut i64) ->
+            a <- a + 1
+            Lock.change third (fun (c: mut i64) -> c <- c + 1))
+    | _ -> Lock.change third (fun (c: mut i64) -> c <- c + 1)
+
+Thread.each step [1..4000]
+println (Lock.read first (fun n -> n), Lock.read second (fun n -> n), Lock.read third (fun n -> n))

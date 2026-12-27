@@ -30,8 +30,10 @@ platform::WriteResult SessionHost::flush() noexcept
 CtrlC SessionHost::takeInterrupt() noexcept
 {
     auto const interrupt = _host->takeInterrupt();
-    auto const isNeeded = _stop.isStopped == nullptr || !*_stop.isStopped;
-    return interrupt != CtrlC::NotPressed || isNeeded ? interrupt : CtrlC::NotNeeded;
+    if (interrupt != CtrlC::NotPressed || _stop.isStopped == nullptr || !*_stop.isStopped)
+        return interrupt;
+    _stop.wasTold = true;
+    return CtrlC::NotNeeded;
 }
 
 void SessionHost::setMode(Mode mode) noexcept

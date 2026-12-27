@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include <runtime/Threads.hpp>
@@ -62,6 +66,12 @@ constexpr auto Never = [] {
 [[nodiscard]] ThreadEnding failure(int32_t mark)
 {
     return { .kind = EndingKind::Failure, .second = mark };
+}
+
+/// What a call throws on the thread that waits.
+[[nodiscard]] ThrownHere thrown(ThrownFor reason)
+{
+    return { .cause = std::make_exception_ptr(std::runtime_error { "thrown here" }), .reason = reason };
 }
 
 /// Waits until a call is stopped.
@@ -143,6 +153,81 @@ TEST_CASE("Threads.the_first_failure_is_told_at_once_and_stops_the_others")
         }
 }
 
+TEST_CASE("Threads.a_lock_that_another_call_broke_is_not_the_reason")
+{
+    auto broken = ThreadEnding { .kind = EndingKind::Failure,
+                                 .first = RuntimeModuleNumber,
+                                 .second = std::to_underlying(RuntimeCheck::LockBroken) };
+    // The one that waits gets what its own call throws.
+    auto const throwsHere = GENERATE(true, false);
+    auto const hasReason = GENERATE(true, false);
+    auto isLockBroken = std::atomic<bool> { false };
+    auto const breaks = [&](std::atomic<bool> const& isStopped) {
+        isLockBroken = true;
+        // It still cleans up while the other one is done already.
+        std::ignore = untilStopped(isStopped);
+        return hasReason ? failure(7) : ThreadEnding { .kind = EndingKind::Cancelled };
+    };
+    auto const behaviour = Behaviour { [&](std::string const& argument, std::atomic<bool> const& isStopped) {
+        if (argument == "breaks")
+            return breaks(isStopped);
+        while (!isLockBroken)
+            std::this_thread::yield();
+        return broken;
+    } };
+    auto threads = Threads { 2 };
+    threads.provideWorkers(workersAs(behaviour));
+    auto const work = threads.begin({});
+    threads.give(work, "breaks");
+    threads.give(work, "meets");
+    auto const here = [&](auto const& function, std::string const& argument, auto const& isStopped) {
+        auto ending = hereAs(behaviour)(function, argument, isStopped);
+        if (throwsHere && argument == "meets")
+            throw thrown(ThrownFor::BrokenLock);
+        return ending;
+    };
+    auto ending = std::optional<ThreadEnding> {};
+    try
+    {
+        ending = threads.take(work, here, Never);
+    }
+    catch (std::runtime_error const&)
+    {
+        CHECK(throwsHere);
+        ending = broken;
+    }
+    threads.end(work);
+    REQUIRE(ending.has_value());
+    CHECK(ending->kind == EndingKind::Failure);
+    CHECK(ending->second == (hasReason ? 7 : broken.second));
+}
+
+TEST_CASE("Threads.who_broke_the_lock_here_has_the_reason")
+{
+    auto isLockBroken = std::atomic<bool> { false };
+    auto const behaviour = Behaviour { [&](auto const&, auto const&) {
+        while (!isLockBroken)
+            std::this_thread::yield();
+        return ThreadEnding { .kind = EndingKind::Failure,
+                              .first = RuntimeModuleNumber,
+                              .second = std::to_underlying(RuntimeCheck::LockBroken) };
+    } };
+    auto threads = Threads { 1 };
+    auto const work = threads.begin({});
+    threads.give(work, "breaks");
+    threads.provideWorkers(workersAs(behaviour));
+    auto const here = [&](auto const&, auto const&, std::atomic<bool> const& isStopped) -> ThreadEnding {
+        // A thread starts for the second one, since the one that waits could run the first.
+        threads.give(work, "meets");
+        threads.give(work, "meets");
+        isLockBroken = true;
+        std::ignore = untilStopped(isStopped);
+        throw thrown(ThrownFor::Itself);
+    };
+    CHECK_THROWS_AS(threads.take(work, here, Never), std::runtime_error);
+    threads.end(work);
+}
+
 TEST_CASE("Threads.who_waits_can_give_up")
 {
     auto const running = std::make_shared<std::atomic<int>>(0);
@@ -180,7 +265,7 @@ TEST_CASE("Threads.what_is_thrown_here_goes_to_the_one_who_waits")
     CHECK_THROWS_AS(
         threads.take(
             work,
-            [](auto const&, auto const&, auto const&) -> ThreadEnding { throw std::runtime_error { "x" }; },
+            [](auto const&, auto const&, auto const&) -> ThreadEnding { throw thrown(ThrownFor::Itself); },
             Never),
         std::runtime_error);
     threads.end(work);

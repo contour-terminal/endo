@@ -534,8 +534,21 @@ namespace
                        std::string const& argument,
                        std::atomic<bool> const& isStopped) {
             auto const outer = call.host().exchangeStop({ .isStopped = &isStopped });
-            auto const back = Finally { [&] { std::ignore = call.host().exchangeStop(outer); } };
-            return ThreadEnding { .result = call.runCopied(function, argument) };
+            auto& hasMetBroken = call.heldLocks().hasMetBroken;
+            hasMetBroken = false;
+            try
+            {
+                auto ending = ThreadEnding { .result = call.runCopied(function, argument) };
+                std::ignore = call.host().exchangeStop(outer);
+                return ending;
+            }
+            catch (...)
+            {
+                auto const inner = call.host().exchangeStop(outer);
+                auto const reason = inner.wasTold ? ThrownFor::Stop : ThrownFor::Itself;
+                throw ThrownHere { .cause = std::current_exception(),
+                                   .reason = hasMetBroken ? ThrownFor::BrokenLock : reason };
+            }
         };
     }
 
@@ -550,6 +563,8 @@ namespace
             throw ProgramEnded { api::Abrupt { api::Trap { *ending->trap } } };
         if (!ending->complaint.empty())
             throw std::runtime_error { ending->complaint };
+        // It goes on from here, perhaps through a call of another work.
+        call.heldLocks().hasMetBroken = hasMetBrokenLock(*ending);
         return *ending;
     }
 
@@ -702,7 +717,10 @@ namespace
     /// Reads the next bytes of a file into a buffer.
     /// @param address Where they go. There is room for @p most of them.
     /// @return How many there were; fewer than @p most only at the end of the file.
-    std::expected<int64_t, std::string> readBytes(Call& call, natives::FileHandle file, int64_t address, int64_t most)
+    std::expected<int64_t, std::string> readBytes(Call& call,
+                                                  natives::FileHandle file,
+                                                  int64_t address,
+                                                  int64_t most)
     {
         auto piece =
             std::vector<char>(std::min(BytesAtOnce, static_cast<std::size_t>(std::max<int64_t>(most, 0))));
